@@ -199,19 +199,102 @@ export function buildCoastalHouseGeometry(seed = 101) {
   // Parteluz central
   parts.push(makeBox(0.07, uwRectH + uwR * 0.9, 0.16, 0, upperWinY + (uwRectH + uwR * 0.9) * 0.5, d * 0.5 + 0.06, beamCol));
 
-  // Jardinera de madera con ménsulas y plantitas verdes
-  const boxY = upperWinY - 0.14;
-  const boxW = 2.05;
-  parts.push(makeBox(boxW, 0.30, 0.38, 0, boxY, d * 0.5 + 0.19, woodCol));
-  parts.push(makeBox(boxW + 0.06, 0.06, 0.42, 0, boxY + 0.15, d * 0.5 + 0.19, beamCol));
-  for (const bx of [-0.72, 0.0, 0.72]) {
-    parts.push(makeBox(0.08, 0.28, 0.24, bx, boxY - 0.22, d * 0.5 + 0.12, bracketCol));
+  // Jardinera estilo Summer Afternoon: repisa + 3 ménsulas triangulares huecas + 2 cajones + hojas botánicas curvas
+  const shelfY = upperWinY - 0.28;
+  const shelfW = 2.18;
+  const shelfD = 0.44;
+  const shelfZ = d * 0.5 + shelfD * 0.5;
+  parts.push(makeBox(shelfW, 0.055, shelfD, 0, shelfY, shelfZ, woodCol));
+
+  // 3 ménsulas triangulares huecas (marco en triángulo rectángulo)
+  const makeHollowBracket = (bx) => {
+    const bh = 0.30;
+    const bd = 0.34;
+    const t = 0.04;
+    const bzWall = d * 0.5 + 0.02;
+    const topY = shelfY - 0.03;
+    const diagLen = Math.hypot(bh, bd);
+    const diagAng = Math.atan2(bh, bd);
+    return [
+      // Brazo superior horizontal
+      makeBox(t, t, bd, bx, topY - t * 0.5, bzWall + bd * 0.5, bracketCol),
+      // Brazo vertical pegado al muro
+      makeBox(t, bh, t, bx, topY - bh * 0.5, bzWall + t * 0.5, bracketCol),
+      // Tirante diagonal
+      makeBox(t, t, diagLen, bx, topY - bh * 0.5, bzWall + bd * 0.5, bracketCol, -diagAng, 0, 0),
+    ];
+  };
+  for (const bx of [-0.76, 0.0, 0.76]) {
+    parts.push(...makeHollowBracket(bx));
   }
-  // Hojitas verdes brotando de la jardinera
-  for (let p = 0; p < 7; p++) {
-    const px = -boxW * 0.38 + (p / 6) * (boxW * 0.76);
-    parts.push(makeBox(0.14, 0.28, 0.06, px, boxY + 0.26, d * 0.5 + 0.18, plantCol, 0.15, (p % 2 ? 0.4 : -0.4), (p % 3 - 1) * 0.35));
-    parts.push(makeBox(0.12, 0.22, 0.06, px + 0.06, boxY + 0.24, d * 0.5 + 0.24, 0x2b7d5b, -0.2, 0.5, 0.25));
+
+  // Dos cajones de madera lado a lado sobre la repisa
+  const planterH = 0.28;
+  const planterW = 0.96;
+  const planterD = 0.34;
+  const planterY = shelfY + 0.025 + planterH * 0.5;
+  const planterZ = d * 0.5 + 0.21;
+  parts.push(makeBox(planterW, planterH, planterD, -0.50, planterY, planterZ, woodCol));
+  parts.push(makeBox(planterW, planterH, planterD, 0.50, planterY, planterZ, 0xa27e5c));
+
+  // Generador de hoja botánica esculpida (forma de llama curva con pliegue en V y punta afilada)
+  const makeSculptedLeaf = (len, maxW, curl, x, y, z, rotY, leanZ, col) => {
+    const rings = [
+      { t: 0.0,  w: maxW * 0.32, z: 0.0,            fold: 0.015 },
+      { t: 0.28, w: maxW * 0.95, z: curl * 0.12,    fold: 0.032 },
+      { t: 0.58, w: maxW * 0.88, z: curl * 0.42,    fold: 0.028 },
+      { t: 0.82, w: maxW * 0.42, z: curl * 0.78,    fold: 0.016 },
+      { t: 1.0,  w: 0.002,       z: curl * 1.08,    fold: 0.0 },
+    ];
+    const verts = [];
+    const idx = [];
+    // 3 vértices por anillo: borde izq, nervio central (hundido/plegado), borde der
+    for (const r of rings) {
+      const py = r.t * len;
+      const swayX = Math.sin(r.t * Math.PI) * leanZ * 0.16;
+      verts.push(
+        -r.w * 0.5 + swayX, py, r.z,
+        swayX,              py, r.z - r.fold,
+        r.w * 0.5 + swayX,  py, r.z
+      );
+    }
+    for (let s = 0; s < rings.length - 1; s++) {
+      const r0 = s * 3;
+      const r1 = (s + 1) * 3;
+      // Lado izquierdo y derecho (doble cara para verse desde cualquier ángulo)
+      idx.push(
+        r0, r0 + 1, r1,   r0 + 1, r1 + 1, r1,
+        r0 + 1, r0 + 2, r1 + 1,  r0 + 2, r1 + 2, r1 + 1,
+        r0, r1, r0 + 1,   r0 + 1, r1, r1 + 1,
+        r0 + 1, r1 + 1, r0 + 2,  r0 + 2, r1 + 1, r1 + 2
+      );
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    geo.rotateZ(leanZ * 0.35);
+    geo.rotateY(rotY);
+    geo.translate(x, y, z);
+    const out = colorizeGeometry(geo, col);
+    geo.dispose();
+    return out;
+  };
+
+  // Hojas esculpidas brotando orgánicamente de ambos cajones
+  const leafTopY = planterY + planterH * 0.42;
+  const leafSpecs = [
+    [-0.82, 0.38, 0.22, 0.16, -0.35, -0.65, plantCol],
+    [-0.64, 0.42, 0.24, 0.14,  0.22, -0.25, 0x185c48],
+    [-0.44, 0.36, 0.21, 0.18, -0.18,  0.30, 0x267559],
+    [-0.22, 0.39, 0.23, 0.15,  0.32, -0.15, plantCol],
+    [ 0.16, 0.37, 0.22, 0.17, -0.24,  0.25, 0x185c48],
+    [ 0.38, 0.41, 0.23, 0.14,  0.15, -0.30, 0x267559],
+    [ 0.60, 0.38, 0.22, 0.18, -0.30,  0.35, plantCol],
+    [ 0.80, 0.35, 0.20, 0.16,  0.28,  0.55, 0x185c48],
+  ];
+  for (const [lx, len, lw, curl, ry, lz, col] of leafSpecs) {
+    parts.push(makeSculptedLeaf(len, lw, curl, lx, leafTopY, planterZ + (ry > 0 ? 0.04 : -0.03), ry, lz, col));
   }
 
   // 7) Ventanas laterales con marco y alféizar

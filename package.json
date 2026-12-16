@@ -1,0 +1,9 @@
+{
+  "name": "summer-world",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Prototipo 3D procedural en primera persona con estilo cel-shaded inspirado en Summer Afternoon",
+  "scripts": {
+    "dev": "npx serve -l 3000 ."
+  }
+}

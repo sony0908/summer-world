@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { SURFACE_COLORS } from '../core/palette.js';
 
 /**
- * Material cel-shaded frondoso para arbustos estilo Summer Afternoon:
- * 3 bandas marcadas en tonos verde esmeralda/petróleo + suave brisa en el follaje.
+ * Material cel-shaded frondoso para arbustos de alta resolución estilo Summer Afternoon:
+ * 3 bandas marcadas en tonos verde esmeralda/petróleo + oclusión en hendiduras Voronoi + brisa.
  */
 export function createBushMaterial(preset) {
   return new THREE.ShaderMaterial({
@@ -28,6 +28,7 @@ export function createBushMaterial(preset) {
 
       attribute float aHeightFactor;
       attribute float aColorVar;
+      attribute float aCreviceAO;
 
       uniform float uTime;
 
@@ -35,14 +36,14 @@ export function createBushMaterial(preset) {
       varying vec3 vWorldNormal;
       varying float vHeightFactor;
       varying float vColorVar;
+      varying float vCreviceAO;
 
       void main() {
         vec3 pos = position;
-        // Brisa suave en las hojas superiores (la base permanece anclada al suelo)
         float swayPhase = uTime * 1.65 + pos.x * 0.55 + pos.z * 0.45;
-        float sway = sin(swayPhase) * 0.045 * aHeightFactor;
+        float sway = sin(swayPhase) * 0.042 * aHeightFactor;
         pos.x += sway;
-        pos.z += cos(swayPhase * 0.85) * 0.03 * aHeightFactor;
+        pos.z += cos(swayPhase * 0.85) * 0.028 * aHeightFactor;
 
         vec3 transformedNormal = normalize(normalMatrix * normal);
         vec4 worldPosition = modelMatrix * vec4(pos, 1.0);
@@ -52,6 +53,7 @@ export function createBushMaterial(preset) {
         vWorldNormal = normalize(mat3(modelMatrix) * normal);
         vHeightFactor = aHeightFactor;
         vColorVar = aColorVar;
+        vCreviceAO = aCreviceAO;
 
         gl_Position = projectionMatrix * mvPosition;
         #include <shadowmap_vertex>
@@ -66,6 +68,7 @@ export function createBushMaterial(preset) {
       varying vec3 vWorldNormal;
       varying float vHeightFactor;
       varying float vColorVar;
+      varying float vCreviceAO;
 
       uniform vec3 uSunDir;
       uniform vec3 uSunColor;
@@ -96,22 +99,25 @@ export function createBushMaterial(preset) {
       }
 
       void main() {
-        vec3 N = normalize(vWorldNormal);
+        // Normal geométrica nítida mezclada con normal suave para cortes angulares pictóricos
+        vec3 flatN = normalize(cross(dFdx(vWorldPos), dFdy(vWorldPos)));
+        vec3 N = normalize(mix(normalize(vWorldNormal), flatN, 0.68));
         float ndotl = dot(N, uSunDir);
         float shadow = calcRoundedDirectionalShadow();
 
-        // Pequeña variación por arbusto y oscurecimiento sutil en la base interior
-        float ao = mix(0.68, 1.08, vHeightFactor);
-        float shadeVal = (ndotl * 0.78 + 0.22 * vHeightFactor) * ao;
+        // Combinar iluminación solar + altura + oclusión en hendiduras Voronoi
+        float crevice = mix(0.46, 1.12, vCreviceAO);
+        float heightBoost = mix(0.74, 1.08, vHeightFactor);
+        float shadeVal = (ndotl * 0.84 + 0.16 * vHeightFactor) * crevice * heightBoost;
 
-        // 3 bandas marcadas estilo pintura Ghibli / Summer Afternoon
-        float midBand = smoothstep(-0.08, 0.04, shadeVal);
-        float litBand = smoothstep(0.30, 0.42, shadeVal) * shadow;
+        // 3 bandas cel-shaded nítidas que resaltan cada pliegue y cresta del follaje
+        float midBand = smoothstep(-0.04, 0.01, shadeVal);
+        float litBand = smoothstep(0.30, 0.35, shadeVal) * shadow;
 
-        vec3 tint = vec3(1.0 + (vColorVar - 0.5) * 0.14, 1.0 + (vColorVar - 0.5) * 0.10, 1.0);
+        vec3 tint = vec3(1.0 + (vColorVar - 0.5) * 0.12, 1.0 + (vColorVar - 0.5) * 0.08, 1.0);
         vec3 darkCol = uBushDark * tint;
         vec3 midCol  = uBushMid * tint;
-        vec3 litCol  = uBushLit * tint * mix(vec3(1.0), uSunColor, 0.45);
+        vec3 litCol  = uBushLit * tint * mix(vec3(1.0), uSunColor, 0.42);
 
         vec3 color = mix(darkCol, midCol, midBand);
         color = mix(color, litCol, litBand);

@@ -1,0 +1,237 @@
+import * as THREE from 'three';
+import { SURFACE_COLORS } from '../core/palette.js';
+
+/**
+ * Material cel-shaded frondoso para copas de árboles estilo Summer Afternoon:
+ * 3 bandas planas y pulidas (sin degradados), normales geométricas mezcladas para crestas nítidas,
+ * oclusión ambiental en hendiduras Voronoi y suave balanceo con la brisa.
+ */
+export function createTreeCanopyMaterial(preset) {
+  return new THREE.ShaderMaterial({
+    lights: true,
+    shadowSide: THREE.DoubleSide,
+    uniforms: THREE.UniformsUtils.merge([
+      THREE.UniformsLib.lights,
+      {
+        uTime: { value: 0 },
+        uSunDir: { value: preset.sunDir.clone() },
+        uSunColor: { value: preset.sunColor.clone() },
+        uFogColor: { value: preset.fogColor.clone() },
+        uTreeLit: { value: SURFACE_COLORS.treeLit.clone() },
+        uTreeMid: { value: SURFACE_COLORS.treeMid.clone() },
+        uTreeDark: { value: SURFACE_COLORS.treeDark.clone() },
+      },
+    ]),
+    vertexShader: /* glsl */ `
+      #define HAS_NORMAL
+      #include <common>
+      #include <shadowmap_pars_vertex>
+
+      attribute float aHeightFactor;
+      attribute float aColorVar;
+      attribute float aCreviceAO;
+
+      uniform float uTime;
+
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      varying float vHeightFactor;
+      varying float vColorVar;
+      varying float vCreviceAO;
+
+      void main() {
+        vec3 pos = position;
+        // Suave brisa veraniega en la copa
+        float swayPhase = uTime * 1.35 + pos.x * 0.28 + pos.z * 0.24;
+        float amp = (0.04 + 0.055 * aHeightFactor);
+        pos.x += sin(swayPhase) * amp;
+        pos.z += cos(swayPhase * 0.8) * amp * 0.7;
+
+        vec3 transformedNormal = normalize(normalMatrix * normal);
+        vec4 worldPosition = modelMatrix * vec4(pos, 1.0);
+        vec4 mvPosition = viewMatrix * worldPosition;
+
+        vWorldPos = worldPosition.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        vHeightFactor = aHeightFactor;
+        vColorVar = aColorVar;
+        vCreviceAO = aCreviceAO;
+
+        gl_Position = projectionMatrix * mvPosition;
+        #include <shadowmap_vertex>
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      #include <common>
+      #include <packing>
+      #include <shadowmap_pars_fragment>
+
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      varying float vHeightFactor;
+      varying float vColorVar;
+      varying float vCreviceAO;
+
+      uniform vec3 uSunDir;
+      uniform vec3 uSunColor;
+      uniform vec3 uFogColor;
+      uniform vec3 uTreeLit;
+      uniform vec3 uTreeMid;
+      uniform vec3 uTreeDark;
+
+      float calcRoundedDirectionalShadow() {
+        float shadow = 1.0;
+        #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+          DirectionalLightShadow dirShadow = directionalLightShadows[0];
+          vec4 coord = vDirectionalShadowCoord[0];
+          vec3 proj = coord.xyz / coord.w;
+          float raw = getShadow(
+            directionalShadowMap[0],
+            dirShadow.shadowMapSize,
+            dirShadow.shadowIntensity,
+            dirShadow.shadowBias,
+            dirShadow.shadowRadius,
+            coord
+          );
+          float rounded = smoothstep(0.46, 0.54, raw);
+          vec2 edge = smoothstep(0.02, 0.12, proj.xy) * smoothstep(0.02, 0.12, 1.0 - proj.xy);
+          shadow = mix(1.0, rounded, edge.x * edge.y);
+        #endif
+        return shadow;
+      }
+
+      void main() {
+        vec3 flatN = normalize(cross(dFdx(vWorldPos), dFdy(vWorldPos)));
+        vec3 N = normalize(mix(normalize(vWorldNormal), flatN, 0.70));
+        float ndotl = dot(N, uSunDir);
+        float shadow = calcRoundedDirectionalShadow();
+
+        // Combinar orientación solar, altura en la copa y oclusión en pliegues Voronoi
+        float crevice = mix(0.54, 1.10, vCreviceAO);
+        float shadeVal = (ndotl * 0.80 + 0.20 * vHeightFactor) * crevice;
+
+        // 3 bandas cel-shaded completamente pulidas y parejas (sin degradados)
+        float w = max(fwidth(shadeVal), 0.008);
+        float midBand = smoothstep(0.00 - w, 0.00 + w, shadeVal);
+        float litRaw  = smoothstep(0.34 - w, 0.34 + w, shadeVal);
+        float litBand = min(litRaw, shadow);
+
+        vec3 tint = vec3(1.0 + (vColorVar - 0.5) * 0.12, 1.0 + (vColorVar - 0.5) * 0.09, 1.0);
+        vec3 darkCol = uTreeDark * tint;
+        vec3 midCol  = uTreeMid * tint;
+        vec3 litCol  = uTreeLit * tint * mix(vec3(1.0), uSunColor, 0.45);
+
+        vec3 color = mix(darkCol, midCol, midBand);
+        color = mix(color, litCol, litBand);
+
+        float dist = length(vWorldPos - cameraPosition);
+        float fog = smoothstep(46.0, 126.0, dist);
+        color = mix(color, uFogColor, fog * 0.85);
+
+        gl_FragColor = vec4(color, 1.0);
+      }
+    `,
+  });
+}
+
+/**
+ * Material cel-shaded limpio de 2 bandas para troncos y ramas orgánicas.
+ */
+export function createTreeTrunkMaterial(preset) {
+  return new THREE.ShaderMaterial({
+    lights: true,
+    shadowSide: THREE.DoubleSide,
+    uniforms: THREE.UniformsUtils.merge([
+      THREE.UniformsLib.lights,
+      {
+        uSunDir: { value: preset.sunDir.clone() },
+        uSunColor: { value: preset.sunColor.clone() },
+        uFogColor: { value: preset.fogColor.clone() },
+        uTrunkLit: { value: SURFACE_COLORS.trunkLit.clone() },
+        uTrunkDark: { value: SURFACE_COLORS.trunkDark.clone() },
+      },
+    ]),
+    vertexShader: /* glsl */ `
+      #define HAS_NORMAL
+      #include <common>
+      #include <shadowmap_pars_vertex>
+
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+
+      void main() {
+        vec3 transformedNormal = normalize(normalMatrix * normal);
+        vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+        vec4 mvPosition = viewMatrix * worldPosition;
+
+        vWorldPos = worldPosition.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+
+        gl_Position = projectionMatrix * mvPosition;
+        #include <shadowmap_vertex>
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      #include <common>
+      #include <packing>
+      #include <shadowmap_pars_fragment>
+
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+
+      uniform vec3 uSunDir;
+      uniform vec3 uSunColor;
+      uniform vec3 uFogColor;
+      uniform vec3 uTrunkLit;
+      uniform vec3 uTrunkDark;
+
+      float calcRoundedDirectionalShadow() {
+        float shadow = 1.0;
+        #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+          DirectionalLightShadow dirShadow = directionalLightShadows[0];
+          vec4 coord = vDirectionalShadowCoord[0];
+          vec3 proj = coord.xyz / coord.w;
+          float raw = getShadow(
+            directionalShadowMap[0],
+            dirShadow.shadowMapSize,
+            dirShadow.shadowIntensity,
+            dirShadow.shadowBias,
+            dirShadow.shadowRadius,
+            coord
+          );
+          float rounded = smoothstep(0.46, 0.54, raw);
+          vec2 edge = smoothstep(0.02, 0.12, proj.xy) * smoothstep(0.02, 0.12, 1.0 - proj.xy);
+          shadow = mix(1.0, rounded, edge.x * edge.y);
+        #endif
+        return shadow;
+      }
+
+      void main() {
+        vec3 N = normalize(vWorldNormal);
+        float ndotl = dot(N, uSunDir);
+        float shadow = calcRoundedDirectionalShadow();
+
+        float w = max(fwidth(ndotl), 0.012);
+        float litBand = min(smoothstep(0.12 - w, 0.12 + w, ndotl), shadow);
+
+        vec3 color = mix(uTrunkDark, uTrunkLit * uSunColor, litBand);
+
+        float dist = length(vWorldPos - cameraPosition);
+        float fog = smoothstep(46.0, 126.0, dist);
+        color = mix(color, uFogColor, fog * 0.85);
+
+        gl_FragColor = vec4(color, 1.0);
+      }
+    `,
+  });
+}
+
+export function applyTreePresets(canopyMat, trunkMat, preset) {
+  canopyMat.uniforms.uSunDir.value.copy(preset.sunDir);
+  canopyMat.uniforms.uSunColor.value.copy(preset.sunColor);
+  canopyMat.uniforms.uFogColor.value.copy(preset.fogColor);
+
+  trunkMat.uniforms.uSunDir.value.copy(preset.sunDir);
+  trunkMat.uniforms.uSunColor.value.copy(preset.sunColor);
+  trunkMat.uniforms.uFogColor.value.copy(preset.fogColor);
+}

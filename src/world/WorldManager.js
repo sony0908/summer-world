@@ -6,14 +6,20 @@ import { createTerrainMaterial, applyTerrainPreset } from '../shaders/terrainMat
 import { createRockMaterial, applyRockPreset } from '../shaders/rockMaterial.js';
 import { createBushMaterial, applyBushPreset } from '../shaders/bushMaterial.js';
 import { createGrassMaterial, applyGrassPreset } from '../shaders/grassMaterial.js';
+import {
+  createTreeCanopyMaterial,
+  createTreeTrunkMaterial,
+  applyTreePresets,
+} from '../shaders/treeMaterial.js';
 import { createHeightSampler, buildTerrainGeometry, WORLD_CONFIG } from './TerrainBuilder.js';
 import { buildRocksGeometry } from './RockBuilder.js';
+import { buildTrees } from './TreeBuilder.js';
 import { buildBushes } from './BushBuilder.js';
 import { buildGrassMesh } from './GrassBuilder.js';
 
 /**
- * Ensambla el mundo procedural (terreno, rocas, arbustos frondosos y pasto instanciado)
- * y construye un único colisionador MeshBVH para terreno + rocas.
+ * Ensambla el mundo procedural (terreno, rocas, árboles, arbustos y pasto instanciado)
+ * y construye un único colisionador MeshBVH para terreno + rocas + troncos de árboles.
  */
 export class WorldManager {
   constructor(scene, initialPreset) {
@@ -25,9 +31,13 @@ export class WorldManager {
     this.rockMaterial = createRockMaterial(initialPreset);
     this.bushMaterial = createBushMaterial(initialPreset);
     this.grassMaterial = createGrassMaterial(initialPreset);
+    this.treeCanopyMaterial = createTreeCanopyMaterial(initialPreset);
+    this.treeTrunkMaterial = createTreeTrunkMaterial(initialPreset);
 
     this.terrainMesh = null;
     this.rockMesh = null;
+    this.treeCanopyMesh = null;
+    this.treeTrunkMesh = null;
     this.bushMesh = null;
     this.grassMesh = null;
     this.colliderGeometry = null;
@@ -57,30 +67,57 @@ export class WorldManager {
     this.rockMesh.receiveShadow = true;
     this.group.add(this.rockMesh);
 
-    // 3) Arbustos frondosos
-    const { geometry: bushGeo, footprints: bushFootprints } = buildBushes(seed, noise, this.getHeight, rockFootprints);
+    // 3) Árboles frondosos (troncos curvos + copas Voronoi)
+    const { canopyGeometry, trunkGeometry, trunkFootprints } = buildTrees(
+      seed,
+      noise,
+      this.getHeight,
+      rockFootprints
+    );
+    this.treeCanopyMesh = new THREE.Mesh(canopyGeometry, this.treeCanopyMaterial);
+    this.treeCanopyMesh.castShadow = true;
+    this.treeCanopyMesh.receiveShadow = true;
+    this.group.add(this.treeCanopyMesh);
+
+    this.treeTrunkMesh = new THREE.Mesh(trunkGeometry, this.treeTrunkMaterial);
+    this.treeTrunkMesh.castShadow = true;
+    this.treeTrunkMesh.receiveShadow = true;
+    this.group.add(this.treeTrunkMesh);
+
+    // 4) Arbustos frondosos (evitan rocas y el núcleo de los troncos, pueden crecer bajo las copas)
+    const { geometry: bushGeo, footprints: bushFootprints } = buildBushes(
+      seed,
+      noise,
+      this.getHeight,
+      [...rockFootprints, ...trunkFootprints]
+    );
     this.bushMesh = new THREE.Mesh(bushGeo, this.bushMaterial);
     this.bushMesh.castShadow = true;
     this.bushMesh.receiveShadow = true;
     this.group.add(this.bushMesh);
 
-    // 4) Matitas de pasto instanciado (1 draw call)
-    this.grassMesh = buildGrassMesh(seed, noise, this.getHeight, this.grassMaterial, rockFootprints, bushFootprints);
+    // 5) Matitas de pasto instanciado (1 draw call)
+    this.grassMesh = buildGrassMesh(
+      seed,
+      noise,
+      this.getHeight,
+      this.grassMaterial,
+      [...rockFootprints, ...trunkFootprints],
+      bushFootprints
+    );
     this.group.add(this.grassMesh);
 
-    // 5) Geometría unificada para colisiones BVH (terreno + rocas)
-    const tPosOnly = terrainGeo.index ? terrainGeo.toNonIndexed() : terrainGeo.clone();
-    const rPosOnly = rockGeo.index ? rockGeo.toNonIndexed() : rockGeo.clone();
-
-    for (const g of [tPosOnly, rPosOnly]) {
+    // 6) Geometría unificada para colisiones BVH (terreno + rocas + troncos)
+    const colliders = [terrainGeo, rockGeo, trunkGeometry].map((geo) => {
+      const g = geo.index ? geo.toNonIndexed() : geo.clone();
       for (const name of Object.keys(g.attributes)) {
         if (name !== 'position') g.deleteAttribute(name);
       }
-    }
+      return g;
+    });
 
-    this.colliderGeometry = mergeGeometries([tPosOnly, rPosOnly], false);
-    tPosOnly.dispose();
-    rPosOnly.dispose();
+    this.colliderGeometry = mergeGeometries(colliders, false);
+    colliders.forEach((g) => g.dispose());
 
     this.colliderBVH = new MeshBVH(this.colliderGeometry);
     this.colliderGeometry.boundsTree = this.colliderBVH;
@@ -89,6 +126,7 @@ export class WorldManager {
   update(elapsedTime) {
     this.bushMaterial.uniforms.uTime.value = elapsedTime;
     this.grassMaterial.uniforms.uTime.value = elapsedTime;
+    this.treeCanopyMaterial.uniforms.uTime.value = elapsedTime;
   }
 
   getSpawnPoint() {
@@ -102,10 +140,18 @@ export class WorldManager {
     applyRockPreset(this.rockMaterial, preset);
     applyBushPreset(this.bushMaterial, preset);
     applyGrassPreset(this.grassMaterial, preset);
+    applyTreePresets(this.treeCanopyMaterial, this.treeTrunkMaterial, preset);
   }
 
   disposeMeshes() {
-    for (const key of ['terrainMesh', 'rockMesh', 'bushMesh', 'grassMesh']) {
+    for (const key of [
+      'terrainMesh',
+      'rockMesh',
+      'treeCanopyMesh',
+      'treeTrunkMesh',
+      'bushMesh',
+      'grassMesh',
+    ]) {
       const mesh = this[key];
       if (mesh) {
         this.group.remove(mesh);

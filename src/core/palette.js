@@ -11,6 +11,11 @@ export const SURFACE_COLORS = {
   bushLit: new THREE.Color(0.15, 0.45, 0.36),    // Verde esmeralda profundo iluminado
   bushMid: new THREE.Color(0.08, 0.31, 0.27),    // Verde petróleo medio
   bushDark: new THREE.Color(0.04, 0.20, 0.20),   // Sombra profunda de follaje
+  treeLit: new THREE.Color(0.18, 0.54, 0.38),    // Copa iluminada verde esmeralda vibrante
+  treeMid: new THREE.Color(0.10, 0.38, 0.30),    // Copa tono medio bosque
+  treeDark: new THREE.Color(0.05, 0.22, 0.21),   // Sombra profunda bajo la copa
+  trunkLit: new THREE.Color(0.47, 0.34, 0.26),   // Corteza café cálido iluminada
+  trunkDark: new THREE.Color(0.28, 0.20, 0.17),  // Corteza en sombra
   grassTuftDark: new THREE.Color(0.36, 0.59, 0.42),
   grassTuftLight: new THREE.Color(0.50, 0.75, 0.54),
   rockPalettes: [

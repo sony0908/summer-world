@@ -113,7 +113,7 @@ function appendOrganicTube(points, radii, radialSegs, posArr, normArr, idxArr) {
       const b = ring0 + sNext;
       const c = ring1 + s;
       const d = ring1 + sNext;
-      idxArr.push(a, c, b, b, c, d);
+      idxArr.push(a, b, c, b, d, c);
     }
   }
 }

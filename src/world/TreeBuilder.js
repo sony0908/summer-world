@@ -4,7 +4,7 @@ import { WORLD_CONFIG } from './TerrainBuilder.js';
 
 /**
  * Esfera geodésica indexada de alta resolución (detail = 3 -> 642 vértices, 1280 triángulos)
- * para copas frondosas talladas con Voronoi y crestas angulares, igual que los arbustos.
+ * para copas frondosas talladas con Voronoi y crestas angulares.
  */
 function createHighPolySphere(detail = 3) {
   const t = (1 + Math.sqrt(5)) / 2;
@@ -63,9 +63,22 @@ function randomUnitVec(rand) {
   return [r * Math.cos(a), z, r * Math.sin(a)];
 }
 
+function makeClumps(rand, count = 18) {
+  const clumps = [];
+  for (let c = 0; c < count; c++) {
+    const dir = randomUnitVec(rand);
+    clumps.push({
+      x: dir[0],
+      y: dir[1],
+      z: dir[2],
+      puff: 0.14 + rand() * 0.16,
+    });
+  }
+  return clumps;
+}
+
 /**
- * Añade un tubo orgánico ahusado (tronco o rama) siguiendo una polilínea 3D
- * con radios variables a los arrays acumulados de posiciones, normales e índices.
+ * Añade un tubo orgánico ahusado (tronco o rama) con winding order exterior correcto.
  */
 function appendOrganicTube(points, radii, radialSegs, posArr, normArr, idxArr) {
   const baseVert = posArr.length / 3;
@@ -119,9 +132,161 @@ function appendOrganicTube(points, radii, radialSegs, posArr, normArr, idxArr) {
 }
 
 /**
- * Construye árboles procedurales estilo Summer Afternoon:
- * - Troncos orgánicos ligeramente curvos con bifurcaciones y alguna ramita lateral.
- * - Copas frondosas multi-lóbulo esculpidas con Voronoi + ruido angular de crestas.
+ * Genera la receta de tronco, ramas y lóbulos de copa según 5 arquetipos botánicos distintos
+ * para evitar siluetas repetitivas o redondas.
+ */
+function createTreeArchetype(rand, archetypeIdx) {
+  const yaw = rand() * Math.PI * 2;
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+  const rotXZ = (x, z) => [x * cosY - z * sinY, x * sinY + z * cosY];
+
+  const canopyLobes = [];
+  const extraBranches = []; // { fromT, toOffset: [x,y,z], rStart, rEnd }
+  let trunkH, trunkR, bendAng, bendAmp;
+
+  if (archetypeIdx === 0) {
+    // 1) ROBLE ANCHO / SOMBRILLA (copa amplia y asimétrica en 4 masas)
+    trunkH = 3.0 + rand() * 1.4;
+    trunkR = 0.28 + rand() * 0.08;
+    bendAng = yaw;
+    bendAmp = 0.35 + rand() * 0.35;
+    const sc = 2.1 + rand() * 0.7;
+
+    // Masa principal ancha y aplanada
+    const [cx, cz] = rotXZ(0.25, 0);
+    canopyLobes.push({
+      ox: cx, oy: trunkH + sc * 0.72, oz: cz,
+      sx: sc * 1.35, sy: sc * 0.68, sz: sc * 1.12,
+      taperTop: 0.15, flatBottom: 0.55, seed: rand() * 100, clumps: makeClumps(rand, 20),
+    });
+
+    // 3 brazos laterales asimétricos extendidos
+    const offsets = [
+      [sc * 0.92, trunkH + sc * 0.42, sc * 0.35, 0.88, 0.54, 0.78],
+      [-sc * 0.85, trunkH + sc * 0.55, -sc * 0.25, 0.82, 0.58, 0.82],
+      [sc * 0.10, trunkH + sc * 0.38, -sc * 0.88, 0.76, 0.50, 0.74],
+    ];
+    for (const [lx, ly, lz, sx, sy, sz] of offsets) {
+      const [rx, rz] = rotXZ(lx, lz);
+      canopyLobes.push({
+        ox: rx, oy: ly, oz: rz,
+        sx: sc * sx, sy: sc * sy, sz: sc * sz,
+        taperTop: 0.10, flatBottom: 0.52, seed: rand() * 100, clumps: makeClumps(rand, 16),
+      });
+      extraBranches.push({ fromT: 0.72, to: [rx * 0.78, ly - 0.15, rz * 0.78], rStart: trunkR * 0.55, rEnd: trunkR * 0.20 });
+    }
+  } else if (archetypeIdx === 1) {
+    // 2) ÁRBOL ALTO ESBELTO / CIPRÉS ORGÁNICO (silueta vertical ahusada en 3 pisos)
+    trunkH = 2.6 + rand() * 1.2;
+    trunkR = 0.21 + rand() * 0.06;
+    bendAng = yaw;
+    bendAmp = 0.22 + rand() * 0.25;
+    const sc = 1.45 + rand() * 0.50;
+
+    const tiers = [
+      { dy: 0.7, sx: 1.15, sy: 1.05, sz: 1.05, ox: 0.15, oz: 0.0, taper: 0.28 },
+      { dy: 2.1, sx: 0.92, sy: 1.15, sz: 0.88, ox: -0.22, oz: 0.18, taper: 0.38 },
+      { dy: 3.4, sx: 0.62, sy: 0.95, sz: 0.60, ox: 0.12, oz: -0.10, taper: 0.48 },
+    ];
+    for (const t of tiers) {
+      const [rx, rz] = rotXZ(t.ox * sc, t.oz * sc);
+      canopyLobes.push({
+        ox: rx, oy: trunkH + t.dy * sc * 0.78, oz: rz,
+        sx: sc * t.sx, sy: sc * t.sy, sz: sc * t.sz,
+        taperTop: t.taper, flatBottom: 0.72, seed: rand() * 100, clumps: makeClumps(rand, 18),
+      });
+    }
+  } else if (archetypeIdx === 2) {
+    // 3) COSTERO INCLINADO POR EL VIENTO (tronco arqueado + follaje barrido a un lado)
+    trunkH = 3.2 + rand() * 1.2;
+    trunkR = 0.22 + rand() * 0.06;
+    bendAng = yaw;
+    bendAmp = 1.05 + rand() * 0.65;
+    const sc = 1.75 + rand() * 0.55;
+
+    const plumes = [
+      [bendAmp * 0.85, trunkH + sc * 0.45, 0.0, 1.38, 0.62, 0.88, 0.18],
+      [bendAmp * 1.55, trunkH + sc * 0.65, 0.35, 1.15, 0.52, 0.75, 0.24],
+      [bendAmp * 0.35, trunkH + sc * 0.88, -0.45, 0.85, 0.54, 0.72, 0.15],
+    ];
+    for (const [lx, ly, lz, sx, sy, sz, taper] of plumes) {
+      const [rx, rz] = rotXZ(lx, lz);
+      canopyLobes.push({
+        ox: rx, oy: ly, oz: rz,
+        sx: sc * sx, sy: sc * sy, sz: sc * sz,
+        taperTop: taper, flatBottom: 0.50, seed: rand() * 100, clumps: makeClumps(rand, 16),
+      });
+    }
+    const [bx, bz] = rotXZ(bendAmp * 1.35, 0.25);
+    extraBranches.push({ fromT: 0.78, to: [bx, trunkH + sc * 0.5, bz], rStart: trunkR * 0.50, rEnd: trunkR * 0.18 });
+  } else if (archetypeIdx === 3) {
+    // 4) TRONCO BIFURCADO EN Y (dos copas separadas a distinta altura con aire entre medio)
+    trunkH = 2.0 + rand() * 0.9;
+    trunkR = 0.25 + rand() * 0.07;
+    bendAng = yaw;
+    bendAmp = 0.20 + rand() * 0.22;
+    const sc = 1.65 + rand() * 0.55;
+
+    // Rama A (más alta y grande)
+    const [ax, az] = rotXZ(1.45, 0.25);
+    const ay = trunkH + 2.1 + rand() * 0.8;
+    extraBranches.push({ fromT: 0.68, to: [ax, ay, az], rStart: trunkR * 0.64, rEnd: trunkR * 0.24 });
+    canopyLobes.push({
+      ox: ax * 1.05, oy: ay + sc * 0.45, oz: az * 1.05,
+      sx: sc * 1.18, sy: sc * 0.78, sz: sc * 1.02,
+      taperTop: 0.18, flatBottom: 0.60, seed: rand() * 100, clumps: makeClumps(rand, 18),
+    });
+
+    // Rama B (más baja y extendida hacia el lado opuesto)
+    const [bx, bz] = rotXZ(-1.55, -0.35);
+    const by = trunkH + 1.15 + rand() * 0.6;
+    extraBranches.push({ fromT: 0.58, to: [bx, by, bz], rStart: trunkR * 0.58, rEnd: trunkR * 0.22 });
+    canopyLobes.push({
+      ox: bx * 1.08, oy: by + sc * 0.35, oz: bz * 1.08,
+      sx: sc * 0.98, sy: sc * 0.65, sz: sc * 0.88,
+      taperTop: 0.14, flatBottom: 0.55, seed: rand() * 100, clumps: makeClumps(rand, 16),
+    });
+  } else {
+    // 5) PINO / COPA ESCALONADA EN CAPAS (3 plataformas planas angostándose hacia arriba)
+    trunkH = 2.4 + rand() * 1.0;
+    trunkR = 0.22 + rand() * 0.06;
+    bendAng = yaw;
+    bendAmp = 0.18 + rand() * 0.20;
+    const sc = 1.9 + rand() * 0.55;
+
+    const layers = [
+      { dy: 0.35, sx: 1.38, sy: 0.46, sz: 1.28, ox: 0.12, oz: -0.08, taper: 0.34 },
+      { dy: 1.55, sx: 1.02, sy: 0.48, sz: 0.98, ox: -0.14, oz: 0.12, taper: 0.40 },
+      { dy: 2.65, sx: 0.64, sy: 0.56, sz: 0.62, ox: 0.06, oz: -0.04, taper: 0.52 },
+    ];
+    for (const l of layers) {
+      const [rx, rz] = rotXZ(l.ox * sc, l.oz * sc);
+      canopyLobes.push({
+        ox: rx, oy: trunkH + l.dy * sc * 0.72, oz: rz,
+        sx: sc * l.sx, sy: sc * l.sy, sz: sc * l.sz,
+        taperTop: l.taper, flatBottom: 0.38, seed: rand() * 100, clumps: makeClumps(rand, 18),
+      });
+    }
+    // Tronco atraviesa las capas superiores
+    trunkH += sc * 1.45;
+  }
+
+  return {
+    trunkH,
+    trunkR,
+    bendAng,
+    bendAmp,
+    hasLowerTwig: rand() > 0.38,
+    twigAng: rand() * Math.PI * 2,
+    canopyLobes,
+    extraBranches,
+  };
+}
+
+/**
+ * Construye árboles procedurales variados (5 arquetipos botánicos distintos)
+ * con troncos orgánicos curvos y copas frondosas Voronoi.
  */
 export function buildTrees(seed, noise, getHeight, rockFootprints = []) {
   const rand = mulberry32(seed ^ 0x3c6ef372);
@@ -130,7 +295,6 @@ export function buildTrees(seed, noise, getHeight, rockFootprints = []) {
   const trees = [];
   const trunkFootprints = [];
 
-  // Distribuir ~26 árboles formando pequeños bosquecillos + árboles solitarios en colinas
   const groveCenters = [];
   for (let g = 0; g < 6; g++) {
     const a = (g / 6) * Math.PI * 2 + (rand() - 0.5) * 0.55;
@@ -146,14 +310,12 @@ export function buildTrees(seed, noise, getHeight, rockFootprints = []) {
 
     for (let tries = 0; tries < 30; tries++) {
       if (i < 18) {
-        // Agrupados en bosquecillos cálidos (como en image.png)
         const grove = groveCenters[i % groveCenters.length];
         const ga = rand() * Math.PI * 2;
         const gd = 3.5 + Math.sqrt(rand()) * 11.5;
         tx = grove.x + Math.cos(ga) * gd;
         tz = grove.z + Math.sin(ga) * gd;
       } else {
-        // Árboles solitarios en colinas
         const ang = rand() * Math.PI * 2;
         const rad = 12 + Math.sqrt(rand()) * (playRadius - 16);
         tx = Math.cos(ang) * rad;
@@ -180,7 +342,7 @@ export function buildTrees(seed, noise, getHeight, rockFootprints = []) {
       if (blocked) continue;
 
       for (const tf of trunkFootprints) {
-        if (Math.hypot(tx - tf.x, tz - tf.z) < 4.8) {
+        if (Math.hypot(tx - tf.x, tz - tf.z) < 5.0) {
           blocked = true;
           break;
         }
@@ -193,76 +355,18 @@ export function buildTrees(seed, noise, getHeight, rockFootprints = []) {
 
     if (!valid) continue;
 
-    // Variedad de tamaños: árboles grandes majestuosos y árboles medianos
-    const isHero = rand() > 0.45;
-    const trunkH = isHero ? 3.2 + rand() * 1.6 : 2.3 + rand() * 1.1;
-    const trunkR = isHero ? 0.24 + rand() * 0.08 : 0.17 + rand() * 0.06;
-    const canopyScale = isHero ? 2.4 + rand() * 0.95 : 1.55 + rand() * 0.65;
-
-    const bendAng = rand() * Math.PI * 2;
-    const bendAmp = 0.28 + rand() * 0.42;
-
-    // Definir 2 o 3 grandes lóbulos frondosos por copa (silueta nube/árbol Ghibli)
-    const lobeCount = isHero ? (rand() > 0.35 ? 3 : 2) : 2;
-    const canopyLobes = [];
-
-    // Lóbulo central/superior principal
-    canopyLobes.push({
-      ox: Math.cos(bendAng) * bendAmp * 0.8,
-      oy: trunkH + canopyScale * 0.78,
-      oz: Math.sin(bendAng) * bendAmp * 0.8,
-      sx: canopyScale * (1.02 + rand() * 0.24),
-      sy: canopyScale * (0.86 + rand() * 0.22),
-      sz: canopyScale * (0.98 + rand() * 0.24),
-      seed: rand() * 100,
-    });
-
-    // Lóbulos secundarios envolventes
-    const sideBase = rand() * Math.PI * 2;
-    for (let l = 1; l < lobeCount; l++) {
-      const la = sideBase + (l / (lobeCount - 1)) * Math.PI * 1.35 + (rand() - 0.5) * 0.6;
-      const dist = canopyScale * (0.48 + rand() * 0.28);
-      const lScale = canopyScale * (0.66 + rand() * 0.24);
-      canopyLobes.push({
-        ox: Math.cos(bendAng) * bendAmp * 0.6 + Math.cos(la) * dist,
-        oy: trunkH + canopyScale * (0.42 + rand() * 0.44),
-        oz: Math.sin(bendAng) * bendAmp * 0.6 + Math.sin(la) * dist,
-        sx: lScale * (1.0 + rand() * 0.22),
-        sy: lScale * (0.82 + rand() * 0.22),
-        sz: lScale * (0.98 + rand() * 0.22),
-        seed: rand() * 100,
-      });
-    }
-
-    // Centros Voronoi propios por lóbulo para esculpir crestas y bolsillos de sombra
-    for (const lobe of canopyLobes) {
-      const clumpCount = 16 + Math.floor(rand() * 7);
-      lobe.clumps = [];
-      for (let c = 0; c < clumpCount; c++) {
-        const dir = randomUnitVec(rand);
-        lobe.clumps.push({
-          x: dir[0],
-          y: dir[1],
-          z: dir[2],
-          puff: 0.14 + rand() * 0.14,
-        });
-      }
-    }
+    // Alternar arquetipos garantizando variedad en cada bosquecillo
+    const archetypeIdx = (i + Math.floor(rand() * 2)) % 5;
+    const recipe = createTreeArchetype(rand, archetypeIdx);
 
     trees.push({
       x: tx,
       z: tz,
-      trunkH,
-      trunkR,
-      bendAng,
-      bendAmp,
-      hasLowerTwig: rand() > 0.35,
-      twigAng: rand() * Math.PI * 2,
       colorVar: rand(),
-      canopyLobes,
+      ...recipe,
     });
 
-    trunkFootprints.push({ x: tx, z: tz, r: trunkR * 2.2 });
+    trunkFootprints.push({ x: tx, z: tz, r: recipe.trunkR * 2.2 });
   }
 
   // =========================================================================
@@ -277,63 +381,61 @@ export function buildTrees(seed, noise, getHeight, rockFootprints = []) {
     const cosB = Math.cos(tree.bendAng);
     const sinB = Math.sin(tree.bendAng);
 
-    // Tronco principal en curva orgánica S suave, enterrado 55cm bajo el terreno
     const segs = 5;
     const mainPts = [];
     const mainRadii = [];
     for (let s = 0; s <= segs; s++) {
       const t = s / segs;
-      const y = groundY - 0.55 + t * (tree.trunkH + 0.95);
-      const curve = Math.sin(t * Math.PI * 0.95) * tree.bendAmp;
+      const y = groundY - 0.55 + t * (tree.trunkH + 0.85);
+      const curve = Math.sin(t * Math.PI * 0.85) * tree.bendAmp;
       const x = tree.x + cosB * curve;
       const z = tree.z + sinB * curve;
-      // Raíz ligeramente ensanchada en la base, afinándose hacia arriba
       const flare = t < 0.2 ? (1.0 - t / 0.2) * 0.35 : 0.0;
-      const r = tree.trunkR * (1.0 - t * 0.42 + flare);
+      const r = tree.trunkR * (1.0 - t * 0.45 + flare);
       mainPts.push(new THREE.Vector3(x, y, z));
       mainRadii.push(r);
     }
     appendOrganicTube(mainPts, mainRadii, 7, trunkPos, trunkNorm, trunkIdx);
 
-    // Ramas principales conectando la parte alta del tronco hacia cada lóbulo de copa
-    const forkOrigin = mainPts[segs - 1];
-    for (let l = 1; l < tree.canopyLobes.length; l++) {
-      const lobe = tree.canopyLobes[l];
+    // Ramas definidas por el arquetipo
+    for (const br of tree.extraBranches) {
+      const idxF = Math.min(segs - 1, Math.max(1, Math.round(br.fromT * segs)));
+      const origin = mainPts[idxF];
       const target = new THREE.Vector3(
-        tree.x + lobe.ox * 0.72,
-        groundY + lobe.oy - lobe.sy * 0.15,
-        tree.z + lobe.oz * 0.72
+        tree.x + br.to[0],
+        groundY + br.to[1],
+        tree.z + br.to[2]
       );
-      const mid = forkOrigin.clone().lerp(target, 0.5);
-      mid.y += 0.22;
+      const mid = origin.clone().lerp(target, 0.5);
+      mid.y += 0.24;
       appendOrganicTube(
-        [forkOrigin, mid, target],
-        [tree.trunkR * 0.52, tree.trunkR * 0.36, tree.trunkR * 0.18],
-        5,
+        [origin, mid, target],
+        [br.rStart, (br.rStart + br.rEnd) * 0.55, br.rEnd],
+        6,
         trunkPos,
         trunkNorm,
         trunkIdx
       );
     }
 
-    // Ramita lateral seca/expuesta opcional (detalle característico del árbol central en image.png)
+    // Ramita lateral expuesta opcional
     if (tree.hasLowerTwig) {
-      const startPt = mainPts[Math.floor(segs * 0.62)];
+      const startPt = mainPts[Math.floor(segs * 0.56)];
       const ta = tree.twigAng;
-      const len = 0.75 + tree.trunkR * 2.4;
+      const len = 0.72 + tree.trunkR * 2.3;
       const midPt = new THREE.Vector3(
         startPt.x + Math.cos(ta) * len * 0.55,
-        startPt.y + 0.38,
+        startPt.y + 0.34,
         startPt.z + Math.sin(ta) * len * 0.55
       );
       const tipPt = new THREE.Vector3(
         startPt.x + Math.cos(ta) * len,
-        startPt.y + 0.85,
+        startPt.y + 0.82,
         startPt.z + Math.sin(ta) * len
       );
       appendOrganicTube(
         [startPt, midPt, tipPt],
-        [tree.trunkR * 0.36, tree.trunkR * 0.22, tree.trunkR * 0.08],
+        [tree.trunkR * 0.34, tree.trunkR * 0.20, tree.trunkR * 0.08],
         5,
         trunkPos,
         trunkNorm,
@@ -370,19 +472,13 @@ export function buildTrees(seed, noise, getHeight, rockFootprints = []) {
 
   for (const tree of trees) {
     const groundY = getHeight(tree.x, tree.z);
-    // Centro general de toda la copa para calcular normales macro coherentes
-    let crownCX = 0, crownCY = 0, crownCZ = 0;
+    let minCrownY = Infinity;
+    let maxCrownY = -Infinity;
     for (const lobe of tree.canopyLobes) {
-      crownCX += tree.x + lobe.ox;
-      crownCY += groundY + lobe.oy;
-      crownCZ += tree.z + lobe.oz;
+      minCrownY = Math.min(minCrownY, groundY + lobe.oy - lobe.sy);
+      maxCrownY = Math.max(maxCrownY, groundY + lobe.oy + lobe.sy);
     }
-    crownCX /= tree.canopyLobes.length;
-    crownCY /= tree.canopyLobes.length;
-    crownCZ /= tree.canopyLobes.length;
-
-    const crownBottomY = groundY + tree.trunkH * 0.85;
-    const crownSpanH = Math.max(1.5, tree.canopyLobes[0].sy * 2.2);
+    const crownSpanH = Math.max(1.5, maxCrownY - minCrownY);
 
     for (const lobe of tree.canopyLobes) {
       const vOffset = lobeGlobalIdx * vertsPerLobe;
@@ -396,7 +492,6 @@ export function buildTrees(seed, noise, getHeight, rockFootprints = []) {
       for (let v = 0; v < vertsPerLobe; v++) {
         const [vx, vy, vz] = HI_SPHERE.verts[v];
 
-        // Esculpido Voronoi celular + crestas angulares (mismo ADN que los arbustos)
         let d1 = 999;
         let d2 = 999;
         let bestPuff = 0.16;
@@ -413,18 +508,21 @@ export function buildTrees(seed, noise, getHeight, rockFootprints = []) {
         }
 
         const edgeDist = Math.min(1, (d2 - d1) / 0.35);
-        const clumpBulge = Math.pow(edgeDist, 0.50) * (bestPuff * 1.45) - (1.0 - edgeDist) * 0.14;
+        const clumpBulge = Math.pow(edgeDist, 0.48) * (bestPuff * 1.50) - (1.0 - edgeDist) * 0.15;
 
         const n1 = noise.noise3D(vx * 3.4 + lobe.seed, vy * 3.4 - lobe.seed * 0.4, vz * 3.4 + lobe.seed * 0.6);
-        const ridge = (1.0 - Math.abs(n1)) * 0.18 - 0.07;
+        const ridge = (1.0 - Math.abs(n1)) * 0.20 - 0.08;
 
         const r = 0.90 + clumpBulge + ridge;
-        // Base de la copa ligeramente más ancha y plana (como en image.png)
-        const lowerFlat = vy < -0.2 ? 0.85 : 1.0;
 
-        const wx = cx + vx * r * lobe.sx;
-        const wy = cy + vy * r * lobe.sy * lowerFlat;
-        const wz = cz + vz * r * lobe.sz;
+        // Ahusamiento superior (taper) y base aplanada para romper la geometría esférica
+        const topT = Math.max(0, (vy + 0.35) / 1.35);
+        const taper = 1.0 - lobe.taperTop * topT;
+        const yScale = vy < 0 ? lobe.flatBottom : 1.0;
+
+        const wx = cx + vx * r * lobe.sx * taper;
+        const wy = cy + vy * r * lobe.sy * yScale;
+        const wz = cz + vz * r * lobe.sz * taper;
 
         localPts[v] = [wx, wy, wz];
         const p3 = (vOffset + v) * 3;
@@ -432,12 +530,11 @@ export function buildTrees(seed, noise, getHeight, rockFootprints = []) {
         positions[p3 + 1] = wy;
         positions[p3 + 2] = wz;
 
-        heightFactors[vOffset + v] = Math.max(0, Math.min(1, (wy - crownBottomY) / crownSpanH));
+        heightFactors[vOffset + v] = Math.max(0, Math.min(1, (wy - minCrownY) / crownSpanH));
         colorVars[vOffset + v] = tree.colorVar;
         creviceAOs[vOffset + v] = Math.max(0, Math.min(1, edgeDist * 0.85 + 0.15));
       }
 
-      // Normales esculpidas ponderadas por área
       for (let f = 0; f < HI_SPHERE.faces.length; f++) {
         const [ia, ib, ic] = HI_SPHERE.faces[f];
         const A = localPts[ia];
@@ -463,7 +560,6 @@ export function buildTrees(seed, noise, getHeight, rockFootprints = []) {
         indices[f3 + 2] = vOffset + ic;
       }
 
-      // Mezclar 72% normal esculpida + 28% normal macro de la copa
       for (let v = 0; v < vertsPerLobe; v++) {
         const n3 = (vOffset + v) * 3;
         const len = Math.hypot(normals[n3], normals[n3 + 1], normals[n3 + 2]) || 1;
@@ -472,9 +568,9 @@ export function buildTrees(seed, noise, getHeight, rockFootprints = []) {
         const snz = normals[n3 + 2] / len;
 
         const p = localPts[v];
-        let dnx = p[0] - crownCX;
-        let dny = p[1] - crownCY + 0.35;
-        let dnz = p[2] - crownCZ;
+        let dnx = p[0] - cx;
+        let dny = p[1] - cy + 0.30;
+        let dnz = p[2] - cz;
         const dlen = Math.hypot(dnx, dny, dnz) || 1;
         dnx /= dlen; dny /= dlen; dnz /= dlen;
 

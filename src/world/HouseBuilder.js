@@ -244,88 +244,163 @@ export function buildCoastalHouseGeometry(seed = 101) {
 }
 
 /**
- * Cobertizo rústico de madera con techo inclinado de zinc acanalado y puerta metálica gris
- * (orientación del techo 100% corregida y hermética, fiel a image_2.png).
+ * Cobertizo rústico de madera estilo Summer Afternoon (fiel a image_2.png):
+ * - Lámina fina de techo de zinc sinusoidal real con pendiente pronunciada
+ * - Tablas verticales individuales en las 4 paredes en tono madera miel cálida
+ * - Puerta metálica gris-celeste rehundida con marco beige y manilla horizontal
  */
-export function buildWoodenShedGeometry() {
+export function buildWoodenShedGeometry(seed = 202) {
+  const rand = mulberry32(seed);
   const parts = [];
-  const woodMain = 0x9b7a58;
-  const woodPlank = 0x826345;
-  const zincMain = 0x5d7288;
-  const zincHighlight = 0x7790a8;
-  const doorCol = 0xa9b8c2;
-  const frameCol = 0xc9d2d8;
 
-  const w = 3.2;
-  const d = 2.6;
-  const hFront = 2.45; // Más alto al frente (+Z) o atrás según la pendiente natural
-  const hBack = 1.95;
+  const woodPalette = [0xc4a478, 0xbd9d71, 0xc9aa7e, 0xb8976b];
+  const frameCol = 0xd6cab6;
+  const doorCol = 0xa7b7c2;
+  const handleCol = 0xe8dfd0;
+  const zincCol = 0x7a92ab;
 
-  // 1) Cuerpo trapezoidal construido directamente en el plano Z-Y para cero confusión de ejes
-  // ExtrudeGeometry extruye en +Z a partir de un Shape en X-Y -> usamos X como profundidad Z y luego rotamos -90° en Y
-  // Con rotateY(-PI/2): local x -> +z, local z -> -x
-  const shape = new THREE.Shape();
-  shape.moveTo(-d * 0.5, 0);
-  shape.lineTo(d * 0.5, 0);
-  shape.lineTo(d * 0.5, hFront);
-  shape.lineTo(-d * 0.5, hBack);
-  shape.closePath();
+  const w = 3.15;
+  const d = 2.65;
+  const hFront = 2.65;
+  const hBack = 1.42;
 
-  const bodyGeo = new THREE.ExtrudeGeometry(shape, { depth: w, bevelEnabled: false });
-  bodyGeo.rotateY(-Math.PI * 0.5);
-  bodyGeo.translate(w * 0.5, 0, 0);
-  parts.push(colorizeGeometry(bodyGeo, woodMain));
-  bodyGeo.dispose();
+  const heightAtZ = (z) => {
+    const t = (z + d * 0.5) / d; // 0 atrás (-d/2) -> 1 frente (+d/2)
+    return hBack + (hFront - hBack) * t;
+  };
 
-  // 2) Puerta metálica clara encastrada en el frente (+Z) con marco
-  parts.push(makeBox(1.22, 1.88, 0.08, -0.32, 0.94, d * 0.5 + 0.01, frameCol));
-  parts.push(makeBox(1.06, 1.78, 0.10, -0.32, 0.89, d * 0.5 + 0.02, doorCol));
+  // 1) Núcleo interior sellado (evita ver huecos a través de las juntas entre tablas)
+  const coreShape = new THREE.Shape();
+  coreShape.moveTo(-d * 0.5 + 0.04, 0);
+  coreShape.lineTo(d * 0.5 - 0.04, 0);
+  coreShape.lineTo(d * 0.5 - 0.04, hFront - 0.04);
+  coreShape.lineTo(-d * 0.5 + 0.04, hBack - 0.04);
+  coreShape.closePath();
 
-  // 3) Tablas verticales de madera en el frente y laterales
-  for (let i = -4; i <= 4; i++) {
-    const px = i * 0.36;
-    if (px > -0.96 && px < 0.32) continue; // Dejar espacio de la puerta
-    parts.push(makeBox(0.05, hFront - 0.08, 0.05, px, (hFront - 0.08) * 0.5, d * 0.5 + 0.015, woodPlank));
+  const coreGeo = new THREE.ExtrudeGeometry(coreShape, { depth: w - 0.08, bevelEnabled: false });
+  coreGeo.rotateY(-Math.PI * 0.5);
+  coreGeo.translate((w - 0.08) * 0.5, 0, 0);
+  parts.push(colorizeGeometry(coreGeo, 0x7c6347));
+  coreGeo.dispose();
+
+  // 2) Tablas verticales individuales en la pared FRONTAL (+Z) dejando vano de la puerta
+  const doorX = -0.42;
+  const doorW = 1.08;
+  const doorH = 1.86;
+  const doorLeft = doorX - doorW * 0.5 - 0.08;
+  const doorRight = doorX + doorW * 0.5 + 0.08;
+
+  const frontPlanks = 12;
+  const plankW = w / frontPlanks;
+  for (let i = 0; i < frontPlanks; i++) {
+    const px = -w * 0.5 + (i + 0.5) * plankW;
+    const col = woodPalette[Math.floor(rand() * woodPalette.length)];
+    const zJitter = (rand() - 0.5) * 0.018;
+    const pw = plankW - 0.018;
+
+    if (px > doorLeft && px < doorRight) {
+      // Tabla corta sobre el dintel de la puerta
+      const topY = doorH + 0.12;
+      const segH = hFront - topY;
+      if (segH > 0.05) {
+        parts.push(makeBox(pw, segH, 0.07, px, topY + segH * 0.5, d * 0.5 - 0.01 + zJitter, col));
+      }
+    } else {
+      parts.push(makeBox(pw, hFront, 0.07, px, hFront * 0.5, d * 0.5 - 0.01 + zJitter, col));
+    }
   }
 
-  // 4) Techo de zinc acanalado sellado exactamente sobre la arista (-d/2, hBack) -> (+d/2, hFront)
+  // 3) Tablas verticales en la pared TRASERA (-Z)
+  for (let i = 0; i < frontPlanks; i++) {
+    const px = -w * 0.5 + (i + 0.5) * plankW;
+    const col = woodPalette[Math.floor(rand() * woodPalette.length)];
+    const zJitter = (rand() - 0.5) * 0.016;
+    parts.push(makeBox(plankW - 0.018, hBack, 0.07, px, hBack * 0.5, -d * 0.5 + 0.01 + zJitter, col));
+  }
+
+  // 4) Tablas verticales en AMBOS LATERALES (-X y +X) siguiendo la pendiente del techo
+  const sidePlanks = 10;
+  const sidePlankD = d / sidePlanks;
+  for (const side of [-1, 1]) {
+    const wx = side * (w * 0.5 - 0.01);
+    for (let i = 0; i < sidePlanks; i++) {
+      const pz = -d * 0.5 + (i + 0.5) * sidePlankD;
+      const ph = heightAtZ(pz);
+      const col = woodPalette[Math.floor(rand() * woodPalette.length)];
+      const xJitter = (rand() - 0.5) * 0.016;
+      parts.push(makeBox(0.07, ph, sidePlankD - 0.018, wx + xJitter, ph * 0.5, pz, col));
+    }
+  }
+
+  // 5) Puerta metálica gris-celeste rehundida + marco beige + manilla horizontal
+  const frameZ = d * 0.5 + 0.02;
+  const frameThick = 0.09;
+  const frameDepth = 0.11;
+  // Jambas laterales y dintel superior del marco
+  parts.push(makeBox(frameThick, doorH + frameThick, frameDepth, doorX - doorW * 0.5 - frameThick * 0.5, (doorH + frameThick) * 0.5, frameZ, frameCol));
+  parts.push(makeBox(frameThick, doorH + frameThick, frameDepth, doorX + doorW * 0.5 + frameThick * 0.5, (doorH + frameThick) * 0.5, frameZ, frameCol));
+  parts.push(makeBox(doorW + frameThick * 2, frameThick, frameDepth, doorX, doorH + frameThick * 0.5, frameZ, frameCol));
+
+  // Hoja de la puerta rehundida dentro del marco (recibe sombra del dintel y jambas)
+  const doorZ = d * 0.5 - 0.03;
+  parts.push(makeBox(doorW + 0.02, doorH + 0.02, 0.06, doorX, doorH * 0.5, doorZ, doorCol));
+
+  // Manilla horizontal clara sobresaliendo al frente para proyectar su pequeña sombra
+  parts.push(makeBox(0.06, 0.07, 0.06, doorX - doorW * 0.34, 0.94, doorZ + 0.05, handleCol));
+  parts.push(makeBox(0.18, 0.045, 0.04, doorX - doorW * 0.34 + 0.06, 0.94, doorZ + 0.08, handleCol));
+
+  // 6) Techo de zinc acanalado FINO Y SINUSOIDAL REAL (ExtrudeGeometry de onda continua)
   const dz = d;
   const dy = hFront - hBack;
   const baseLen = Math.hypot(dz, dy);
   const uz = dz / baseLen;
   const uy = dy / baseLen;
-
-  // Normal hacia arriba del techo
   const ny = uz;
   const nz = -uy;
 
-  const overhang = 0.42;
-  const startZ = -d * 0.5 - uz * overhang;
-  const startY = hBack - uy * overhang;
-  const endZ = d * 0.5 + uz * overhang;
-  const endY = hFront + uy * overhang;
+  const overhangFront = 0.44;
+  const overhangBack = 0.48;
+  const startZ = -d * 0.5 - uz * overhangBack;
+  const startY = hBack - uy * overhangBack;
+  const endZ = d * 0.5 + uz * overhangFront;
+  const endY = hFront + uy * overhangFront;
   const slopeLen = Math.hypot(endZ - startZ, endY - startY);
 
-  const thick = 0.14;
-  // Centro desplazado (thick*0.5 - 0.04) sobre la normal -> encastra 4cm dentro del cuerpo (cero rendija)
-  const midZ = (startZ + endZ) * 0.5 + nz * (thick * 0.5 - 0.04);
-  const midY = (startY + endY) * 0.5 + ny * (thick * 0.5 - 0.04);
+  const roofW = w + 0.72;
+  const waveCount = 12;
+  const waveAmp = 0.052;
+  const sheetThick = 0.036;
+  const samples = waveCount * 6;
 
-  // Rotación en X: un vector +Z rotado por rotX tiene y' = -z*sin(rotX), z' = z*cos(rotX)
-  // Queremos y'/z' = +dy/dz -> rotX = -atan2(dy, dz)
-  const rotX = -Math.atan2(dy, dz);
-  const roofW = w + 0.65;
-
-  parts.push(makeBox(roofW, thick, slopeLen, 0, midY, midZ, zincMain, rotX, 0, 0));
-
-  // Nervaduras / ondas del zinc acanalado perfectamente alineadas
-  const ribCount = 13;
-  for (let r = 0; r < ribCount; r++) {
-    const rx = -roofW * 0.46 + (r / (ribCount - 1)) * (roofW * 0.92);
-    const ribY = midY + ny * 0.07;
-    const ribZ = midZ + nz * 0.07;
-    parts.push(makeBox(0.11, 0.07, slopeLen, rx, ribY, ribZ, r % 2 === 0 ? zincHighlight : zincMain, rotX, 0, 0));
+  // Perfil de lámina fina ondulada en el plano X-Y
+  const waveShape = new THREE.Shape();
+  for (let s = 0; s <= samples; s++) {
+    const t = s / samples;
+    const x = -roofW * 0.5 + t * roofW;
+    const y = Math.sin(t * waveCount * Math.PI * 2) * waveAmp + sheetThick * 0.5;
+    if (s === 0) waveShape.moveTo(x, y);
+    else waveShape.lineTo(x, y);
   }
+  for (let s = samples; s >= 0; s--) {
+    const t = s / samples;
+    const x = -roofW * 0.5 + t * roofW;
+    const y = Math.sin(t * waveCount * Math.PI * 2) * waveAmp - sheetThick * 0.5;
+    waveShape.lineTo(x, y);
+  }
+  waveShape.closePath();
+
+  const roofGeo = new THREE.ExtrudeGeometry(waveShape, { depth: slopeLen, bevelEnabled: false });
+  roofGeo.translate(0, 0, -slopeLen * 0.5);
+
+  const rotX = -Math.atan2(dy, dz);
+  roofGeo.rotateX(rotX);
+
+  // Encastrar el valle inferior de la onda justo apoyado sobre la pared (cero rendijas)
+  const midZ = (startZ + endZ) * 0.5 + nz * 0.04;
+  const midY = (startY + endY) * 0.5 + ny * 0.04;
+  roofGeo.translate(0, midY, midZ);
+  parts.push(colorizeGeometry(roofGeo, zincCol));
+  roofGeo.dispose();
 
   const merged = mergeGeometries(parts, false);
   parts.forEach((p) => p.dispose());

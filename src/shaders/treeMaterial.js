@@ -9,6 +9,7 @@ import { SURFACE_COLORS } from '../core/palette.js';
 export function createTreeCanopyMaterial(preset) {
   return new THREE.ShaderMaterial({
     lights: true,
+    side: THREE.DoubleSide,
     shadowSide: THREE.DoubleSide,
     uniforms: THREE.UniformsUtils.merge([
       THREE.UniformsLib.lights,
@@ -101,7 +102,16 @@ export function createTreeCanopyMaterial(preset) {
       }
 
       void main() {
+        // Desvanecimiento por franjas horizontales al acercarse o atravesar el follaje
+        float camDist = length(vWorldPos - cameraPosition);
+        float fade = smoothstep(0.65, 2.6, camDist);
+        if (fade < 0.999) {
+          float stripe = fract(gl_FragCoord.y * 0.22);
+          if (stripe > fade) discard;
+        }
+
         vec3 flatN = normalize(cross(dFdx(vWorldPos), dFdy(vWorldPos)));
+        if (!gl_FrontFacing) flatN = -flatN;
         vec3 N = normalize(mix(normalize(vWorldNormal), flatN, 0.70));
         float ndotl = dot(N, uSunDir);
         float shadow = calcRoundedDirectionalShadow();

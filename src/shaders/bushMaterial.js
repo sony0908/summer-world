@@ -8,6 +8,7 @@ import { SURFACE_COLORS } from '../core/palette.js';
 export function createBushMaterial(preset) {
   return new THREE.ShaderMaterial({
     lights: true,
+    side: THREE.DoubleSide,
     shadowSide: THREE.DoubleSide,
     uniforms: THREE.UniformsUtils.merge([
       THREE.UniformsLib.lights,
@@ -99,8 +100,17 @@ export function createBushMaterial(preset) {
       }
 
       void main() {
+        // Desvanecimiento por franjas horizontales al acercarse o entrar en el arbusto
+        float camDist = length(vWorldPos - cameraPosition);
+        float fade = smoothstep(0.55, 2.35, camDist);
+        if (fade < 0.999) {
+          float stripe = fract(gl_FragCoord.y * 0.22);
+          if (stripe > fade) discard;
+        }
+
         // Normal geométrica nítida mezclada con normal suave para cortes angulares pictóricos
         vec3 flatN = normalize(cross(dFdx(vWorldPos), dFdy(vWorldPos)));
+        if (!gl_FrontFacing) flatN = -flatN;
         vec3 N = normalize(mix(normalize(vWorldNormal), flatN, 0.72));
         float ndotl = dot(N, uSunDir);
         float shadow = calcRoundedDirectionalShadow();

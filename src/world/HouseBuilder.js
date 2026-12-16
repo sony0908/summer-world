@@ -71,7 +71,9 @@ export function buildCoastalHouseGeometry(seed = 101) {
   const beamCol = 0x9b8066;
   const woodCol = 0xa98562;
   const trimCol = 0xf4eee0;
-  const glassCol = 0x7aa9c4;
+  const glassCol = 0xbde1ff;
+  const blindCol = 0x88a8a0;
+  const frameSageCol = 0x9cb9ae;
   const plantCol = 0x206852;
   const bracketCol = 0x4f5f70;
 
@@ -297,17 +299,9 @@ export function buildCoastalHouseGeometry(seed = 101) {
     parts.push(makeSculptedLeaf(len, lw, curl, lx, leafTopY, planterZ + (ry > 0 ? 0.04 : -0.03), ry, lz, col));
   }
 
-  // 7) Ventanas laterales con marco y alféizar
+  // 7) Ventanas laterales con marco rehundido, cristal azul cielo y persianas enrollables
   const addSideWindow = (x, y, z, rotY) => {
-    const wf = makeBox(1.18, 1.06, 0.10, 0, 0, 0, trimCol);
-    const wg = makeBox(1.00, 0.88, 0.12, 0, 0, 0.01, glassCol);
-    const wm = makeBox(0.06, 0.90, 0.14, 0, 0, 0.02, trimCol);
-    const ws = makeBox(1.28, 0.09, 0.20, 0, -0.55, 0.04, trimCol);
-    const win = mergeGeometries([wf, wg, wm, ws], false);
-    wf.dispose(); wg.dispose(); wm.dispose(); ws.dispose();
-    win.rotateY(rotY);
-    win.translate(x, y, z);
-    parts.push(win);
+    addFramedWindow(parts, x, y, z, 1.32, 0.96, rotY, glassCol, frameSageCol, blindCol, rand);
   };
 
   addSideWindow(w * 0.5 + 0.01, 1.52, 0.25, Math.PI * 0.5);
@@ -511,12 +505,63 @@ function addPentagonBody(parts, w, wallH, roofH, d, wallCol, baseCol = 0xc9beae)
   parts.push(makeBox(w + 0.14, 0.24, d + 0.14, 0, 0.08, 0, baseCol));
 }
 
-function addFramedWindow(parts, x, y, z, ww, wh, rotY = 0, glassCol = 0x6f99b3, trimCol = 0xf4eee0) {
-  const wf = makeBox(ww + 0.14, wh + 0.14, 0.08, 0, 0, 0, trimCol);
-  const wg = makeBox(ww, wh, 0.10, 0, 0, 0.01, glassCol);
-  const ws = makeBox(ww + 0.22, 0.08, 0.18, 0, -wh * 0.5 - 0.05, 0.04, trimCol);
-  const win = mergeGeometries([wf, wg, ws], false);
-  wf.dispose(); wg.dispose(); ws.dispose();
+/**
+ * Ventana estilo Summer Afternoon (fiel a la referencia):
+ * - Marco sobresaliente de 4 lados + parteluz central (proyecta sombra sobre el cristal)
+ * - Cristal azul cielo luminoso rehundido
+ * - Persianas enrollables bajadas a distinta altura en cada hoja
+ */
+function addFramedWindow(
+  parts,
+  x,
+  y,
+  z,
+  ww,
+  wh,
+  rotY = 0,
+  glassCol = 0xbde1ff,
+  frameCol = 0x9cb9ae,
+  blindCol = 0x86a69e,
+  rand = null
+) {
+  const winParts = [];
+  const ft = 0.075; // Grosor del marco
+  const fd = 0.14;  // Profundidad del marco sobresaliendo del muro
+  const innerW = ww;
+  const innerH = wh;
+
+  // 4 lados del marco exterior sobresaliendo hacia +Z
+  winParts.push(makeBox(innerW + ft * 2, ft, fd, 0, innerH * 0.5 + ft * 0.5, fd * 0.5 - 0.02, frameCol));
+  winParts.push(makeBox(innerW + ft * 2, ft, fd, 0, -innerH * 0.5 - ft * 0.5, fd * 0.5 - 0.02, frameCol));
+  winParts.push(makeBox(ft, innerH, fd, -innerW * 0.5 - ft * 0.5, 0, fd * 0.5 - 0.02, frameCol));
+  winParts.push(makeBox(ft, innerH, fd,  innerW * 0.5 + ft * 0.5, 0, fd * 0.5 - 0.02, frameCol));
+
+  // Cristal luminoso azul cielo rehundido en el fondo del marco
+  winParts.push(makeBox(innerW + 0.02, innerH + 0.02, 0.04, 0, 0, 0.01, glassCol));
+
+  // Parteluz central y persianas enrollables si la ventana es suficientemente ancha
+  const split = innerW >= 0.85;
+  const r1 = rand ? rand() : 0.35;
+  const r2 = rand ? rand() : 0.65;
+
+  if (split) {
+    winParts.push(makeBox(ft * 0.72, innerH, fd * 0.92, 0, 0, fd * 0.46 - 0.02, frameCol));
+
+    const paneW = innerW * 0.5 - ft * 0.32;
+    const dropL = innerH * (0.18 + r1 * 0.24);
+    const dropR = innerH * (0.24 + r2 * 0.26);
+
+    // Persiana hoja izquierda (sobresale delante del cristal para proyectar sombra)
+    winParts.push(makeBox(paneW, dropL, 0.045, -innerW * 0.25 - ft * 0.16, innerH * 0.5 - dropL * 0.5, 0.055, blindCol));
+    // Persiana hoja derecha a distinta altura
+    winParts.push(makeBox(paneW, dropR, 0.045,  innerW * 0.25 + ft * 0.16, innerH * 0.5 - dropR * 0.5, 0.055, blindCol));
+  } else {
+    const drop = innerH * (0.22 + r1 * 0.22);
+    winParts.push(makeBox(innerW, drop, 0.045, 0, innerH * 0.5 - drop * 0.5, 0.055, blindCol));
+  }
+
+  const win = mergeGeometries(winParts, false);
+  winParts.forEach((p) => p.dispose());
   if (rotY) win.rotateY(rotY);
   win.translate(x, y, z);
   parts.push(win);
@@ -550,11 +595,12 @@ function addAwningPorch(parts, x, yTop, zCenter, width, depth, roofCol, postCol 
 function pickVillageColors(rand) {
   const walls = [0xefe4cf, 0xead8c6, 0xf2e7d3, 0xe5d9c8];
   const roofs = [0x5d748f, 0x677e96, 0xc86b58, 0x71859c];
+  const frames = [0x9cb9ae, 0xa2bdb0, 0x95b2a8, 0xb2c2b6];
   return {
     wall: walls[Math.floor(rand() * walls.length)],
     roof: roofs[Math.floor(rand() * roofs.length)],
-    glass: 0x76a2bd,
-    trim: 0xf6f0e2,
+    glass: 0xbde1ff,
+    trim: frames[Math.floor(rand() * frames.length)],
   };
 }
 

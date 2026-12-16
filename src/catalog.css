@@ -180,7 +180,48 @@ html, body, #stage {
   color: #5c5347;
 }
 
+#sub-variants {
+  position: fixed;
+  top: 70px;
+  left: 252px;
+  right: 16px;
+  display: none;
+  flex-wrap: wrap;
+  gap: 6px;
+  z-index: 20;
+  pointer-events: none;
+}
+#sub-variants.visible {
+  display: flex;
+}
+.sub-pill {
+  pointer-events: auto;
+  border: none;
+  border-radius: 999px;
+  padding: 6px 12px;
+  background: rgba(250, 244, 230, 0.92);
+  color: #4a4339;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 3px 8px rgba(24, 42, 60, 0.16), inset 0 -2px 0 rgba(168, 152, 126, 0.3);
+  transition: transform 0.14s ease, background 0.14s ease;
+}
+.sub-pill:hover {
+  background: #fffaf0;
+  transform: translateY(-1px);
+}
+.sub-pill.active {
+  background: #2f7d5b;
+  color: #fffaf0;
+}
+
 @media (max-width: 720px) {
+  #sub-variants {
+    top: 64px;
+    left: 12px;
+    right: 12px;
+  }
   .title-pill { display: none; }
   #catalog-panel {
     top: auto;

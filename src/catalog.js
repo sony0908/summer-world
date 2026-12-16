@@ -13,10 +13,12 @@ import {
   applyTreePresets,
 } from './shaders/treeMaterial.js';
 import { createCelPropMaterial, applyCelPropPreset } from './shaders/celPropMaterial.js';
+import { createSketchLines } from './shaders/sketchEdges.js';
 import { buildSingleCloudGeometry, createCloudMaterial, applyCloudPreset } from './world/CloudBuilder.js';
 import { buildRocksGeometry } from './world/RockBuilder.js';
 import { buildBushes } from './world/BushBuilder.js';
-import { buildTrees } from './world/TreeBuilder.js';
+import { buildSingleTreeArchetype } from './world/TreeBuilder.js';
+import { buildConicalPine } from './world/PineBuilder.js';
 import { buildGrassMesh } from './world/GrassBuilder.js';
 import { buildCoastalHouseGeometry, buildWoodenShedGeometry } from './world/HouseBuilder.js';
 import { buildPalmTreeGeometry } from './world/PalmBuilder.js';
@@ -37,23 +39,24 @@ stage.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 320);
-camera.position.set(7.5, 4.8, 9.5);
+camera.position.set(8.8, 5.2, 10.2);
 
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.dampingFactor = 0.07;
 controls.maxPolarAngle = Math.PI * 0.49;
 controls.minDistance = 2.0;
-controls.maxDistance = 28.0;
+controls.maxDistance = 32.0;
 controls.autoRotate = true;
-controls.autoRotateSpeed = 1.2;
+controls.autoRotateSpeed = 1.1;
 
 // =========================================================================
-// 2. ILUMINACIÓN, CIELO Y PEDESTAL DE PASTO
+// 2. ILUMINACIÓN, CIELO Y PEDESTAL
 // =========================================================================
 let presetIndex = 0;
 let currentSeed = 1042;
 let currentAssetId = 'house';
+let currentTreeVariant = 'all';
 
 function getCatalogPreset(idx) {
   const base = LIGHTING_PRESETS[idx];
@@ -68,12 +71,12 @@ const initialPreset = getCatalogPreset(presetIndex);
 const sunLight = new THREE.DirectionalLight(0xffffff, 1.0);
 sunLight.castShadow = true;
 sunLight.shadow.mapSize.set(2048, 2048);
-sunLight.shadow.camera.left = -12;
-sunLight.shadow.camera.right = 12;
-sunLight.shadow.camera.top = 12;
-sunLight.shadow.camera.bottom = -12;
+sunLight.shadow.camera.left = -16;
+sunLight.shadow.camera.right = 16;
+sunLight.shadow.camera.top = 16;
+sunLight.shadow.camera.bottom = -16;
 sunLight.shadow.camera.near = 2;
-sunLight.shadow.camera.far = 48;
+sunLight.shadow.camera.far = 56;
 sunLight.shadow.bias = -0.00015;
 sunLight.shadow.normalBias = 0.03;
 sunLight.shadow.radius = 1.5;
@@ -81,7 +84,7 @@ scene.add(sunLight);
 scene.add(sunLight.target);
 
 function syncSunPosition(preset) {
-  sunLight.position.set(preset.sunDir.x * 22, preset.sunDir.y * 22, preset.sunDir.z * 22);
+  sunLight.position.set(preset.sunDir.x * 26, preset.sunDir.y * 26, preset.sunDir.z * 26);
   sunLight.target.position.set(0, 0, 0);
   sunLight.target.updateMatrixWorld();
 }
@@ -90,7 +93,6 @@ syncSunPosition(initialPreset);
 const skyDome = createSkyDome(initialPreset);
 scene.add(skyDome);
 
-// Materiales compartidos del catálogo
 const rockMat = createRockMaterial(initialPreset);
 const bushMat = createBushMaterial(initialPreset);
 const grassMat = createGrassMaterial(initialPreset);
@@ -99,8 +101,7 @@ const treeTrunkMat = createTreeTrunkMaterial(initialPreset);
 const propMat = createCelPropMaterial(initialPreset, { fog: false });
 const cloudMat = createCloudMaterial(initialPreset);
 
-// Pedestal circular de pasto pastel (recibe sombras nítidas)
-const pedestalGeo = new THREE.CylinderGeometry(7.2, 6.6, 0.55, 48);
+const pedestalGeo = new THREE.CylinderGeometry(11.5, 10.6, 0.6, 56);
 const pedestalColor = new Float32Array(pedestalGeo.attributes.position.count * 3);
 for (let i = 0; i < pedestalGeo.attributes.position.count; i++) {
   pedestalColor[i * 3] = SURFACE_COLORS.grassBase.r;
@@ -110,24 +111,151 @@ for (let i = 0; i < pedestalGeo.attributes.position.count; i++) {
 pedestalGeo.setAttribute('color', new THREE.BufferAttribute(pedestalColor, 3));
 const pedestalMat = createCelPropMaterial(initialPreset, { fog: false });
 const pedestal = new THREE.Mesh(pedestalGeo, pedestalMat);
-pedestal.position.y = -0.275;
+pedestal.position.y = -0.3;
 pedestal.receiveShadow = true;
 scene.add(pedestal);
 
 // =========================================================================
-// 3. DEFINICIÓN DEL CATÁLOGO DE OBJETOS PROCEDURALES
+// 3. SUB-VARIANTES DEL APARTADO "ÁRBOLES"
+// =========================================================================
+function makeTreeMeshPair(canopyGeometry, trunkGeometry) {
+  const g = new THREE.Group();
+  const canopy = new THREE.Mesh(canopyGeometry, treeCanopyMat);
+  const trunk = new THREE.Mesh(trunkGeometry, treeTrunkMat);
+  canopy.castShadow = canopy.receiveShadow = true;
+  trunk.castShadow = trunk.receiveShadow = true;
+  g.add(canopy, trunk);
+  return g;
+}
+
+const TREE_VARIANTS = [
+  {
+    id: 'all',
+    label: 'Todos los árboles',
+    module: 'TreeBuilder + Pine + Palm',
+    desc: 'Vista general de todos los tipos de árboles disponibles: pino cónico clásico, roble ancho, ciprés esbelto, costero inclinado, bifurcado en Y, pino escalonado y palmera costera.',
+    camPos: [14.5, 8.2, 16.5],
+    targetY: 3.2,
+    build(seed) {
+      const noise = new SeededNoise(seed);
+      const group = new THREE.Group();
+
+      const items = [
+        { pos: [-6.5, 0, -2.5], build: () => { const p = buildConicalPine(seed + 11); return makeTreeMeshPair(p.canopyGeometry, p.trunkGeometry); } },
+        { pos: [-2.0, 0, -4.5], build: () => { const t = buildSingleTreeArchetype(0, seed + 22, noise); return makeTreeMeshPair(t.canopyGeometry, t.trunkGeometry); } },
+        { pos: [3.5, 0, -3.5], build: () => { const t = buildSingleTreeArchetype(1, seed + 33, noise); return makeTreeMeshPair(t.canopyGeometry, t.trunkGeometry); } },
+        { pos: [6.8, 0, 1.5], build: () => { const m = new THREE.Mesh(buildPalmTreeGeometry(seed + 44), propMat); m.castShadow = m.receiveShadow = true; return m; } },
+        { pos: [2.2, 0, 4.2], build: () => { const t = buildSingleTreeArchetype(4, seed + 55, noise); return makeTreeMeshPair(t.canopyGeometry, t.trunkGeometry); } },
+        { pos: [-3.5, 0, 3.8], build: () => { const t = buildSingleTreeArchetype(3, seed + 66, noise); return makeTreeMeshPair(t.canopyGeometry, t.trunkGeometry); } },
+        { pos: [0.0, 0, 0.2], build: () => { const t = buildSingleTreeArchetype(2, seed + 77, noise); return makeTreeMeshPair(t.canopyGeometry, t.trunkGeometry); } },
+      ];
+
+      for (const it of items) {
+        const obj = it.build();
+        obj.position.set(...it.pos);
+        group.add(obj);
+      }
+      return group;
+    },
+  },
+  {
+    id: 'pine_conical',
+    label: 'Pino cónico',
+    module: 'PineBuilder.js',
+    desc: 'Pino clásico de bosque con 5 a 6 faldones cónicos festoneados y sombreado cel-shaded en 3 tonos verde bosque.',
+    camPos: [7.8, 4.8, 8.8],
+    targetY: 3.3,
+    build(seed) {
+      const p = buildConicalPine(seed);
+      return makeTreeMeshPair(p.canopyGeometry, p.trunkGeometry);
+    },
+  },
+  {
+    id: 'oak',
+    label: 'Roble ancho',
+    module: 'TreeBuilder.js',
+    desc: 'Copa amplia tipo sombrilla compuesta por 4 masas Voronoi asimétricas sostenidas por ramas gruesas.',
+    camPos: [9.0, 5.4, 10.2],
+    targetY: 3.4,
+    build(seed) {
+      const t = buildSingleTreeArchetype(0, seed, new SeededNoise(seed));
+      return makeTreeMeshPair(t.canopyGeometry, t.trunkGeometry);
+    },
+  },
+  {
+    id: 'palm',
+    label: 'Palmera costera',
+    module: 'PalmBuilder.js',
+    desc: 'Palmera veraniega de tronco curvo anillado y corona de 8–9 frondas arqueadas en verde esmeralda.',
+    camPos: [7.8, 4.8, 8.6],
+    targetY: 3.1,
+    build(seed) {
+      const geo = buildPalmTreeGeometry(seed);
+      const mesh = new THREE.Mesh(geo, propMat);
+      mesh.castShadow = mesh.receiveShadow = true;
+      return mesh;
+    },
+  },
+  {
+    id: 'forked',
+    label: 'Bifurcado en Y',
+    module: 'TreeBuilder.js',
+    desc: 'Tronco que se divide bajo en dos ramas divergentes con copas a distinta altura y espacio libre entre ellas.',
+    camPos: [8.8, 5.0, 9.8],
+    targetY: 3.2,
+    build(seed) {
+      const t = buildSingleTreeArchetype(3, seed, new SeededNoise(seed));
+      return makeTreeMeshPair(t.canopyGeometry, t.trunkGeometry);
+    },
+  },
+  {
+    id: 'windswept',
+    label: 'Costero inclinado',
+    module: 'TreeBuilder.js',
+    desc: 'Árbol moldeado por la brisa marina con tronco arqueado y follaje extendido hacia un costado.',
+    camPos: [8.8, 5.0, 9.8],
+    targetY: 3.2,
+    build(seed) {
+      const t = buildSingleTreeArchetype(2, seed, new SeededNoise(seed));
+      return makeTreeMeshPair(t.canopyGeometry, t.trunkGeometry);
+    },
+  },
+  {
+    id: 'tiered_pine',
+    label: 'Pino escalonado',
+    module: 'TreeBuilder.js',
+    desc: 'Pino estilizado de 3 plataformas frondosas planas y anchas abajo que se angostan hacia la cima.',
+    camPos: [8.6, 5.0, 9.6],
+    targetY: 3.4,
+    build(seed) {
+      const t = buildSingleTreeArchetype(4, seed, new SeededNoise(seed));
+      return makeTreeMeshPair(t.canopyGeometry, t.trunkGeometry);
+    },
+  },
+  {
+    id: 'cypress',
+    label: 'Ciprés esbelto',
+    module: 'TreeBuilder.js',
+    desc: 'Silueta alta y vertical en 3 pisos irregulares ahusados para romper el horizonte.',
+    camPos: [8.4, 5.2, 9.4],
+    targetY: 3.6,
+    build(seed) {
+      const t = buildSingleTreeArchetype(1, seed, new SeededNoise(seed));
+      return makeTreeMeshPair(t.canopyGeometry, t.trunkGeometry);
+    },
+  },
+];
+
+// =========================================================================
+// 4. APARTADOS PRINCIPALES DEL CATÁLOGO
 // =========================================================================
 const flatHeight = () => 0;
 
-function extractCenteredSubset(mesh, targetRadius = 5.5) {
-  // Recalcula bounding box y centra el objeto en X/Z con la base apoyada en Y=0
-  const box = new THREE.Box3().setFromObject(mesh);
-  const center = box.getCenter(new THREE.Vector3());
-  mesh.position.x -= center.x;
-  mesh.position.z -= center.z;
-  mesh.position.y -= box.min.y;
-  const size = box.getSize(new THREE.Vector3());
-  return { size, maxDim: Math.max(size.x, size.y, size.z, targetRadius * 0.4) };
+function wrapWithSketchLines(mesh, seed, thresholdAngle = 24) {
+  const group = new THREE.Group();
+  const lines = createSketchLines(mesh.geometry, { seed, thresholdAngle });
+  group.add(mesh, lines);
+  return group;
 }
 
 const CATALOG_ITEMS = [
@@ -136,16 +264,15 @@ const CATALOG_ITEMS = [
     name: 'Casa costera',
     tag: 'Arquitectura',
     module: 'HouseBuilder.js',
-    desc: 'Casa procedural de 1 o 2 pisos en tonos pastel con techo a dos aguas terracota/rosa, porche con columnas, ventanas con marco y chimenea. Pulsa R para variar colores y altura.',
+    desc: 'Techo sellado sin rendijas, vigas de madera, puerta en arco, persiana verde con lamas, jardinera con plantitas y líneas discontinuas estilo dibujado. Pulsa R para variar estilo y paleta.',
     showPedestal: true,
-    camPos: [8.8, 5.2, 10.2],
-    targetY: 2.6,
+    camPos: [8.6, 4.8, 10.2],
+    targetY: 2.5,
     build(seed) {
       const geo = buildCoastalHouseGeometry(seed);
       const mesh = new THREE.Mesh(geo, propMat);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      return { object: mesh };
+      mesh.castShadow = mesh.receiveShadow = true;
+      return { object: wrapWithSketchLines(mesh, seed, 24) };
     },
   },
   {
@@ -153,48 +280,39 @@ const CATALOG_ITEMS = [
     name: 'Cobertizo de madera',
     tag: 'Arquitectura',
     module: 'HouseBuilder.js',
-    desc: 'Cabaña rústica de madera vertical con techo inclinado de zinc acanalado celeste-gris, fiel al estilo de Summer Afternoon.',
+    desc: 'Cabaña de tablas verticales con puerta metálica clara, techo de zinc acanalado sellado con la inclinación corregida y trazos dibujados no uniformes.',
     showPedestal: true,
-    camPos: [5.5, 3.2, 6.2],
+    camPos: [5.4, 3.0, 6.4],
     targetY: 1.4,
-    build() {
+    build(seed) {
       const geo = buildWoodenShedGeometry();
       const mesh = new THREE.Mesh(geo, propMat);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      return { object: mesh };
+      mesh.castShadow = mesh.receiveShadow = true;
+      return { object: wrapWithSketchLines(mesh, seed + 5, 22) };
     },
   },
   {
-    id: 'tree',
-    name: 'Árbol frondoso',
-    tag: 'Vegetación',
-    module: 'TreeBuilder.js',
-    desc: 'Tronco orgánico curvo con ramas bifurcadas y copa Voronoi multi-lóbulo de 3 bandas cel-shaded que se mece suavemente con la brisa.',
+    id: 'trees',
+    name: 'Árboles',
+    tag: '7 especies + palmeras',
+    module: 'TreeBuilder + Pine + Palm',
+    desc: 'Apartado completo de árboles: selecciona arriba entre pino cónico, roble ancho, palmera costera, bifurcado en Y, costero inclinado, pino escalonado, ciprés o todos juntos.',
     showPedestal: true,
-    camPos: [8.5, 5.2, 9.5],
-    targetY: 3.4,
+    hasTreeVariants: true,
+    camPos: [14.5, 8.2, 16.5],
+    targetY: 3.2,
     build(seed) {
-      // Construir un único árbol muestra centrado usando la misma receta
-      const noise = new SeededNoise(seed);
-      const { canopyGeometry, trunkGeometry } = buildTrees(seed, noise, flatHeight, []);
-      // Tomar solo el primer árbol extrayendo vértices cercanos al primer tronco
-      const group = new THREE.Group();
-      const canopy = new THREE.Mesh(canopyGeometry, treeCanopyMat);
-      const trunk = new THREE.Mesh(trunkGeometry, treeTrunkMat);
-      canopy.castShadow = canopy.receiveShadow = true;
-      trunk.castShadow = trunk.receiveShadow = true;
-      group.add(canopy, trunk);
-
-      // Reubicar centrando el árbol más cercano al origen
-      const posAttr = trunkGeometry.attributes.position;
-      let cx = 0, cz = 0;
-      if (posAttr.count > 0) {
-        cx = posAttr.getX(0);
-        cz = posAttr.getZ(0);
-      }
-      group.position.set(-cx, 0, -cz);
-      return { object: group };
+      const variant = TREE_VARIANTS.find((v) => v.id === currentTreeVariant) || TREE_VARIANTS[0];
+      return {
+        object: variant.build(seed),
+        overrideMeta: {
+          name: `Árboles · ${variant.label}`,
+          module: variant.module,
+          desc: variant.desc,
+          camPos: variant.camPos,
+          targetY: variant.targetY,
+        },
+      };
     },
   },
   {
@@ -202,7 +320,7 @@ const CATALOG_ITEMS = [
     name: 'Arbusto Voronoi',
     tag: 'Vegetación',
     module: 'BushBuilder.js',
-    desc: 'Masa de alta densidad (1,280 triángulos) tallada con 18–24 racimos Voronoi, crestas angulares, oclusión ambiental en pliegues y 3 tonos verde petróleo sin degradados.',
+    desc: 'Masa de alta densidad (1,280 triángulos) tallada con racimos Voronoi, 3 tonos verde petróleo parejos y desvanecimiento por líneas horizontales al acercar el zoom.',
     showPedestal: true,
     camPos: [4.2, 2.5, 4.8],
     targetY: 1.0,
@@ -214,23 +332,6 @@ const CATALOG_ITEMS = [
       if (footprints.length > 0) {
         mesh.position.set(-footprints[0].x, 0.25, -footprints[0].z);
       }
-      return { object: mesh };
-    },
-  },
-  {
-    id: 'palm',
-    name: 'Palmera costera',
-    tag: 'Vegetación',
-    module: 'PalmBuilder.js',
-    desc: 'Palmera veraniega de tronco curvo anillado y corona de 8–9 frondas arqueadas en verde esmeralda profundo.',
-    showPedestal: true,
-    camPos: [7.8, 4.8, 8.6],
-    targetY: 3.1,
-    build(seed) {
-      const geo = buildPalmTreeGeometry(seed);
-      const mesh = new THREE.Mesh(geo, propMat);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
       return { object: mesh };
     },
   },
@@ -304,11 +405,11 @@ const CATALOG_ITEMS = [
     name: 'Farol y banca',
     tag: 'Mobiliario',
     module: 'PropBuilder.js',
-    desc: 'Poste de luz curvo con ampolleta cálida y banca de madera para decorar caminos, plazas y miradores.',
+    desc: 'Poste de luz curvo con ampolleta cálida y banca de madera con líneas sutiles dibujadas para caminos y miradores.',
     showPedestal: true,
     camPos: [5.6, 3.2, 6.2],
     targetY: 2.0,
-    build() {
+    build(seed) {
       const group = new THREE.Group();
       const lamp = new THREE.Mesh(buildStreetLampGeometry(), propMat);
       lamp.position.set(-1.3, 0, 0);
@@ -319,14 +420,17 @@ const CATALOG_ITEMS = [
       bench.rotation.y = -0.35;
       bench.castShadow = bench.receiveShadow = true;
 
-      group.add(lamp, bench);
+      group.add(
+        wrapWithSketchLines(lamp, seed + 1, 26),
+        wrapWithSketchLines(bench, seed + 2, 26)
+      );
       return { object: group };
     },
   },
 ];
 
 // =========================================================================
-// 4. GESTIÓN DEL ESCENARIO DEL CATÁLOGO
+// 5. GESTIÓN DEL ESCENARIO Y SELECTORES
 // =========================================================================
 let activeRoot = null;
 let activeUpdater = null;
@@ -347,10 +451,26 @@ function disposeObject(obj) {
   if (!obj) return;
   scene.remove(obj);
   obj.traverse((child) => {
-    if (child.isMesh && child.geometry) {
+    if ((child.isMesh || child.isLineSegments) && child.geometry) {
       child.geometry.dispose();
     }
+    if (child.isLineSegments && child.material) {
+      child.material.dispose();
+    }
   });
+}
+
+const subBar = document.getElementById('sub-variants');
+for (const v of TREE_VARIANTS) {
+  const pill = document.createElement('button');
+  pill.className = 'sub-pill';
+  pill.dataset.vid = v.id;
+  pill.textContent = v.label;
+  pill.addEventListener('click', () => {
+    currentTreeVariant = v.id;
+    showAsset('trees', true);
+  });
+  subBar.appendChild(pill);
 }
 
 function showAsset(id, resetCamera = true) {
@@ -365,25 +485,29 @@ function showAsset(id, resetCamera = true) {
   activeUpdater = built.update || null;
   scene.add(activeRoot);
 
+  const meta = built.overrideMeta || item;
   pedestal.visible = item.showPedestal;
+  subBar.classList.toggle('visible', Boolean(item.hasTreeVariants));
 
   if (resetCamera) {
-    camera.position.set(...item.camPos);
-    controls.target.set(0, item.targetY, 0);
+    camera.position.set(...meta.camPos);
+    controls.target.set(0, meta.targetY, 0);
     controls.update();
   }
 
-  document.getElementById('asset-name').textContent = item.name;
-  document.getElementById('asset-module').textContent = item.module;
-  document.getElementById('asset-desc').textContent = item.desc;
+  document.getElementById('asset-name').textContent = meta.name;
+  document.getElementById('asset-module').textContent = meta.module;
+  document.getElementById('asset-desc').textContent = meta.desc;
   document.getElementById('item-stats').textContent = `${countTriangles(activeRoot).toLocaleString('es-CL')} triángulos · #${currentSeed}`;
 
   document.querySelectorAll('.cat-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.id === item.id);
   });
+  document.querySelectorAll('.sub-pill').forEach((pill) => {
+    pill.classList.toggle('active', pill.dataset.vid === currentTreeVariant);
+  });
 }
 
-// Construir botones del panel lateral
 const listEl = document.getElementById('catalog-list');
 for (const item of CATALOG_ITEMS) {
   const btn = document.createElement('button');
@@ -436,7 +560,7 @@ window.addEventListener('resize', () => {
 showAsset('house', true);
 
 // =========================================================================
-// 5. BUCLE DE ANIMACIÓN
+// 6. BUCLE DE ANIMACIÓN
 // =========================================================================
 const clock = new THREE.Clock();
 

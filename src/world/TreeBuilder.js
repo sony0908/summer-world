@@ -598,3 +598,160 @@ export function buildTrees(seed, noise, getHeight, rockFootprints = []) {
 
   return { canopyGeometry, trunkGeometry, trunkFootprints };
 }
+
+/**
+ * Construye un único árbol centrado en el origen (0, 0, 0) para el Catálogo 3D,
+ * permitiendo inspeccionar cada uno de los 5 arquetipos botánicos individualmente.
+ */
+export function buildSingleTreeArchetype(archetypeIdx, seed, noise) {
+  const rand = mulberry32(seed ^ (archetypeIdx * 2654435761));
+  const recipe = createTreeArchetype(rand, archetypeIdx);
+
+  const trunkPos = [];
+  const trunkNorm = [];
+  const trunkIdx = [];
+
+  const cosB = Math.cos(recipe.bendAng);
+  const sinB = Math.sin(recipe.bendAng);
+  const segs = 5;
+  const mainPts = [];
+  const mainRadii = [];
+  for (let s = 0; s <= segs; s++) {
+    const t = s / segs;
+    const y = -0.2 + t * (recipe.trunkH + 0.5);
+    const curve = Math.sin(t * Math.PI * 0.85) * recipe.bendAmp;
+    const flare = t < 0.2 ? (1.0 - t / 0.2) * 0.35 : 0.0;
+    const r = recipe.trunkR * (1.0 - t * 0.45 + flare);
+    mainPts.push(new THREE.Vector3(cosB * curve, y, sinB * curve));
+    mainRadii.push(r);
+  }
+  appendOrganicTube(mainPts, mainRadii, 7, trunkPos, trunkNorm, trunkIdx);
+
+  for (const br of recipe.extraBranches) {
+    const idxF = Math.min(segs - 1, Math.max(1, Math.round(br.fromT * segs)));
+    const origin = mainPts[idxF];
+    const target = new THREE.Vector3(br.to[0], br.to[1], br.to[2]);
+    const mid = origin.clone().lerp(target, 0.5);
+    mid.y += 0.24;
+    appendOrganicTube(
+      [origin, mid, target],
+      [br.rStart, (br.rStart + br.rEnd) * 0.55, br.rEnd],
+      6,
+      trunkPos,
+      trunkNorm,
+      trunkIdx
+    );
+  }
+
+  if (recipe.hasLowerTwig) {
+    const startPt = mainPts[Math.floor(segs * 0.56)];
+    const ta = recipe.twigAng;
+    const len = 0.72 + recipe.trunkR * 2.3;
+    const midPt = new THREE.Vector3(startPt.x + Math.cos(ta) * len * 0.55, startPt.y + 0.34, startPt.z + Math.sin(ta) * len * 0.55);
+    const tipPt = new THREE.Vector3(startPt.x + Math.cos(ta) * len, startPt.y + 0.82, startPt.z + Math.sin(ta) * len);
+    appendOrganicTube([startPt, midPt, tipPt], [recipe.trunkR * 0.34, recipe.trunkR * 0.20, recipe.trunkR * 0.08], 5, trunkPos, trunkNorm, trunkIdx);
+  }
+
+  const trunkGeometry = new THREE.BufferGeometry();
+  trunkGeometry.setAttribute('position', new THREE.Float32BufferAttribute(trunkPos, 3));
+  trunkGeometry.setAttribute('normal', new THREE.Float32BufferAttribute(trunkNorm, 3));
+  trunkGeometry.setIndex(trunkIdx);
+  trunkGeometry.computeBoundingSphere();
+
+  const vertsPerLobe = HI_SPHERE.verts.length;
+  const indicesPerLobe = HI_SPHERE.faces.length * 3;
+  const totalVerts = recipe.canopyLobes.length * vertsPerLobe;
+  const totalIndices = recipe.canopyLobes.length * indicesPerLobe;
+
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  const heightFactors = new Float32Array(totalVerts);
+  const colorVars = new Float32Array(totalVerts);
+  const creviceAOs = new Float32Array(totalVerts);
+  const indices = new Uint32Array(totalIndices);
+
+  let minCrownY = Infinity;
+  let maxCrownY = -Infinity;
+  for (const lobe of recipe.canopyLobes) {
+    minCrownY = Math.min(minCrownY, lobe.oy - lobe.sy);
+    maxCrownY = Math.max(maxCrownY, lobe.oy + lobe.sy);
+  }
+  const crownSpanH = Math.max(1.5, maxCrownY - minCrownY);
+  const colorVar = rand();
+
+  for (let l = 0; l < recipe.canopyLobes.length; l++) {
+    const lobe = recipe.canopyLobes[l];
+    const vOffset = l * vertsPerLobe;
+    const iOffset = l * indicesPerLobe;
+    const localPts = new Array(vertsPerLobe);
+
+    for (let v = 0; v < vertsPerLobe; v++) {
+      const [vx, vy, vz] = HI_SPHERE.verts[v];
+      let d1 = 999, d2 = 999, bestPuff = 0.16;
+      for (let c = 0; c < lobe.clumps.length; c++) {
+        const cl = lobe.clumps[c];
+        const dist = Math.hypot(vx - cl.x, vy - cl.y, vz - cl.z);
+        if (dist < d1) { d2 = d1; d1 = dist; bestPuff = cl.puff; }
+        else if (dist < d2) { d2 = dist; }
+      }
+      const edgeDist = Math.min(1, (d2 - d1) / 0.35);
+      const clumpBulge = Math.pow(edgeDist, 0.48) * (bestPuff * 1.50) - (1.0 - edgeDist) * 0.15;
+      const n1 = noise.noise3D(vx * 3.4 + lobe.seed, vy * 3.4 - lobe.seed * 0.4, vz * 3.4 + lobe.seed * 0.6);
+      const ridge = (1.0 - Math.abs(n1)) * 0.20 - 0.08;
+      const r = 0.90 + clumpBulge + ridge;
+
+      const topT = Math.max(0, (vy + 0.35) / 1.35);
+      const taper = 1.0 - lobe.taperTop * topT;
+      const yScale = vy < 0 ? lobe.flatBottom : 1.0;
+
+      const wx = lobe.ox + vx * r * lobe.sx * taper;
+      const wy = lobe.oy + vy * r * lobe.sy * yScale;
+      const wz = lobe.oz + vz * r * lobe.sz * taper;
+      localPts[v] = [wx, wy, wz];
+
+      const p3 = (vOffset + v) * 3;
+      positions[p3] = wx; positions[p3 + 1] = wy; positions[p3 + 2] = wz;
+      heightFactors[vOffset + v] = Math.max(0, Math.min(1, (wy - minCrownY) / crownSpanH));
+      colorVars[vOffset + v] = colorVar;
+      creviceAOs[vOffset + v] = Math.max(0, Math.min(1, edgeDist * 0.85 + 0.15));
+    }
+
+    for (let f = 0; f < HI_SPHERE.faces.length; f++) {
+      const [ia, ib, ic] = HI_SPHERE.faces[f];
+      const A = localPts[ia], B = localPts[ib], C = localPts[ic];
+      const ux = B[0] - A[0], uy = B[1] - A[1], uz = B[2] - A[2];
+      const vx = C[0] - A[0], vy = C[1] - A[1], vz = C[2] - A[2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      for (const idx of [ia, ib, ic]) {
+        const n3 = (vOffset + idx) * 3;
+        normals[n3] += nx; normals[n3 + 1] += ny; normals[n3 + 2] += nz;
+      }
+      const f3 = iOffset + f * 3;
+      indices[f3] = vOffset + ia; indices[f3 + 1] = vOffset + ib; indices[f3 + 2] = vOffset + ic;
+    }
+
+    for (let v = 0; v < vertsPerLobe; v++) {
+      const n3 = (vOffset + v) * 3;
+      const len = Math.hypot(normals[n3], normals[n3 + 1], normals[n3 + 2]) || 1;
+      const snx = normals[n3] / len, sny = normals[n3 + 1] / len, snz = normals[n3 + 2] / len;
+      const p = localPts[v];
+      let dnx = p[0] - lobe.ox, dny = p[1] - lobe.oy + 0.30, dnz = p[2] - lobe.oz;
+      const dlen = Math.hypot(dnx, dny, dnz) || 1;
+      dnx /= dlen; dny /= dlen; dnz /= dlen;
+      const mx = snx * 0.72 + dnx * 0.28, my = sny * 0.72 + dny * 0.28, mz = snz * 0.72 + dnz * 0.28;
+      const mlen = Math.hypot(mx, my, mz) || 1;
+      normals[n3] = mx / mlen; normals[n3 + 1] = my / mlen; normals[n3 + 2] = mz / mlen;
+    }
+  }
+
+  const canopyGeometry = new THREE.BufferGeometry();
+  canopyGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  canopyGeometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  canopyGeometry.setAttribute('aHeightFactor', new THREE.BufferAttribute(heightFactors, 1));
+  canopyGeometry.setAttribute('aColorVar', new THREE.BufferAttribute(colorVars, 1));
+  canopyGeometry.setAttribute('aCreviceAO', new THREE.BufferAttribute(creviceAOs, 1));
+  canopyGeometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  canopyGeometry.computeBoundingSphere();
+
+  return { canopyGeometry, trunkGeometry };
+}

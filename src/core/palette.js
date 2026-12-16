@@ -8,6 +8,11 @@ export const SURFACE_COLORS = {
   grassBase: new THREE.Color(0.45, 0.69, 0.51),
   grassLight: new THREE.Color(0.51, 0.74, 0.54),
   sandClean: new THREE.Color(0.87, 0.79, 0.63),
+  bushLit: new THREE.Color(0.15, 0.45, 0.36),    // Verde esmeralda profundo iluminado
+  bushMid: new THREE.Color(0.08, 0.31, 0.27),    // Verde petróleo medio
+  bushDark: new THREE.Color(0.04, 0.20, 0.20),   // Sombra profunda de follaje
+  grassTuftDark: new THREE.Color(0.36, 0.59, 0.42),
+  grassTuftLight: new THREE.Color(0.50, 0.75, 0.54),
   rockPalettes: [
     new THREE.Color(0.93, 0.90, 0.83), // Marfil crema luminoso
     new THREE.Color(0.90, 0.87, 0.80), // Caliza clara

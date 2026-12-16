@@ -4,12 +4,16 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { SeededNoise } from '../core/noise.js';
 import { createTerrainMaterial, applyTerrainPreset } from '../shaders/terrainMaterial.js';
 import { createRockMaterial, applyRockPreset } from '../shaders/rockMaterial.js';
+import { createBushMaterial, applyBushPreset } from '../shaders/bushMaterial.js';
+import { createGrassMaterial, applyGrassPreset } from '../shaders/grassMaterial.js';
 import { createHeightSampler, buildTerrainGeometry, WORLD_CONFIG } from './TerrainBuilder.js';
 import { buildRocksGeometry } from './RockBuilder.js';
+import { buildBushes } from './BushBuilder.js';
+import { buildGrassMesh } from './GrassBuilder.js';
 
 /**
- * Ensambla el mundo procedural (terreno + rocas) y construye un único colisionador MeshBVH
- * para colisiones exactas en primera persona (igual que el pipeline de Summer Afternoon / Messenger).
+ * Ensambla el mundo procedural (terreno, rocas, arbustos frondosos y pasto instanciado)
+ * y construye un único colisionador MeshBVH para terreno + rocas.
  */
 export class WorldManager {
   constructor(scene, initialPreset) {
@@ -19,9 +23,13 @@ export class WorldManager {
 
     this.terrainMaterial = createTerrainMaterial(initialPreset);
     this.rockMaterial = createRockMaterial(initialPreset);
+    this.bushMaterial = createBushMaterial(initialPreset);
+    this.grassMaterial = createGrassMaterial(initialPreset);
 
     this.terrainMesh = null;
     this.rockMesh = null;
+    this.bushMesh = null;
+    this.grassMesh = null;
     this.colliderGeometry = null;
     this.colliderBVH = null;
     this.getHeight = () => 0;
@@ -43,13 +51,24 @@ export class WorldManager {
     this.group.add(this.terrainMesh);
 
     // 2) Rocas y piedras procedurales
-    const rockGeo = buildRocksGeometry(seed, noise, this.getHeight);
+    const { geometry: rockGeo, footprints: rockFootprints } = buildRocksGeometry(seed, noise, this.getHeight);
     this.rockMesh = new THREE.Mesh(rockGeo, this.rockMaterial);
     this.rockMesh.castShadow = true;
     this.rockMesh.receiveShadow = true;
     this.group.add(this.rockMesh);
 
-    // 3) Geometría unificada para colisiones BVH (terreno + rocas)
+    // 3) Arbustos frondosos
+    const { geometry: bushGeo, footprints: bushFootprints } = buildBushes(seed, noise, this.getHeight, rockFootprints);
+    this.bushMesh = new THREE.Mesh(bushGeo, this.bushMaterial);
+    this.bushMesh.castShadow = true;
+    this.bushMesh.receiveShadow = true;
+    this.group.add(this.bushMesh);
+
+    // 4) Matitas de pasto instanciado (1 draw call)
+    this.grassMesh = buildGrassMesh(seed, noise, this.getHeight, this.grassMaterial, rockFootprints, bushFootprints);
+    this.group.add(this.grassMesh);
+
+    // 5) Geometría unificada para colisiones BVH (terreno + rocas)
     const tPosOnly = terrainGeo.index ? terrainGeo.toNonIndexed() : terrainGeo.clone();
     const rPosOnly = rockGeo.index ? rockGeo.toNonIndexed() : rockGeo.clone();
 
@@ -67,6 +86,11 @@ export class WorldManager {
     this.colliderGeometry.boundsTree = this.colliderBVH;
   }
 
+  update(elapsedTime) {
+    this.bushMaterial.uniforms.uTime.value = elapsedTime;
+    this.grassMaterial.uniforms.uTime.value = elapsedTime;
+  }
+
   getSpawnPoint() {
     const x = WORLD_CONFIG.spawnX;
     const z = WORLD_CONFIG.spawnZ;
@@ -76,18 +100,18 @@ export class WorldManager {
   applyLightingPreset(preset) {
     applyTerrainPreset(this.terrainMaterial, preset);
     applyRockPreset(this.rockMaterial, preset);
+    applyBushPreset(this.bushMaterial, preset);
+    applyGrassPreset(this.grassMaterial, preset);
   }
 
   disposeMeshes() {
-    if (this.terrainMesh) {
-      this.group.remove(this.terrainMesh);
-      this.terrainMesh.geometry.dispose();
-      this.terrainMesh = null;
-    }
-    if (this.rockMesh) {
-      this.group.remove(this.rockMesh);
-      this.rockMesh.geometry.dispose();
-      this.rockMesh = null;
+    for (const key of ['terrainMesh', 'rockMesh', 'bushMesh', 'grassMesh']) {
+      const mesh = this[key];
+      if (mesh) {
+        this.group.remove(mesh);
+        mesh.geometry.dispose();
+        this[key] = null;
+      }
     }
     if (this.colliderGeometry) {
       this.colliderGeometry.dispose();

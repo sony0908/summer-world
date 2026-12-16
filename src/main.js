@@ -112,6 +112,7 @@ function animate() {
   const elapsed = clock.elapsedTime;
 
   controller.update(dt, world.colliderBVH, world.getHeight);
+  world.update(elapsed);
 
   // Mantener el cielo centrado en la cámara
   skyDome.position.copy(camera.position);

@@ -2,66 +2,45 @@ import * as THREE from 'three';
 import { mulberry32 } from '../core/noise.js';
 
 /**
- * Construye un pino cónico detallado estilo Summer Afternoon / Ghibli:
- * - Tronco orgánico ligeramente curvado con raíces acampanadas y vetas dibujadas.
- * - 6 a 7 faldones de ramas superpuestas con curvatura cóncava, racimos de agujas
- *   festoneados y sombras profundas bajo cada nivel.
- * - Geometría de líneas de tinta dibujadas a mano (contornos discontinuos de ramas,
- *   nervios radiales de faldones, trazos de agujas y líneas verticales de corteza),
- *   sincronizadas con el balanceo del viento (aHeightFactor + aSwayMask).
+ * Construye un pino cónico frondoso de alta densidad poligonal (~5,000+ triángulos)
+ * 100% coherente con el estilo escultórico Voronoi cel-shaded del resto de árboles y arbustos:
+ * - Sin líneas de tinta.
+ * - 6 a 7 faldones superpuestos de ramas de pino con grosor volumétrico real en el borde,
+ *   caída orgánica en las puntas y relieve Voronoi de racimos de agujas (crestas y hendiduras AO).
+ * - Tronco orgánico ahusado con raíces acampanadas.
  */
 export function buildConicalPine(seed = 404) {
   const rand = mulberry32(seed);
-  const totalHeight = 6.6 + rand() * 1.6;
+  const totalHeight = 6.8 + rand() * 1.5;
   const trunkH = totalHeight * 0.74;
-  const trunkBaseR = 0.24 + rand() * 0.05;
-  const leanX = (rand() - 0.5) * 0.22;
-  const leanZ = (rand() - 0.5) * 0.22;
-
-  // Helpers para líneas de tinta sincronizadas
-  const linePos = [];
-  const lineHeight = [];
-  const lineSway = [];
-
-  function pushLine(ax, ay, az, bx, by, bz, swayMask = 1.0) {
-    linePos.push(ax, ay, az, bx, by, bz);
-    lineHeight.push(
-      Math.max(0, Math.min(1, ay / totalHeight)),
-      Math.max(0, Math.min(1, by / totalHeight)),
-    );
-    lineSway.push(swayMask, swayMask);
-  }
+  const trunkBaseR = 0.25 + rand() * 0.05;
+  const leanX = (rand() - 0.5) * 0.20;
+  const leanZ = (rand() - 0.5) * 0.20;
 
   // -----------------------------------------------------------------------
-  // 1) TRONCO ORGÁNICO CON RAÍCES ACAMPANADAS Y TRAZOS DE CORTEZA
+  // 1) TRONCO ORGÁNICO AHUSADO CON RAÍCES ACAMPANADAS
   // -----------------------------------------------------------------------
-  const tSegs = 10;
-  const tRings = 7;
+  const tSegs = 12;
+  const tRings = 8;
   const tPos = [];
   const tIdx = [];
   const rootPhase = rand() * Math.PI * 2;
-  const trunkRingPts = [];
 
   for (let r = 0; r <= tRings; r++) {
     const rt = r / tRings;
     const y = -0.18 + rt * (trunkH + 0.18);
     const cx = leanX * rt * rt;
     const cz = leanZ * rt * rt;
-    const rootFlare = 1.0 + 0.45 * Math.pow(1.0 - rt, 3.2);
-    const baseR = trunkBaseR * (1.0 - rt * 0.72) * rootFlare;
-    const ring = [];
+    const rootFlare = 1.0 + 0.48 * Math.pow(1.0 - rt, 3.0);
+    const baseR = trunkBaseR * (1.0 - rt * 0.74) * rootFlare;
 
     for (let s = 0; s < tSegs; s++) {
       const ang = (s / tSegs) * Math.PI * 2;
-      const rootLobe = 1.0 + 0.16 * Math.pow(1.0 - rt, 2.5) * Math.sin(ang * 4.0 + rootPhase);
-      const barkRib = 1.0 + 0.04 * Math.sin(ang * 7.0 + r * 0.9);
+      const rootLobe = 1.0 + 0.18 * Math.pow(1.0 - rt, 2.4) * Math.sin(ang * 4.0 + rootPhase);
+      const barkRib = 1.0 + 0.035 * Math.sin(ang * 7.0 + r * 0.8);
       const rad = baseR * rootLobe * barkRib;
-      const px = cx + Math.cos(ang) * rad;
-      const pz = cz + Math.sin(ang) * rad;
-      tPos.push(px, y, pz);
-      ring.push([px, y, pz]);
+      tPos.push(cx + Math.cos(ang) * rad, y, cz + Math.sin(ang) * rad);
     }
-    trunkRingPts.push(ring);
   }
 
   for (let r = 0; r < tRings; r++) {
@@ -75,22 +54,6 @@ export function buildConicalPine(seed = 404) {
     }
   }
 
-  // Trazos verticales discontinuos de corteza en el tronco visible (inferior)
-  for (let s = 0; s < tSegs; s++) {
-    if (rand() > 0.62) continue;
-    for (let r = 0; r < 3; r++) {
-      if (rand() > 0.72) continue;
-      const p0 = trunkRingPts[r][s];
-      const p1 = trunkRingPts[r + 1][s];
-      const out = 1.04;
-      pushLine(
-        p0[0] * out, p0[1], p0[2] * out,
-        p1[0] * out, p1[1], p1[2] * out,
-        0.0,
-      );
-    }
-  }
-
   const trunkGeo = new THREE.BufferGeometry();
   trunkGeo.setAttribute('position', new THREE.Float32BufferAttribute(tPos, 3));
   trunkGeo.setIndex(tIdx);
@@ -98,7 +61,7 @@ export function buildConicalPine(seed = 404) {
   trunkGeo.computeBoundingSphere();
 
   // -----------------------------------------------------------------------
-  // 2) 6 A 7 FALDONES DE RAMAS DE PINO CON RACIMOS DE AGUJAS Y TINTA
+  // 2) COPA DE PINO DE ALTA RESOLUCIÓN CON RACIMOS VORONOI Y BORDE VOLUMÉTRICO
   // -----------------------------------------------------------------------
   const tierCount = 6 + Math.floor(rand() * 2);
   const positions = [];
@@ -108,74 +71,147 @@ export function buildConicalPine(seed = 404) {
   const creviceAOs = [];
   const indices = [];
 
-  const colorVar = rand() * 0.65;
+  const colorVar = rand() * 0.5;
   let vOffset = 0;
 
   for (let t = 0; t < tierCount; t++) {
-    const frac = t / (tierCount - 1); // 0 base -> 1 cúspide
+    const frac = t / (tierCount - 1); // 0 abajo -> 1 cúspide
     const isTop = t === tierCount - 1;
-    const baseY = totalHeight * (0.17 + frac * 0.66);
-    const tierH = totalHeight * (isTop ? 0.24 : (0.27 - frac * 0.08));
-    const baseR = (2.25 - frac * 1.62) * (0.94 + rand() * 0.12);
+    const baseY = totalHeight * (0.17 + frac * 0.65);
+    const tierH = totalHeight * (isTop ? 0.25 : (0.28 - frac * 0.08));
+    const baseR = (2.28 - frac * 1.66) * (0.95 + rand() * 0.10);
 
-    const cx = leanX * Math.pow(baseY / totalHeight, 1.4) + (rand() - 0.5) * 0.08;
-    const cz = leanZ * Math.pow(baseY / totalHeight, 1.4) + (rand() - 0.5) * 0.08;
+    const cx = leanX * Math.pow(baseY / totalHeight, 1.4) + (rand() - 0.5) * 0.07;
+    const cz = leanZ * Math.pow(baseY / totalHeight, 1.4) + (rand() - 0.5) * 0.07;
 
-    const segs = isTop ? 18 : 28;
-    const rings = isTop ? 4 : 5;
+    // Alta densidad poligonal para que cada faldón luzca frondoso, tallado y nada básico
+    const segs = isTop ? 28 : 42;
+    const upperRings = isTop ? 7 : 9;
+    // 2 anillos inferiores redondeados para dar espesor real al borde de las ramas
+    const totalRings = upperRings + 2;
+
     const phase = rand() * Math.PI * 2;
     const phase2 = rand() * Math.PI * 2;
     const lobeFreq = isTop ? 5 : (6 + (t % 3));
 
-    const gridPts = [];
+    // Centros de racimos Voronoi distribuidos sobre el faldón (mismo lenguaje que TreeBuilder/BushBuilder)
+    const clumpCount = isTop ? 14 : 22;
+    const clumps = [];
+    for (let c = 0; c < clumpCount; c++) {
+      const ca = (c / clumpCount) * Math.PI * 2 + (rand() - 0.5) * 0.55;
+      const crt = 0.08 + rand() * 0.78;
+      const cr = baseR * Math.pow(1.0 - crt, 1.12);
+      clumps.push({
+        x: Math.cos(ca) * cr,
+        y: crt * tierH,
+        z: Math.sin(ca) * cr,
+        radius: (0.42 + rand() * 0.34) * (1.0 - frac * 0.42),
+        puff: (0.16 + rand() * 0.16) * (1.0 - frac * 0.35),
+      });
+    }
 
-    for (let r = 0; r <= rings; r++) {
-      const rt = r / rings; // 0 borde inferior -> 1 cúspide del faldón
-      const y = baseY + rt * tierH;
+    const skirtThickness = (0.26 - frac * 0.12) * (isTop ? 0.75 : 1.0);
 
-      // Curvatura cóncava elegante tipo abeto/pino (se abre hacia afuera en el borde)
-      const flareCurve = Math.pow(1.0 - rt, isTop ? 1.05 : 1.18);
-      const rad = baseR * flareCurve;
-      const ring = [];
+    for (let r = 0; r <= totalRings; r++) {
+      let rt; // 0 en el borde más saliente -> 1 en la cúspide
+      let underOffsetY = 0;
+      let underRadMult = 1.0;
+      let isUnder = false;
+
+      if (r === 0) {
+        // Anillo interior bajo el faldón (grosor inferior redondeado)
+        rt = 0.0;
+        underOffsetY = -skirtThickness * 0.85;
+        underRadMult = 0.74;
+        isUnder = true;
+      } else if (r === 1) {
+        // Borde inferior curvo del espesor de las ramas
+        rt = 0.0;
+        underOffsetY = -skirtThickness * 0.42;
+        underRadMult = 0.96;
+        isUnder = true;
+      } else {
+        rt = (r - 2) / upperRings;
+      }
+
+      const yBase = baseY + rt * tierH + underOffsetY;
+      const flareCurve = Math.pow(Math.max(0, 1.0 - rt), isTop ? 1.06 : 1.16);
+      const radBase = baseR * flareCurve * underRadMult;
 
       for (let s = 0; s < segs; s++) {
         const ang = (s / segs) * Math.PI * 2;
+        const cosA = Math.cos(ang);
+        const sinA = Math.sin(ang);
 
-        // Ramas principales con muescas marcadas entre racimos
+        // Ramas principales con lóbulos frondosos y muescas entre brazos
         const primaryWave = 0.5 + 0.5 * Math.sin(ang * lobeFreq + phase);
-        const boughLobe = Math.pow(primaryWave, 0.72);
-        // Sub-racimos de agujas en el borde exterior
-        const needleTuft = Math.sin(ang * lobeFreq * 2.0 + phase2) * 0.075;
-        const asym = 1.0 + 0.08 * Math.sin(ang * 2.0 + t * 1.7);
+        const boughLobe = Math.pow(primaryWave, 0.68);
+        // Sub-racimos secundarios de agujas
+        const needleWave = 0.5 + 0.5 * Math.sin(ang * lobeFreq * 2.0 + phase2);
+        const fineTuft = Math.sin(ang * lobeFreq * 3.0 + phase * 1.7) * 0.035;
+        const asym = 1.0 + 0.08 * Math.sin(ang * 2.0 + t * 1.9);
 
-        const edgeInfluence = Math.pow(1.0 - rt, 0.75);
-        const scallop = (0.82 + 0.34 * boughLobe + needleTuft) * asym;
-        const finalR = rad * (1.0 + (scallop - 1.0) * edgeInfluence);
+        const edgeInfluence = Math.pow(1.0 - rt, 0.65);
+        const scallop = (0.80 + 0.32 * boughLobe + 0.09 * needleWave + fineTuft) * asym;
+        let finalR = radBase * (1.0 + (scallop - 1.0) * edgeInfluence);
 
-        // Caída orgánica de las puntas de cada rama y ligero levantamiento en las muescas
-        const droop = (0.20 * boughLobe - 0.05) * (1.0 - rt) * (1.0 - frac * 0.45);
-        const tipLift = (r === 0 ? 0.035 * boughLobe : 0.0);
+        // Caída natural de las ramas hacia los extremos
+        const droop = (0.24 * boughLobe + 0.05 * needleWave - 0.05) * (1.0 - rt) * (1.0 - frac * 0.42);
+        let lx = cosA * finalR;
+        let ly = (yBase - baseY) - droop;
+        let lz = sinA * finalR;
 
-        const px = cx + Math.cos(ang) * finalR;
-        const pz = cz + Math.sin(ang) * finalR;
-        const py = y - droop + tipLift;
+        // Relieve Voronoi 3D: agrupa los vértices en racimos abultados con hendiduras nítidas
+        let best1 = 999.0;
+        let best2 = 999.0;
+        let bestPuff = 0.14;
+        for (let c = 0; c < clumps.length; c++) {
+          const cl = clumps[c];
+          const dx = lx - cl.x;
+          const dy = (ly - cl.y) * 1.25;
+          const dz = lz - cl.z;
+          const d = Math.hypot(dx, dy, dz) / cl.radius;
+          if (d < best1) {
+            best2 = best1;
+            best1 = d;
+            bestPuff = cl.puff;
+          } else if (d < best2) {
+            best2 = d;
+          }
+        }
 
-        ring.push({ x: px, y: py, z: pz, lobe: boughLobe, ang, r: finalR });
+        // Factor de abultamiento del racimo y profundidad de hendidura entre racimos vecinos
+        const puffFactor = Math.max(0, 1.0 - best1 * 0.85);
+        const borderGap = Math.max(0, Math.min(1, (best2 - best1) * 2.2));
+        const displace = (puffFactor * bestPuff * (0.45 + 0.55 * borderGap)) * (1.0 - rt * 0.72);
+
+        if (r < totalRings) {
+          lx += cosA * displace;
+          lz += sinA * displace;
+          ly += displace * (isUnder ? -0.35 : 0.42);
+        }
+
+        const px = cx + lx;
+        const py = baseY + ly;
+        const pz = cz + lz;
+
         positions.push(px, py, pz);
         normals.push(0, 0, 0);
         heightFactors.push(Math.max(0, Math.min(1, py / totalHeight)));
         colorVars.push(colorVar);
 
-        // Sombra ambiental rica en muescas entre ramas y cerca de la base de cada nivel
-        const notchAO = 0.62 + 0.38 * boughLobe;
-        const tierAO = 0.34 + 0.66 * Math.pow(rt, 0.72);
-        creviceAOs.push(Math.max(0.18, Math.min(1.0, notchAO * tierAO)));
+        // AO de hendiduras Voronoi + sombra profunda bajo el espesor de cada faldón
+        const voronoiAO = 0.42 + 0.58 * borderGap;
+        const notchAO = 0.65 + 0.35 * boughLobe;
+        const tierAO = isUnder
+          ? (r === 0 ? 0.16 : 0.30)
+          : (0.46 + 0.54 * Math.pow(rt, 0.55));
+        creviceAOs.push(Math.max(0.14, Math.min(1.0, voronoiAO * notchAO * tierAO)));
       }
-      gridPts.push(ring);
     }
 
-    // Triángulos exteriores
-    for (let r = 0; r < rings; r++) {
+    // Triángulos exteriores del faldón (incluyendo borde inferior curvo)
+    for (let r = 0; r < totalRings; r++) {
       for (let s = 0; s < segs; s++) {
         const sNext = (s + 1) % segs;
         const a = vOffset + r * segs + s;
@@ -186,86 +222,19 @@ export function buildConicalPine(seed = 404) {
       }
     }
 
-    // Cerrar la base inferior de cada faldón con sombra profunda
-    const centerIdx = vOffset + (rings + 1) * segs;
-    positions.push(cx, baseY + 0.14, cz);
+    // Cerrar el centro inferior del faldón con sombra profunda
+    const centerIdx = vOffset + (totalRings + 1) * segs;
+    positions.push(cx, baseY - skirtThickness * 0.55, cz);
     normals.push(0, -1, 0);
     heightFactors.push(Math.max(0, Math.min(1, baseY / totalHeight)));
     colorVars.push(colorVar);
-    creviceAOs.push(0.14);
+    creviceAOs.push(0.12);
     for (let s = 0; s < segs; s++) {
       const sNext = (s + 1) % segs;
       indices.push(centerIdx, vOffset + s, vOffset + sNext);
     }
 
-    vOffset += (rings + 1) * segs + 1;
-
-    // ---------------------------------------------------------------------
-    // 3) LÍNEAS DE TINTA DIBUJADAS A MANO SOBRE ESTE FALDÓN
-    // ---------------------------------------------------------------------
-    // 3a) Contorno festoneado discontinuo del borde inferior de las ramas
-    const rim = gridPts[0];
-    for (let s = 0; s < segs; s++) {
-      // Omitir algunos tramos cortos para lograr un trazo vivo y no uniforme
-      if (rand() > 0.78) continue;
-      const p0 = rim[s];
-      const p1 = rim[(s + 1) % segs];
-      const wob0 = (rand() - 0.5) * 0.014;
-      const wob1 = (rand() - 0.5) * 0.014;
-      pushLine(
-        p0.x, p0.y + wob0, p0.z,
-        p1.x, p1.y + wob1, p1.z,
-        1.0,
-      );
-    }
-
-    // 3b) Nervios radiales en las crestas y valles de cada rama (dan volumen dibujado)
-    for (let s = 0; s < segs; s++) {
-      const pRim = gridPts[0][s];
-      const pPrev = gridPts[0][(s - 1 + segs) % segs];
-      const pNext = gridPts[0][(s + 1) % segs];
-      const isPeak = pRim.lobe >= pPrev.lobe && pRim.lobe >= pNext.lobe;
-      const isValley = pRim.lobe <= pPrev.lobe && pRim.lobe <= pNext.lobe;
-
-      if (isPeak || (isValley && !isTop)) {
-        const startR = isPeak ? 0 : 1;
-        const endR = isPeak ? Math.min(rings - 1, 3) : Math.min(rings - 1, 2);
-        for (let r = startR; r < endR; r++) {
-          if (rand() > 0.80) continue;
-          const a = gridPts[r][s];
-          const b = gridPts[r + 1][s];
-          // Desplazar levemente hacia afuera respecto al eje del faldón
-          const out = 1.018;
-          pushLine(
-            cx + (a.x - cx) * out, a.y + 0.01, cz + (a.z - cz) * out,
-            cx + (b.x - cx) * out, b.y + 0.01, cz + (b.z - cz) * out,
-            1.0,
-          );
-        }
-      }
-
-      // 3c) Pequeños trazos de agujas/flecos diagonales cerca del borde de las ramas
-      if (!isTop && isPeak && rand() < 0.85) {
-        const a = gridPts[1][s];
-        const left = gridPts[0][(s - 1 + segs) % segs];
-        const right = gridPts[0][(s + 1) % segs];
-        const out = 1.022;
-        if (rand() < 0.78) {
-          pushLine(
-            cx + (a.x - cx) * out, a.y + 0.012, cz + (a.z - cz) * out,
-            cx + ((a.x + left.x) * 0.5 - cx) * out, (a.y + left.y) * 0.5 + 0.008, cz + ((a.z + left.z) * 0.5 - cz) * out,
-            1.0,
-          );
-        }
-        if (rand() < 0.78) {
-          pushLine(
-            cx + (a.x - cx) * out, a.y + 0.012, cz + (a.z - cz) * out,
-            cx + ((a.x + right.x) * 0.5 - cx) * out, (a.y + right.y) * 0.5 + 0.008, cz + ((a.z + right.z) * 0.5 - cz) * out,
-            1.0,
-          );
-        }
-      }
-    }
+    vOffset += (totalRings + 1) * segs + 1;
   }
 
   const canopyGeometry = new THREE.BufferGeometry();
@@ -278,11 +247,5 @@ export function buildConicalPine(seed = 404) {
   canopyGeometry.computeVertexNormals();
   canopyGeometry.computeBoundingSphere();
 
-  const lineGeometry = new THREE.BufferGeometry();
-  lineGeometry.setAttribute('position', new THREE.Float32BufferAttribute(linePos, 3));
-  lineGeometry.setAttribute('aHeightFactor', new THREE.Float32BufferAttribute(lineHeight, 1));
-  lineGeometry.setAttribute('aSwayMask', new THREE.Float32BufferAttribute(lineSway, 1));
-  lineGeometry.computeBoundingSphere();
-
-  return { canopyGeometry, trunkGeometry: trunkGeo, lineGeometry };
+  return { canopyGeometry, trunkGeometry: trunkGeo };
 }

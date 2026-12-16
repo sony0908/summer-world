@@ -12,7 +12,6 @@ import {
   createTreeCanopyMaterial,
   createTreeTrunkMaterial,
   createPineCanopyMaterial,
-  createPineInkLineMaterial,
   applyTreePresets,
 } from './shaders/treeMaterial.js';
 import { createCelPropMaterial, applyCelPropPreset } from './shaders/celPropMaterial.js';
@@ -111,7 +110,6 @@ const grassMat = createGrassMaterial(initialPreset);
 const treeCanopyMat = createTreeCanopyMaterial(initialPreset);
 const treeTrunkMat = createTreeTrunkMaterial(initialPreset);
 const pineCanopyMat = createPineCanopyMaterial(initialPreset);
-const pineInkMat = createPineInkLineMaterial(initialPreset);
 const propMat = createCelPropMaterial(initialPreset, { fog: false });
 const cloudMat = createCloudMaterial(initialPreset);
 
@@ -160,11 +158,9 @@ function makePineMesh(seed) {
   const g = new THREE.Group();
   const canopy = new THREE.Mesh(p.canopyGeometry, pineCanopyMat);
   const trunk = new THREE.Mesh(p.trunkGeometry, treeTrunkMat);
-  const lines = new THREE.LineSegments(p.lineGeometry, pineInkMat);
-  lines.renderOrder = 2;
   canopy.castShadow = canopy.receiveShadow = true;
   trunk.castShadow = trunk.receiveShadow = true;
-  g.add(canopy, trunk, lines);
+  g.add(canopy, trunk);
   return g;
 }
 
@@ -315,7 +311,7 @@ const TREE_VARIANTS = [
     id: 'pine_conical',
     label: 'Pino cónico',
     module: 'PineBuilder.js',
-    desc: 'Pino bosque oscuro de 6 a 7 faldones cóncavos con racimos de agujas, tronco con raíces acampanadas y líneas de tinta dibujadas a mano sincronizadas con el viento.',
+    desc: 'Pino bosque oscuro de alta densidad poligonal con 6 a 7 faldones volumétricos tallados con racimos Voronoi y tronco con raíces acampanadas, 100% coherente con el resto de árboles.',
     camPos: [7.8, 4.8, 8.8],
     targetY: 3.4,
     build(seed) {
@@ -593,7 +589,7 @@ function disposeObject(obj) {
     if ((child.isMesh || child.isLineSegments) && child.geometry) {
       child.geometry.dispose();
     }
-    if (child.isLineSegments && child.material && child.material !== pineInkMat) {
+    if (child.isLineSegments && child.material) {
       child.material.dispose();
     }
   });
@@ -671,7 +667,6 @@ function cycleLighting() {
   applyGrassPreset(grassMat, preset);
   applyTreePresets(treeCanopyMat, treeTrunkMat, preset);
   applyTreePresets(pineCanopyMat, null, preset);
-  pineInkMat.uniforms.uFogColor.value.copy(preset.fogColor);
   applyCelPropPreset(propMat, preset);
   applyCelPropPreset(pedestalMat, preset);
   applyCloudPreset(cloudMat, preset);
@@ -730,7 +725,6 @@ function animate() {
   grassMat.uniforms.uTime.value = elapsed;
   treeCanopyMat.uniforms.uTime.value = elapsed;
   pineCanopyMat.uniforms.uTime.value = elapsed;
-  pineInkMat.uniforms.uTime.value = elapsed;
   if (activeUpdater) activeUpdater(elapsed);
 
   paperPost.render(scene, camera);

@@ -63,18 +63,18 @@ export function buildWoodenBenchGeometry() {
     return c;
   };
 
-  // Tablas del asiento
-  parts.push(makeBox(1.85, 0.07, 0.16, 0, 0.48, 0.12, wood));
-  parts.push(makeBox(1.85, 0.07, 0.16, 0, 0.48, -0.07, woodDark));
-  // Respaldo inclinado
-  parts.push(makeBox(1.85, 0.07, 0.16, 0, 0.78, -0.23, wood, 1.32));
-  parts.push(makeBox(1.85, 0.07, 0.16, 0, 0.96, -0.27, woodDark, 1.32));
+  // Tablas del asiento (encima de los soportes)
+  parts.push(makeBox(1.85, 0.07, 0.17, 0, 0.49, 0.11, wood));
+  parts.push(makeBox(1.85, 0.07, 0.17, 0, 0.49, -0.08, woodDark));
+  // Respaldo de madera por DELANTE de los fierros verticales
+  parts.push(makeBox(1.85, 0.07, 0.16, 0, 0.76, -0.16, wood, 1.42));
+  parts.push(makeBox(1.85, 0.07, 0.16, 0, 0.95, -0.19, woodDark, 1.42));
 
-  // Patas y soportes laterales
+  // Patas y soportes metálicos por DETRÁS del respaldo
   for (const sx of [-0.72, 0.72]) {
-    parts.push(makeBox(0.08, 0.48, 0.08, sx, 0.24, 0.14, legCol));
-    parts.push(makeBox(0.08, 0.98, 0.08, sx, 0.49, -0.20, legCol));
-    parts.push(makeBox(0.08, 0.08, 0.40, sx, 0.42, -0.03, legCol));
+    parts.push(makeBox(0.08, 0.46, 0.08, sx, 0.23, 0.13, legCol));
+    parts.push(makeBox(0.08, 0.96, 0.08, sx, 0.48, -0.24, legCol));
+    parts.push(makeBox(0.08, 0.08, 0.44, sx, 0.42, -0.05, legCol));
   }
 
   const merged = mergeGeometries(parts, false);

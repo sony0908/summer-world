@@ -252,10 +252,9 @@ const TREE_VARIANTS = [
 const flatHeight = () => 0;
 
 function wrapWithSketchLines(mesh, seed, thresholdAngle = 24) {
-  const group = new THREE.Group();
   const lines = createSketchLines(mesh.geometry, { seed, thresholdAngle });
-  group.add(mesh, lines);
-  return group;
+  mesh.add(lines);
+  return mesh;
 }
 
 const CATALOG_ITEMS = [

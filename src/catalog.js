@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { SeededNoise } from './core/noise.js';
 import { LIGHTING_PRESETS, SURFACE_COLORS } from './core/palette.js';
 import { createSkyDome, applySkyPreset } from './shaders/skyShader.js';
+import { createPaperPostProcess } from './shaders/paperFilter.js';
 import { createRockMaterial, applyRockPreset } from './shaders/rockMaterial.js';
 import { createBushMaterial, applyBushPreset } from './shaders/bushMaterial.js';
 import { createGrassMaterial, applyGrassPreset } from './shaders/grassMaterial.js';
@@ -657,8 +658,16 @@ function randomizeSeed() {
   showAsset(currentAssetId, false);
 }
 
+const paperPost = createPaperPostProcess(renderer);
+const paperBtn = document.getElementById('btn-paper');
+function togglePaperFilter() {
+  const active = paperPost.toggle();
+  paperBtn.classList.toggle('active', active);
+}
+
 document.getElementById('btn-seed').addEventListener('click', randomizeSeed);
 document.getElementById('btn-sun').addEventListener('click', cycleLighting);
+paperBtn.addEventListener('click', togglePaperFilter);
 
 const spinBtn = document.getElementById('btn-spin');
 spinBtn.addEventListener('click', () => {
@@ -669,12 +678,14 @@ spinBtn.addEventListener('click', () => {
 window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyR' && !e.repeat) randomizeSeed();
   if (e.code === 'KeyL' && !e.repeat) cycleLighting();
+  if (e.code === 'KeyP' && !e.repeat) togglePaperFilter();
 });
 
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  paperPost.resize();
 });
 
 showAsset('houses', true);
@@ -696,7 +707,7 @@ function animate() {
   treeCanopyMat.uniforms.uTime.value = elapsed;
   if (activeUpdater) activeUpdater(elapsed);
 
-  renderer.render(scene, camera);
+  paperPost.render(scene, camera);
 }
 
 animate();

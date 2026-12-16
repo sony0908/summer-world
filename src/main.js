@@ -2,6 +2,7 @@ import './style.css';
 import * as THREE from 'three';
 import { LIGHTING_PRESETS } from './core/palette.js';
 import { createSkyDome, applySkyPreset } from './shaders/skyShader.js';
+import { createPaperPostProcess } from './shaders/paperFilter.js';
 import { createCloudRing, applyCloudPreset } from './world/CloudBuilder.js';
 import { WorldManager } from './world/WorldManager.js';
 import { FirstPersonController } from './player/FirstPersonController.js';
@@ -24,6 +25,7 @@ container.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.12, 340);
+const paperPost = createPaperPostProcess(renderer);
 
 // =========================================================================
 // 2. LUZ SOLAR CON MAPA DE SOMBRAS DE ALTA RESOLUCIÓN CENTRADO EN EL JUGADOR
@@ -77,6 +79,12 @@ function cycleLightingPreset() {
   world.applyLightingPreset(preset);
 }
 
+const paperBtn = document.getElementById('btn-paper');
+function togglePaperFilter() {
+  const active = paperPost.toggle();
+  paperBtn.classList.toggle('active', active);
+}
+
 regenerateWorld(currentSeed);
 
 // =========================================================================
@@ -87,6 +95,8 @@ window.addEventListener('keydown', (e) => {
     regenerateWorld(Math.floor(1000 + Math.random() * 8999));
   } else if (e.code === 'KeyL' && !e.repeat) {
     cycleLightingPreset();
+  } else if (e.code === 'KeyP' && !e.repeat) {
+    togglePaperFilter();
   }
 });
 
@@ -95,6 +105,7 @@ document.getElementById('btn-seed').addEventListener('click', () => {
 });
 document.getElementById('btn-sun').addEventListener('click', cycleLightingPreset);
 document.getElementById('btn-lock').addEventListener('click', () => controller.togglePointerLock());
+paperBtn.addEventListener('click', togglePaperFilter);
 
 const infoModal = document.getElementById('info-modal');
 document.getElementById('btn-info').addEventListener('click', () => infoModal.classList.toggle('open'));
@@ -104,6 +115,7 @@ window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  paperPost.resize();
 });
 
 // =========================================================================
@@ -139,7 +151,7 @@ function animate() {
   );
   sunLight.target.updateMatrixWorld();
 
-  renderer.render(scene, camera);
+  paperPost.render(scene, camera);
 }
 
 animate();

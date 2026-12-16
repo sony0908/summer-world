@@ -70,12 +70,19 @@ html, body, #app {
 #btn-seed:hover { transform: rotate(-3deg) scale(1.07); }
 #btn-sun { transform: rotate(2.5deg); }
 #btn-sun:hover { transform: rotate(2.5deg) scale(1.07); }
+.card-btn.active {
+  background: #2f7d5b;
+  color: #fffaf0;
+  box-shadow: 0 5px 12px rgba(34, 52, 68, 0.26), inset 0 -2px 0 rgba(15, 58, 42, 0.45);
+}
 #btn-lock { transform: rotate(-2deg); }
 #btn-lock:hover { transform: rotate(-2deg) scale(1.07); }
-#btn-catalog { transform: rotate(2deg); text-decoration: none; }
-#btn-catalog:hover { transform: rotate(2deg) scale(1.07); }
-#btn-info { transform: rotate(-2.5deg); }
-#btn-info:hover { transform: rotate(-2.5deg) scale(1.07); }
+#btn-paper { transform: rotate(2.5deg); }
+#btn-paper:hover { transform: rotate(2.5deg) scale(1.07); }
+#btn-catalog { transform: rotate(-2deg); text-decoration: none; }
+#btn-catalog:hover { transform: rotate(-2deg) scale(1.07); }
+#btn-info { transform: rotate(2deg); }
+#btn-info:hover { transform: rotate(2deg) scale(1.07); }
 
 #seed-badge {
   margin-top: 2px;

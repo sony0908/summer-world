@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 
 /**
- * Material cel-shaded limpio y mate para rocas crema/marfil estilo Summer Afternoon.
- * Usa colores por vértice (vertex colors) y sombras direccionales redondeadas de Three.js.
+ * Material cel-shaded limpio para rocas estilo Summer Afternoon:
+ * al combinarse con normales suaves sobre caras talladas, toda la zona iluminada
+ * se funde en una superficie crema continua sin cortes triangulares.
  */
 export function createRockMaterial(preset) {
   return new THREE.ShaderMaterial({
@@ -67,7 +68,7 @@ export function createRockMaterial(preset) {
             dirShadow.shadowRadius,
             coord
           );
-          float rounded = smoothstep(0.28, 0.72, raw);
+          float rounded = smoothstep(0.36, 0.64, raw);
           vec2 edge = smoothstep(0.02, 0.12, proj.xy) * smoothstep(0.02, 0.12, 1.0 - proj.xy);
           shadow = mix(1.0, rounded, edge.x * edge.y);
         #endif
@@ -79,15 +80,17 @@ export function createRockMaterial(preset) {
         float ndotl = dot(N, uSunDir);
         float shadow = calcRoundedDirectionalShadow();
 
-        float litBand = smoothstep(0.02, 0.14, ndotl) * shadow;
-        float topBand = smoothstep(0.50, 0.66, ndotl) * shadow;
+        // 3 bandas cel-shaded limpias que abrazan los planos amplios de la roca
+        float midBand = smoothstep(-0.18, -0.04, ndotl);
+        float litBand = smoothstep(0.16, 0.30, ndotl) * shadow;
 
-        vec3 shadowCol = vRockColor * mix(uShadowTint, vec3(0.62, 0.60, 0.57), 0.55);
-        vec3 midCol    = vRockColor * uSunColor * 0.94;
-        vec3 highCol   = vRockColor * uSunColor * 1.05;
+        // Tono sombra cálido-piedra, tono medio beige suave y cara iluminada crema luminosa
+        vec3 darkCol = vRockColor * mix(uShadowTint, vec3(0.56, 0.54, 0.50), 0.65);
+        vec3 midCol  = vRockColor * vec3(0.84, 0.81, 0.76) * uSunColor;
+        vec3 litCol  = vRockColor * uSunColor * 1.04;
 
-        vec3 litCol = mix(midCol, highCol, topBand);
-        vec3 color = mix(shadowCol, litCol, litBand);
+        vec3 baseShade = mix(darkCol, midCol, midBand);
+        vec3 color = mix(baseShade, litCol, litBand);
 
         float dist = length(vWorldPos - cameraPosition);
         float fog = smoothstep(46.0, 126.0, dist);

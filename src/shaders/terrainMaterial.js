@@ -1,0 +1,149 @@
+import * as THREE from 'three';
+import { SURFACE_COLORS } from '../core/palette.js';
+
+/**
+ * Material cel-shaded limpio y uniforme para el terreno (pasto gouache + borde nítido de arena).
+ * Integra el shadow map nativo de Three.js con reconstrucción de borde redondeado.
+ */
+export function createTerrainMaterial(preset) {
+  return new THREE.ShaderMaterial({
+    lights: true,
+    uniforms: THREE.UniformsUtils.merge([
+      THREE.UniformsLib.lights,
+      {
+        uSunDir: { value: preset.sunDir.clone() },
+        uSunColor: { value: preset.sunColor.clone() },
+        uShadowTint: { value: preset.shadowTint.clone() },
+        uFogColor: { value: preset.fogColor.clone() },
+        uGrassBase: { value: SURFACE_COLORS.grassBase.clone() },
+        uGrassLight: { value: SURFACE_COLORS.grassLight.clone() },
+        uSandClean: { value: SURFACE_COLORS.sandClean.clone() },
+      },
+    ]),
+    vertexShader: /* glsl */ `
+      #define HAS_NORMAL
+      #include <common>
+      #include <shadowmap_pars_vertex>
+
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+
+      void main() {
+        vec3 transformedNormal = normalize(normalMatrix * normal);
+        vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+        vec4 mvPosition = viewMatrix * worldPosition;
+
+        vWorldPos = worldPosition.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+
+        gl_Position = projectionMatrix * mvPosition;
+        #include <shadowmap_vertex>
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      #include <common>
+      #include <packing>
+      #include <shadowmap_pars_fragment>
+
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+
+      uniform vec3 uSunDir;
+      uniform vec3 uSunColor;
+      uniform vec3 uShadowTint;
+      uniform vec3 uFogColor;
+      uniform vec3 uGrassBase;
+      uniform vec3 uGrassLight;
+      uniform vec3 uSandClean;
+
+      float hash21(vec2 p) {
+        uvec2 q = uvec2(ivec2(floor(p)) + 32768);
+        q = (q * 1664525u + 1013904223u);
+        q.x += q.y * 1664525u;
+        q.y += q.x * 1664525u;
+        q ^= q >> 16u;
+        q.x += q.y * 1664525u;
+        return float(q.x & 0x00ffffffu) / 16777216.0;
+      }
+
+      float vnoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+        return mix(
+          mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+          mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+
+      float calcRoundedDirectionalShadow() {
+        float shadow = 1.0;
+        #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+          DirectionalLightShadow dirShadow = directionalLightShadows[0];
+          vec4 coord = vDirectionalShadowCoord[0];
+          vec3 proj = coord.xyz / coord.w;
+          float raw = getShadow(
+            directionalShadowMap[0],
+            dirShadow.shadowMapSize,
+            dirShadow.shadowIntensity,
+            dirShadow.shadowBias,
+            dirShadow.shadowRadius,
+            coord
+          );
+          // Reconstrucción suave de borde cel-shaded redondeado
+          float rounded = smoothstep(0.28, 0.72, raw);
+          vec2 edge = smoothstep(0.02, 0.12, proj.xy) * smoothstep(0.02, 0.12, 1.0 - proj.xy);
+          shadow = mix(1.0, rounded, edge.x * edge.y);
+        #endif
+        return shadow;
+      }
+
+      void main() {
+        vec3 N = normalize(vWorldNormal);
+        float slope = 1.0 - clamp(N.y, 0.0, 1.0);
+
+        float broadTone = vnoise(vWorldPos.xz * 0.035);
+        vec3 grassCol = mix(uGrassBase, uGrassLight, smoothstep(0.35, 0.75, broadTone) * 0.55);
+
+        // Destellos suaves y dispersos sobre el pasto (detalle pulcro de Summer Afternoon)
+        vec2 fleckCell = vWorldPos.xz * 0.55;
+        vec2 cellId = floor(fleckCell);
+        vec2 cellUv = fract(fleckCell) - 0.5;
+        float rnd = hash21(cellId);
+        if (rnd > 0.82) {
+          vec2 offset = vec2(hash21(cellId + 13.0) - 0.5, hash21(cellId + 29.0) - 0.5) * 0.45;
+          vec2 d = (cellUv - offset) * vec2(1.0, 1.7);
+          float dotMask = 1.0 - smoothstep(0.06, 0.16, length(d));
+          grassCol = mix(grassCol, uGrassLight * 1.07, dotMask * 0.45);
+        }
+
+        // Borde pictórico limpio entre pasto y arena en pendientes
+        float borderWave = (vnoise(vWorldPos.xz * 0.14) - 0.5) * 0.035;
+        float sandMask = smoothstep(0.115, 0.145, slope + borderWave);
+        vec3 baseCol = mix(grassCol, uSandClean, sandMask);
+
+        float ndotl = dot(N, uSunDir);
+        float shadow = calcRoundedDirectionalShadow();
+        float lightFactor = smoothstep(0.04, 0.18, ndotl) * shadow;
+
+        vec3 litCol = baseCol * uSunColor * 1.02;
+        vec3 shadedCol = baseCol * uShadowTint;
+        vec3 color = mix(shadedCol, litCol, lightFactor);
+
+        float dist = length(vWorldPos - cameraPosition);
+        float fog = smoothstep(46.0, 126.0, dist);
+        color = mix(color, uFogColor, fog * 0.85);
+
+        gl_FragColor = vec4(color, 1.0);
+      }
+    `,
+  });
+}
+
+export function applyTerrainPreset(material, preset) {
+  material.uniforms.uSunDir.value.copy(preset.sunDir);
+  material.uniforms.uSunColor.value.copy(preset.sunColor);
+  material.uniforms.uShadowTint.value.copy(preset.shadowTint);
+  material.uniforms.uFogColor.value.copy(preset.fogColor);
+}

@@ -1,0 +1,245 @@
+import * as THREE from 'three';
+import { WORLD_CONFIG } from '../world/TerrainBuilder.js';
+
+/**
+ * Controlador en primera persona con cápsula y colisiones exactas contra MeshBVH.
+ * Permite caminar por colinas, deslizarse alrededor de rocas y saltar encima de ellas.
+ */
+export class FirstPersonController {
+  constructor(camera, domElement) {
+    this.camera = camera;
+    this.domElement = domElement;
+
+    // Cápsula del jugador (pies en position.y, cabeza en position.y + height)
+    this.radius = 0.48;
+    this.capsuleHeight = 1.72;
+    this.eyeOffset = 1.62;
+
+    this.position = new THREE.Vector3(0, 2, 8);
+    this.velocity = new THREE.Vector3();
+    this.yaw = Math.PI;
+    this.pitch = -0.05;
+    this.grounded = false;
+
+    this.bobPhase = 0;
+    this.bobAmp = 0;
+
+    this.keys = new Set();
+    this.isDragging = false;
+    this.lastX = 0;
+    this.lastY = 0;
+
+    // Vectores temporales reutilizables (cero allocs por frame)
+    this._tempBox = new THREE.Box3();
+    this._tempSegment = new THREE.Line3();
+    this._tempVec = new THREE.Vector3();
+    this._tempVec2 = new THREE.Vector3();
+    this._triPoint = new THREE.Vector3();
+    this._capsulePoint = new THREE.Vector3();
+    this._forward = new THREE.Vector3();
+    this._right = new THREE.Vector3();
+
+    this._bindEvents();
+  }
+
+  reset(spawnPoint) {
+    this.position.set(spawnPoint.x, spawnPoint.y + 0.05, spawnPoint.z);
+    this.velocity.set(0, 0, 0);
+    this.yaw = Math.PI;
+    this.pitch = -0.05;
+    this.grounded = true;
+    this._syncCamera(0);
+  }
+
+  _bindEvents() {
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Space') e.preventDefault();
+      this.keys.add(e.code);
+    });
+    window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    window.addEventListener('blur', () => this.keys.clear());
+
+    const el = this.domElement;
+    el.addEventListener('pointerdown', (e) => {
+      this.isDragging = true;
+      this.lastX = e.clientX;
+      this.lastY = e.clientY;
+      el.setPointerCapture(e.pointerId);
+    });
+
+    el.addEventListener('pointermove', (e) => {
+      if (document.pointerLockElement === el) {
+        this.yaw -= e.movementX * 0.0024;
+        this.pitch = Math.max(-1.25, Math.min(1.25, this.pitch - e.movementY * 0.0024));
+        return;
+      }
+      if (!this.isDragging) return;
+      const dx = e.clientX - this.lastX;
+      const dy = e.clientY - this.lastY;
+      this.lastX = e.clientX;
+      this.lastY = e.clientY;
+      this.yaw -= dx * 0.0042;
+      this.pitch = Math.max(-1.25, Math.min(1.25, this.pitch - dy * 0.0042));
+    });
+
+    el.addEventListener('pointerup', () => { this.isDragging = false; });
+    el.addEventListener('pointercancel', () => { this.isDragging = false; });
+
+    document.querySelectorAll('.touch-btn').forEach((btn) => {
+      const code = btn.dataset.key;
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        this.keys.add(code);
+      });
+      btn.addEventListener('pointerup', () => this.keys.delete(code));
+      btn.addEventListener('pointerleave', () => this.keys.delete(code));
+    });
+  }
+
+  togglePointerLock() {
+    if (document.pointerLockElement === this.domElement) {
+      document.exitPointerLock();
+    } else if (this.domElement.requestPointerLock) {
+      this.domElement.requestPointerLock();
+    }
+  }
+
+  update(dt, colliderBVH, getTerrainHeight) {
+    const steps = 4;
+    const subDt = dt / steps;
+
+    // Dirección horizontal de cámara
+    this._forward.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+    this._right.set(-Math.cos(this.yaw), 0, Math.sin(this.yaw));
+
+    let moveF = 0;
+    let moveR = 0;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveF += 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveF -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveR += 1;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveR -= 1;
+
+    const moving = moveF !== 0 || moveR !== 0;
+    const sprinting = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    const speed = sprinting ? 12.2 : 6.8;
+
+    let moveX = 0;
+    let moveZ = 0;
+    if (moving) {
+      const len = Math.hypot(moveF, moveR);
+      moveF /= len;
+      moveR /= len;
+      moveX = (this._forward.x * moveF + this._right.x * moveR) * speed;
+      moveZ = (this._forward.z * moveF + this._right.z * moveR) * speed;
+    }
+
+    if (this.keys.has('Space') && this.grounded) {
+      this.velocity.y = 7.8;
+      this.grounded = false;
+    }
+
+    let touchedGround = false;
+
+    for (let s = 0; s < steps; s++) {
+      this.velocity.y -= 21.0 * subDt;
+      this.position.x += moveX * subDt;
+      this.position.z += moveZ * subDt;
+      this.position.y += this.velocity.y * subDt;
+
+      // Mantener al jugador dentro del mundo pequeño
+      const dist = Math.hypot(this.position.x, this.position.z);
+      if (dist > WORLD_CONFIG.playRadius) {
+        const scale = WORLD_CONFIG.playRadius / dist;
+        this.position.x *= scale;
+        this.position.z *= scale;
+      }
+
+      if (colliderBVH) {
+        if (this._resolveBVHCollision(colliderBVH)) {
+          touchedGround = true;
+        }
+      }
+
+      // Red de seguridad contra el terreno si el jugador cayera por debajo
+      const minGround = getTerrainHeight(this.position.x, this.position.z);
+      if (this.position.y < minGround) {
+        this.position.y = minGround;
+        if (this.velocity.y < 0) this.velocity.y = 0;
+        touchedGround = true;
+      }
+    }
+
+    this.grounded = touchedGround;
+
+    // Balanceo sutil de pasos al caminar
+    const targetAmp = moving && this.grounded ? 1.0 : 0.0;
+    this.bobAmp += (targetAmp - this.bobAmp) * Math.min(1, dt * 10);
+    if (moving && this.grounded) {
+      this.bobPhase += dt * (sprinting ? 12.5 : 8.5);
+    }
+
+    this._syncCamera(Math.sin(this.bobPhase) * 0.055 * this.bobAmp);
+  }
+
+  _resolveBVHCollision(bvh) {
+    const r = this.radius;
+    const seg = this._tempSegment;
+    // Segmento interior de la cápsula (de centro esfera inferior a centro esfera superior)
+    seg.start.set(this.position.x, this.position.y + r, this.position.z);
+    seg.end.set(this.position.x, this.position.y + this.capsuleHeight - r, this.position.z);
+
+    const box = this._tempBox;
+    box.makeEmpty();
+    box.expandByPoint(seg.start);
+    box.expandByPoint(seg.end);
+    box.min.addScalar(-r);
+    box.max.addScalar(r);
+
+    const triPoint = this._triPoint;
+    const capPoint = this._capsulePoint;
+    const delta = this._tempVec;
+    const startCopy = this._tempVec2.copy(seg.start);
+
+    bvh.shapecast({
+      intersectsBounds: (b) => b.intersectsBox(box),
+      intersectsTriangle: (tri) => {
+        const dist = tri.closestPointToSegment(seg, triPoint, capPoint);
+        if (dist < r) {
+          const depth = r - dist;
+          delta.subVectors(capPoint, triPoint);
+          if (delta.lengthSq() > 1e-8) {
+            delta.normalize().multiplyScalar(depth);
+            seg.start.add(delta);
+            seg.end.add(delta);
+            box.min.add(delta);
+            box.max.add(delta);
+          }
+        }
+      },
+    });
+
+    const totalPush = delta.subVectors(seg.start, startCopy);
+    this.position.add(totalPush);
+
+    // Si el empuje hacia arriba contrarresta la caída, estamos apoyados en suelo o roca
+    if (totalPush.y > 1e-4 && this.velocity.y <= 0) {
+      this.velocity.y = 0;
+      return true;
+    }
+    return false;
+  }
+
+  _syncCamera(bobOffset) {
+    this.camera.position.set(
+      this.position.x,
+      this.position.y + this.eyeOffset + bobOffset,
+      this.position.z
+    );
+
+    const cosP = Math.cos(this.pitch);
+    const lookX = this.camera.position.x + Math.sin(this.yaw) * cosP;
+    const lookY = this.camera.position.y + Math.sin(this.pitch);
+    const lookZ = this.camera.position.z + Math.cos(this.yaw) * cosP;
+    this.camera.lookAt(lookX, lookY, lookZ);
+  }
+}

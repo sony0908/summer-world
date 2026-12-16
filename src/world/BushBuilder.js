@@ -91,6 +91,7 @@ export function buildBushes(seed, noise, getHeight, rockFootprints = []) {
       if (Math.hypot(bx - spawnX, bz - spawnZ) < 6.0) continue;
 
       const h0 = getHeight(bx, bz);
+      if (h0 < 1.50) continue;
       const slope = Math.hypot(
         getHeight(bx + 0.6, bz) - h0,
         getHeight(bx, bz + 0.6) - h0

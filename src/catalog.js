@@ -385,7 +385,8 @@ const TREE_VARIANTS = [
 // =========================================================================
 // 6. APARTADOS PRINCIPALES DEL CATÁLOGO
 // =========================================================================
-const flatHeight = () => 0;
+const FLAT_ELEVATION = 3.0;
+const flatHeight = () => FLAT_ELEVATION;
 
 const CATALOG_ITEMS = [
   {
@@ -451,7 +452,9 @@ const CATALOG_ITEMS = [
       const mesh = new THREE.Mesh(geometry, bushMat);
       mesh.castShadow = mesh.receiveShadow = true;
       if (footprints.length > 0) {
-        mesh.position.set(-footprints[0].x, 0.25, -footprints[0].z);
+        mesh.position.set(-footprints[0].x, 0.25 - FLAT_ELEVATION, -footprints[0].z);
+      } else {
+        mesh.position.y = -FLAT_ELEVATION;
       }
       return { object: mesh };
     },
@@ -471,7 +474,9 @@ const CATALOG_ITEMS = [
       const mesh = new THREE.Mesh(geometry, rockMat);
       mesh.castShadow = mesh.receiveShadow = true;
       if (footprints.length > 0) {
-        mesh.position.set(-footprints[0].x, 0.15, -footprints[0].z);
+        mesh.position.set(-footprints[0].x, 0.15 - FLAT_ELEVATION, -footprints[0].z);
+      } else {
+        mesh.position.y = -FLAT_ELEVATION;
       }
       return { object: mesh };
     },
@@ -488,6 +493,7 @@ const CATALOG_ITEMS = [
     build(seed) {
       const noise = new SeededNoise(seed);
       const mesh = buildGrassMesh(seed, noise, flatHeight, grassMat, [], []);
+      mesh.position.y = -FLAT_ELEVATION;
       return { object: mesh };
     },
   },

@@ -335,6 +335,7 @@ export function buildTrees(seed, noise, getHeight, rockFootprints = []) {
       if (Math.hypot(tx - spawnX, tz - spawnZ) < 10.5) continue;
 
       const h0 = getHeight(tx, tz);
+      if (h0 < 1.65) continue;
       const slope = Math.hypot(
         getHeight(tx + 0.8, tz) - h0,
         getHeight(tx, tz + 0.8) - h0

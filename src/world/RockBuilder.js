@@ -210,13 +210,19 @@ export function buildRocksGeometry(seed, noise, getHeight) {
     let cx = 0;
     let cz = 0;
     let tries = 0;
-    do {
+    let valid = false;
+    while (tries < 30) {
       const ang = rand() * Math.PI * 2;
       const rad = 8 + Math.sqrt(rand()) * (playRadius - 10);
       cx = Math.cos(ang) * rad;
       cz = Math.sin(ang) * rad;
       tries++;
-    } while (Math.hypot(cx - spawnX, cz - spawnZ) < 6.5 && tries < 20);
+      if (Math.hypot(cx - spawnX, cz - spawnZ) < 6.5) continue;
+      if (getHeight(cx, cz) < 0.45) continue;
+      valid = true;
+      break;
+    }
+    if (!valid) continue;
 
     const mainScale = 1.3 + rand() * 2.0;
     const color = palettes[Math.floor(rand() * palettes.length)];
@@ -233,10 +239,13 @@ export function buildRocksGeometry(seed, noise, getHeight) {
     for (let s = 0; s < subCount; s++) {
       const sa = rand() * Math.PI * 2;
       const sd = mainScale * (1.05 + rand() * 1.45);
+      const sx = cx + Math.cos(sa) * sd;
+      const sz = cz + Math.sin(sa) * sd;
+      if (getHeight(sx, sz) < 0.35) continue;
       const sc = mainScale * (0.34 + rand() * 0.42);
       instances.push({
-        x: cx + Math.cos(sa) * sd,
-        z: cz + Math.sin(sa) * sd,
+        x: sx,
+        z: sz,
         rotY: rand() * Math.PI * 2,
         color,
         seed: rand() * 100,
@@ -246,12 +255,13 @@ export function buildRocksGeometry(seed, noise, getHeight) {
   }
 
   // 2) Piedras medianas/pequeñas solitarias
-  for (let i = 0; i < 28; i++) {
+  for (let i = 0; i < 32; i++) {
     const ang = rand() * Math.PI * 2;
     const rad = 5 + Math.sqrt(rand()) * (playRadius - 6);
     const x = Math.cos(ang) * rad;
     const z = Math.sin(ang) * rad;
     if (Math.hypot(x - spawnX, z - spawnZ) < 4.5) continue;
+    if (getHeight(x, z) < 0.45) continue;
 
     const sc = 0.45 + rand() * 0.9;
     const color = palettes[Math.floor(rand() * palettes.length)];

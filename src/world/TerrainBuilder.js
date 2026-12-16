@@ -1,32 +1,48 @@
 import * as THREE from 'three';
 
+export const SEA_LEVEL = 0.0;
+
 export const WORLD_CONFIG = {
-  size: 150,
-  playRadius: 62,
-  gridRes: 160,
+  size: 190,
+  playRadius: 68,
+  gridRes: 176,
   spawnX: 0,
-  spawnZ: 8,
+  spawnZ: 18,
 };
 
 /**
- * Función de altura determinista de colinas suaves con cuenca amigable en el centro.
+ * Función de altura determinista de isla/península costera:
+ * colinas suaves en el interior que descienden hacia una playa de arena dorada
+ * y se sumergen suavemente bajo el mar (SEA_LEVEL = 0.0) en el horizonte norte (-Z) y bordes.
  */
 export function createHeightSampler(noise) {
   return function getTerrainHeight(x, z) {
-    const nx = x * 0.016;
-    const nz = z * 0.016;
-    const macro = noise.fbm2D(nx, nz, 3, 2.0, 0.45);
-    const rolling = noise.fbm2D(nx * 2.0 + 19.3, nz * 2.0 - 7.1, 2, 2.0, 0.42);
+    const nx = x * 0.017;
+    const nz = z * 0.017;
+    const macro = noise.fbm2D(nx, nz, 3, 2.0, 0.46);
+    const rolling = noise.fbm2D(nx * 2.1 + 19.3, nz * 2.1 - 7.1, 2, 2.0, 0.42);
 
-    const dist = Math.hypot(x, z);
-    const rim = Math.max(0, (dist - 36) / 40);
-    const rimLift = rim * rim * 6.0;
+    // Forma orgánica de isla/costa (desplazada ligeramente hacia +Z para tener vista directa al mar en -Z)
+    const coastNoise = noise.fbm2D(x * 0.014 + 7.4, z * 0.014 - 3.2, 2, 2.0, 0.5) * 14.0;
+    const distFromIslandCenter = Math.hypot(x * 0.92, (z - 14.0) * 1.05) + coastNoise;
 
+    // 1 en el centro de la isla -> 0 en la costa -> negativo bajo el mar
+    const islandMask = 1.0 - smoothstepJS(32.0, 70.0, distFromIslandCenter);
+
+    // Meseta amigable en el punto de aparición con vista panorámica hacia el mar
     const spawnDist = Math.hypot(x - WORLD_CONFIG.spawnX, z - WORLD_CONFIG.spawnZ);
-    const spawnFlatten = Math.min(1, Math.max(0, (spawnDist - 3) / 14));
+    const spawnFlatten = Math.min(1, Math.max(0, (spawnDist - 3.5) / 14.0));
 
-    return (macro * 10.5 + rolling * 2.4) * (0.35 + 0.65 * spawnFlatten) + rimLift;
+    const hillElevation = (4.6 + macro * 10.2 + rolling * 2.4) * (0.55 + 0.45 * spawnFlatten);
+    const oceanFloor = -4.2;
+
+    return oceanFloor + (hillElevation - oceanFloor) * islandMask;
   };
+}
+
+function smoothstepJS(edge0, edge1, x) {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
 }
 
 /**

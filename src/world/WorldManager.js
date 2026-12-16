@@ -6,6 +6,7 @@ import { createTerrainMaterial, applyTerrainPreset } from '../shaders/terrainMat
 import { createRockMaterial, applyRockPreset } from '../shaders/rockMaterial.js';
 import { createBushMaterial, applyBushPreset } from '../shaders/bushMaterial.js';
 import { createGrassMaterial, applyGrassPreset } from '../shaders/grassMaterial.js';
+import { createSeaMaterial, applySeaPreset, buildSeaGeometry } from '../shaders/seaMaterial.js';
 import {
   createTreeCanopyMaterial,
   createTreeTrunkMaterial,
@@ -18,8 +19,8 @@ import { buildBushes } from './BushBuilder.js';
 import { buildGrassMesh } from './GrassBuilder.js';
 
 /**
- * Ensambla el mundo procedural (terreno, rocas, árboles, arbustos y pasto instanciado)
- * y construye un único colisionador MeshBVH para terreno + rocas + troncos de árboles.
+ * Ensambla el mundo costero procedural (isla/terreno, mar con espuma, rocas, árboles,
+ * arbustos y pasto instanciado) y construye un único colisionador MeshBVH.
  */
 export class WorldManager {
   constructor(scene, initialPreset) {
@@ -28,6 +29,7 @@ export class WorldManager {
     this.scene.add(this.group);
 
     this.terrainMaterial = createTerrainMaterial(initialPreset);
+    this.seaMaterial = createSeaMaterial(initialPreset);
     this.rockMaterial = createRockMaterial(initialPreset);
     this.bushMaterial = createBushMaterial(initialPreset);
     this.grassMaterial = createGrassMaterial(initialPreset);
@@ -35,6 +37,7 @@ export class WorldManager {
     this.treeTrunkMaterial = createTreeTrunkMaterial(initialPreset);
 
     this.terrainMesh = null;
+    this.seaMesh = null;
     this.rockMesh = null;
     this.treeCanopyMesh = null;
     this.treeTrunkMesh = null;
@@ -53,21 +56,27 @@ export class WorldManager {
     const noise = new SeededNoise(seed);
     this.getHeight = createHeightSampler(noise);
 
-    // 1) Terreno de colinas
+    // 1) Terreno costero de colinas y playa
     const terrainGeo = buildTerrainGeometry(this.getHeight);
     this.terrainMesh = new THREE.Mesh(terrainGeo, this.terrainMaterial);
     this.terrainMesh.castShadow = true;
     this.terrainMesh.receiveShadow = true;
     this.group.add(this.terrainMesh);
 
-    // 2) Rocas y piedras procedurales
+    // 2) Mar estilizado con profundidad de costa y espuma animada
+    const seaGeo = buildSeaGeometry(this.getHeight);
+    this.seaMesh = new THREE.Mesh(seaGeo, this.seaMaterial);
+    this.seaMesh.renderOrder = 1;
+    this.group.add(this.seaMesh);
+
+    // 3) Rocas y piedras procedurales
     const { geometry: rockGeo, footprints: rockFootprints } = buildRocksGeometry(seed, noise, this.getHeight);
     this.rockMesh = new THREE.Mesh(rockGeo, this.rockMaterial);
     this.rockMesh.castShadow = true;
     this.rockMesh.receiveShadow = true;
     this.group.add(this.rockMesh);
 
-    // 3) Árboles frondosos (troncos curvos + copas Voronoi)
+    // 4) Árboles frondosos (troncos curvos + copas Voronoi)
     const { canopyGeometry, trunkGeometry, trunkFootprints } = buildTrees(
       seed,
       noise,
@@ -84,7 +93,7 @@ export class WorldManager {
     this.treeTrunkMesh.receiveShadow = true;
     this.group.add(this.treeTrunkMesh);
 
-    // 4) Arbustos frondosos (evitan rocas y el núcleo de los troncos, pueden crecer bajo las copas)
+    // 5) Arbustos frondosos
     const { geometry: bushGeo, footprints: bushFootprints } = buildBushes(
       seed,
       noise,
@@ -96,7 +105,7 @@ export class WorldManager {
     this.bushMesh.receiveShadow = true;
     this.group.add(this.bushMesh);
 
-    // 5) Matitas de pasto instanciado (1 draw call)
+    // 6) Matitas de pasto instanciado (1 draw call)
     this.grassMesh = buildGrassMesh(
       seed,
       noise,
@@ -107,7 +116,7 @@ export class WorldManager {
     );
     this.group.add(this.grassMesh);
 
-    // 6) Geometría unificada para colisiones BVH (terreno + rocas + troncos)
+    // 7) Geometría unificada para colisiones BVH (terreno + rocas + troncos)
     const colliders = [terrainGeo, rockGeo, trunkGeometry].map((geo) => {
       const g = geo.index ? geo.toNonIndexed() : geo.clone();
       for (const name of Object.keys(g.attributes)) {
@@ -124,6 +133,7 @@ export class WorldManager {
   }
 
   update(elapsedTime) {
+    this.seaMaterial.uniforms.uTime.value = elapsedTime;
     this.bushMaterial.uniforms.uTime.value = elapsedTime;
     this.grassMaterial.uniforms.uTime.value = elapsedTime;
     this.treeCanopyMaterial.uniforms.uTime.value = elapsedTime;
@@ -137,6 +147,7 @@ export class WorldManager {
 
   applyLightingPreset(preset) {
     applyTerrainPreset(this.terrainMaterial, preset);
+    applySeaPreset(this.seaMaterial, preset);
     applyRockPreset(this.rockMaterial, preset);
     applyBushPreset(this.bushMaterial, preset);
     applyGrassPreset(this.grassMaterial, preset);
@@ -146,6 +157,7 @@ export class WorldManager {
   disposeMeshes() {
     for (const key of [
       'terrainMesh',
+      'seaMesh',
       'rockMesh',
       'treeCanopyMesh',
       'treeTrunkMesh',

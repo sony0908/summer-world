@@ -92,8 +92,9 @@ export function buildGrassMesh(seed, noise, getHeight, material, rockFootprints 
 
       if (Math.hypot(gx, gz) > playRadius - 1.5) continue;
 
-      // Saltar pendientes arenosas (mismo umbral que terrainMaterial.js)
+      // Saltar agua, playa arenosa y pendientes empinadas
       const h0 = getHeight(gx, gz);
+      if (h0 < 1.48) continue;
       const eps = 0.5;
       const hL = getHeight(gx - eps, gz);
       const hR = getHeight(gx + eps, gz);

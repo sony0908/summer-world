@@ -142,8 +142,14 @@ export class FirstPersonController {
 
     for (let s = 0; s < steps; s++) {
       this.velocity.y -= 21.0 * subDt;
-      this.position.x += moveX * subDt;
-      this.position.z += moveZ * subDt;
+      const nextX = this.position.x + moveX * subDt;
+      const nextZ = this.position.z + moveZ * subDt;
+
+      // Permitir caminar hasta la orilla poco profunda del mar sin sumergirse
+      if (getTerrainHeight(nextX, nextZ) >= -0.28) {
+        this.position.x = nextX;
+        this.position.z = nextZ;
+      }
       this.position.y += this.velocity.y * subDt;
 
       // Mantener al jugador dentro del mundo pequeño

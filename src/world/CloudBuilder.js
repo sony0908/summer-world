@@ -1,18 +1,22 @@
 import * as THREE from 'three';
-import { mulberry32 } from '../core/noise.js';
+import { mulberry32, SeededNoise } from '../core/noise.js';
 
 /**
- * Material cel-shaded escultórico para nubes cúmulos 3D estilo Summer Afternoon / Ghibli:
- * cima crema cálida brillante, banda media durazno suave y base lavanda-celeste plana.
+ * Material cel-shaded luminoso para nubes cúmulos estilo Summer Afternoon:
+ * - Predomina el crema-mantequilla luminoso (#FFF2C9) y durazno cálido (#F7CFA0)
+ * - Sombra lavanda-celeste muy suave solo en la parte baja e interior
+ * - Fundido pictórico en la base para integrarse con la bruma del horizonte marino
  */
 export function createCloudMaterial(preset) {
   return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: true,
     uniforms: {
       uSunDir: { value: preset.sunDir.clone() },
       uCloudLit: { value: preset.cloudLit.clone() },
       uCloudMid: { value: preset.cloudMid.clone() },
       uCloudShadow: { value: preset.cloudShadow.clone() },
-      uFogColor: { value: preset.fogColor.clone() },
+      uSkyHorizon: { value: preset.skyHorizon.clone() },
     },
     vertexShader: /* glsl */ `
       attribute float aCloudY;
@@ -40,26 +44,26 @@ export function createCloudMaterial(preset) {
       uniform vec3 uCloudLit;
       uniform vec3 uCloudMid;
       uniform vec3 uCloudShadow;
-      uniform vec3 uFogColor;
+      uniform vec3 uSkyHorizon;
 
       void main() {
         vec3 N = normalize(vWorldNormal);
-        float ndotl = dot(N, uSunDir);
+        // Iluminación envuelta (half-Lambert) para que las nubes siempre se vean
+        // luminosas y cálidas como en Summer Afternoon, incluso a contraluz
+        float sunWrap = dot(N, uSunDir) * 0.5 + 0.5;
+        float upBias = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
+        float shade = sunWrap * 0.34 + vCloudY * 0.48 + upBias * 0.24;
 
-        // Iluminación combinada: dirección solar + altura dentro del cúmulo (base más fresca)
-        float shade = ndotl * 0.58 + vCloudY * 0.52;
-
-        // 3 bandas suaves pero nítidas estilo pintura Ghibli (crema -> durazno -> sombra fría)
-        float midBand = smoothstep(0.18, 0.34, shade);
-        float litBand = smoothstep(0.50, 0.64, shade);
+        // 3 bandas pictóricas cálidas: sombra pastel suave -> durazno dorado -> crema mantequilla
+        float midBand = smoothstep(0.28, 0.46, shade);
+        float litBand = smoothstep(0.54, 0.72, shade);
 
         vec3 color = mix(uCloudShadow, uCloudMid, midBand);
         color = mix(color, uCloudLit, litBand);
 
-        // Leve integración atmosférica para nubes muy lejanas
-        float dist = length(vWorldPos - cameraPosition);
-        float fog = smoothstep(140.0, 260.0, dist);
-        color = mix(color, uFogColor, fog * 0.45);
+        // Integración suave de la base de la nube con el cielo del horizonte
+        float baseMist = 1.0 - smoothstep(0.0, 0.22, vCloudY);
+        color = mix(color, mix(uCloudShadow, uSkyHorizon, 0.55), baseMist * 0.42);
 
         gl_FragColor = vec4(color, 1.0);
       }
@@ -72,38 +76,44 @@ export function applyCloudPreset(material, preset) {
   material.uniforms.uCloudLit.value.copy(preset.cloudLit);
   material.uniforms.uCloudMid.value.copy(preset.cloudMid);
   material.uniforms.uCloudShadow.value.copy(preset.cloudShadow);
-  material.uniforms.uFogColor.value.copy(preset.fogColor);
+  material.uniforms.uSkyHorizon.value.copy(preset.skyHorizon);
 }
 
 /**
- * Construye una sola nube cúmulo 3D escultórica (base plana + torre de puffs abultados)
- * reutilizable tanto en el cielo del juego como en el catálogo 3D.
+ * Construye una nube cúmulo alta y esponjosa estilo Summer Afternoon / Ghibli:
+ * 14–18 puffs desplazados con ruido orgánico formando torres abultadas con base plana.
  */
 export function buildSingleCloudGeometry(seed = 101, scale = 1.0) {
   const rand = mulberry32(seed);
+  const noise = new SeededNoise(seed ^ 0x4f1bbcdc);
   const baseSphere = new THREE.SphereGeometry(1, 14, 10);
   const sPos = baseSphere.attributes.position;
   const sIdx = baseSphere.index;
 
-  // Definir 7 a 11 puffs formando un cúmulo clásico de tarde de verano (ancho abajo, abultado arriba)
+  // Silueta clásica de cúmulo de tarde de verano: base ancha y torre central abultada
   const puffs = [
-    // Torre central principal
-    { x: 0, y: 0.62, z: 0, rx: 1.15, ry: 1.05, rz: 0.95 },
-    { x: -0.95, y: 0.22, z: 0.12, rx: 0.95, ry: 0.72, rz: 0.85 },
-    { x: 0.95, y: 0.28, z: -0.10, rx: 1.02, ry: 0.78, rz: 0.86 },
+    // Torre central alta (como la nube protagónica del horizonte en Summer Afternoon)
+    { x: 0.0,  y: 1.05, z: 0.0,  rx: 1.25, ry: 1.18, rz: 1.05 },
+    { x: 0.55, y: 1.48, z: -0.15, rx: 0.92, ry: 0.88, rz: 0.85 },
+    { x: -0.65, y: 0.88, z: 0.15, rx: 1.05, ry: 0.95, rz: 0.90 },
+    // Hombros laterales amplios
+    { x: -1.65, y: 0.42, z: 0.12, rx: 1.15, ry: 0.72, rz: 0.92 },
+    { x:  1.55, y: 0.52, z: -0.10, rx: 1.20, ry: 0.78, rz: 0.95 },
+    { x: -2.65, y: 0.18, z: 0.05, rx: 0.92, ry: 0.52, rz: 0.78 },
+    { x:  2.60, y: 0.22, z: -0.08, rx: 0.95, ry: 0.54, rz: 0.80 },
   ];
 
-  const extra = 5 + Math.floor(rand() * 4);
+  const extra = 8 + Math.floor(rand() * 5);
   for (let i = 0; i < extra; i++) {
-    const side = (i % 2 === 0 ? 1 : -1) * (0.45 + rand() * 1.55);
-    const isTop = rand() > 0.55;
+    const spread = (rand() - 0.5) * 4.4;
+    const centerBias = Math.max(0, 1.0 - Math.abs(spread) / 2.6);
     puffs.push({
-      x: side,
-      y: isTop ? 0.55 + rand() * 0.65 : 0.05 + rand() * 0.35,
-      z: (rand() - 0.5) * 0.95,
-      rx: 0.58 + rand() * 0.58,
-      ry: 0.45 + rand() * 0.50,
-      rz: 0.55 + rand() * 0.50,
+      x: spread,
+      y: 0.18 + centerBias * (0.45 + rand() * 0.95),
+      z: (rand() - 0.5) * 1.15,
+      rx: 0.55 + rand() * 0.65,
+      ry: 0.45 + rand() * 0.55,
+      rz: 0.55 + rand() * 0.55,
     });
   }
 
@@ -116,20 +126,25 @@ export function buildSingleCloudGeometry(seed = 101, scale = 1.0) {
   let maxY = -Infinity;
   const puffVerts = [];
 
-  for (const pf of puffs) {
+  for (let pIdx = 0; pIdx < puffs.length; pIdx++) {
+    const pf = puffs[pIdx];
     const pts = [];
     for (let i = 0; i < sPos.count; i++) {
       const vx = sPos.getX(i);
       const vy = sPos.getY(i);
       const vz = sPos.getZ(i);
 
-      // Aplanar suavemente la parte inferior de cada cúmulo (base plana de nube real)
-      let py = pf.y + vy * pf.ry;
-      if (py < -0.15) py = -0.15 + (py + 0.15) * 0.18;
+      // Leve desplazamiento orgánico para romper la geometría perfecta de esfera
+      const n = noise.noise3D(vx * 1.9 + pIdx * 3.1, vy * 1.9, vz * 1.9 - pIdx * 2.3);
+      const disp = 1.0 + n * 0.16;
 
-      const px = (pf.x + vx * pf.rx) * scale;
+      let py = pf.y + vy * pf.ry * disp;
+      // Base plana característica de los cúmulos de verano
+      if (py < -0.08) py = -0.08 + (py + 0.08) * 0.14;
+
+      const px = (pf.x + vx * pf.rx * disp) * scale;
       py *= scale;
-      const pz = (pf.z + vz * pf.rz) * scale;
+      const pz = (pf.z + vz * pf.rz * disp) * scale;
 
       if (py < minY) minY = py;
       if (py > maxY) maxY = py;
@@ -144,9 +159,9 @@ export function buildSingleCloudGeometry(seed = 101, scale = 1.0) {
   for (const pts of puffVerts) {
     for (const [px, py, pz, vx, vy, vz] of pts) {
       positions.push(px, py, pz);
-      // Normal suavemente mezclada entre el puff y el domo general del cúmulo
-      const l = Math.hypot(vx, vy * 1.15 + 0.25, vz) || 1;
-      normals.push(vx / l, (vy * 1.15 + 0.25) / l, vz / l);
+      // Normal suavemente elevada hacia arriba para iluminación cálida envolvente
+      const l = Math.hypot(vx, vy * 1.2 + 0.35, vz) || 1;
+      normals.push(vx / l, (vy * 1.2 + 0.35) / l, vz / l);
       cloudYs.push((py - minY) / spanY);
     }
     for (let i = 0; i < sIdx.count; i++) {
@@ -167,26 +182,26 @@ export function buildSingleCloudGeometry(seed = 101, scale = 1.0) {
 }
 
 /**
- * Crea un anillo panorámico de nubes cúmulos 3D flotando alrededor del horizonte
- * dejando abundante cielo azul despejado (como en Summer Afternoon).
+ * Crea un banco panorámico de grandes cúmulos cálidos en el horizonte marino
+ * (como las torres de nubes luminosas sobre el horizonte de Summer Afternoon).
  */
 export function createCloudRing(seed, preset) {
   const rand = mulberry32(seed ^ 0x6a09e667);
   const material = createCloudMaterial(preset);
   const group = new THREE.Group();
 
-  const cloudCount = 14;
+  const cloudCount = 12;
   for (let i = 0; i < cloudCount; i++) {
-    const ang = (i / cloudCount) * Math.PI * 2 + (rand() - 0.5) * 0.32;
-    const dist = 128 + rand() * 52;
-    const height = 22 + rand() * 28;
-    const scale = 8.5 + rand() * 8.5;
+    const ang = (i / cloudCount) * Math.PI * 2 + (rand() - 0.5) * 0.28;
+    const dist = 165 + rand() * 55;
+    // Nubes descansando cerca del horizonte marino como grandes cúmulos de verano
+    const height = 10 + rand() * 18;
+    const scale = 12.0 + rand() * 9.5;
 
     const geo = buildSingleCloudGeometry(seed + i * 97, scale);
     const mesh = new THREE.Mesh(geo, material);
     mesh.position.set(Math.cos(ang) * dist, height, Math.sin(ang) * dist);
-    // Orientar las nubes mirando hacia el centro para máxima presencia escultórica
-    mesh.rotation.y = -ang + Math.PI * 0.5 + (rand() - 0.5) * 0.4;
+    mesh.rotation.y = -ang + Math.PI * 0.5 + (rand() - 0.5) * 0.35;
     mesh.frustumCulled = false;
     group.add(mesh);
   }

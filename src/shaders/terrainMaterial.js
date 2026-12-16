@@ -118,10 +118,17 @@ export function createTerrainMaterial(preset) {
           grassCol = mix(grassCol, uGrassLight * 1.07, dotMask * 0.45);
         }
 
-        // Borde pictórico limpio entre pasto y arena en pendientes
+        // Borde pictórico limpio entre pasto y arena en pendientes Y en la playa costera
         float borderWave = (vnoise(vWorldPos.xz * 0.14) - 0.5) * 0.035;
-        float sandMask = smoothstep(0.115, 0.145, slope + borderWave);
-        vec3 baseCol = mix(grassCol, uSandClean, sandMask);
+        float slopeSand = smoothstep(0.115, 0.145, slope + borderWave);
+        float beachWave = (vnoise(vWorldPos.xz * 0.09) - 0.5) * 0.35;
+        float beachSand = 1.0 - smoothstep(1.15, 1.48, vWorldPos.y + beachWave);
+        float sandMask = max(slopeSand, beachSand);
+
+        // Arena húmeda ligeramente más oscura justo al borde del mar
+        vec3 wetSand = uSandClean * vec3(0.84, 0.80, 0.76);
+        vec3 beachCol = mix(wetSand, uSandClean, smoothstep(0.05, 0.42, vWorldPos.y));
+        vec3 baseCol = mix(grassCol, beachCol, sandMask);
 
         float ndotl = dot(N, uSunDir);
         float shadow = calcRoundedDirectionalShadow();
@@ -132,7 +139,7 @@ export function createTerrainMaterial(preset) {
         vec3 color = mix(shadedCol, litCol, lightFactor);
 
         float dist = length(vWorldPos - cameraPosition);
-        float fog = smoothstep(46.0, 126.0, dist);
+        float fog = smoothstep(54.0, 155.0, dist);
         color = mix(color, uFogColor, fog * 0.85);
 
         gl_FragColor = vec4(color, 1.0);

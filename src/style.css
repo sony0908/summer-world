@@ -72,8 +72,10 @@ html, body, #app {
 #btn-sun:hover { transform: rotate(2.5deg) scale(1.07); }
 #btn-lock { transform: rotate(-2deg); }
 #btn-lock:hover { transform: rotate(-2deg) scale(1.07); }
-#btn-info { transform: rotate(3deg); }
-#btn-info:hover { transform: rotate(3deg) scale(1.07); }
+#btn-catalog { transform: rotate(2deg); text-decoration: none; }
+#btn-catalog:hover { transform: rotate(2deg) scale(1.07); }
+#btn-info { transform: rotate(-2.5deg); }
+#btn-info:hover { transform: rotate(-2.5deg) scale(1.07); }
 
 #seed-badge {
   margin-top: 2px;

@@ -2,6 +2,7 @@ import './style.css';
 import * as THREE from 'three';
 import { LIGHTING_PRESETS } from './core/palette.js';
 import { createSkyDome, applySkyPreset } from './shaders/skyShader.js';
+import { createCloudRing, applyCloudPreset } from './world/CloudBuilder.js';
 import { WorldManager } from './world/WorldManager.js';
 import { FirstPersonController } from './player/FirstPersonController.js';
 
@@ -22,7 +23,7 @@ renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
 container.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.12, 320);
+const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.12, 340);
 
 // =========================================================================
 // 2. LUZ SOLAR CON MAPA DE SOMBRAS DE ALTA RESOLUCIÓN CENTRADO EN EL JUGADOR
@@ -50,10 +51,13 @@ scene.add(sunLight);
 scene.add(sunLight.target);
 
 // =========================================================================
-// 3. CIELO, MUNDO PROCEDURAL + BVH Y CONTROLADOR PRIMERA PERSONA
+// 3. CIELO, NUBES 3D, MUNDO PROCEDURAL + BVH Y CONTROLADOR PRIMERA PERSONA
 // =========================================================================
 const skyDome = createSkyDome(initialPreset);
 scene.add(skyDome);
+
+const clouds = createCloudRing(currentSeed, initialPreset);
+scene.add(clouds.group);
 
 const world = new WorldManager(scene, initialPreset);
 const controller = new FirstPersonController(camera, renderer.domElement);
@@ -69,6 +73,7 @@ function cycleLightingPreset() {
   presetIndex = (presetIndex + 1) % LIGHTING_PRESETS.length;
   const preset = LIGHTING_PRESETS[presetIndex];
   applySkyPreset(skyDome, preset);
+  applyCloudPreset(clouds.material, preset);
   world.applyLightingPreset(preset);
 }
 
@@ -114,9 +119,10 @@ function animate() {
   controller.update(dt, world.colliderBVH, world.getHeight);
   world.update(elapsed);
 
-  // Mantener el cielo centrado en la cámara
+  // Mantener cielo y anillo de nubes 3D centrados en la cámara con deriva suave
   skyDome.position.copy(camera.position);
-  skyDome.material.uniforms.uTime.value = elapsed;
+  clouds.group.position.set(camera.position.x, 0, camera.position.z);
+  clouds.group.rotation.y = elapsed * 0.0055;
 
   // Seguir al jugador con la cámara de sombras (cuantizado a texels para cero parpadeo)
   const preset = LIGHTING_PRESETS[presetIndex];

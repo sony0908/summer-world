@@ -20,7 +20,7 @@ import { buildSingleCloudGeometry, createCloudMaterial, applyCloudPreset } from 
 import { buildRocksGeometry } from './world/RockBuilder.js';
 import { buildBushes } from './world/BushBuilder.js';
 import { buildSingleTreeArchetype } from './world/TreeBuilder.js';
-import { buildConicalPine } from './world/PineBuilder.js';
+import { buildConicalPineGeometry } from './world/PineBuilder.js';
 import { buildGrassMesh } from './world/GrassBuilder.js';
 import {
   buildCoastalHouseGeometry,
@@ -154,14 +154,10 @@ function makeTreeMeshPair(canopyGeometry, trunkGeometry) {
 }
 
 function makePineMesh(seed) {
-  const p = buildConicalPine(seed);
-  const g = new THREE.Group();
-  const canopy = new THREE.Mesh(p.canopyGeometry, pineCanopyMat);
-  const trunk = new THREE.Mesh(p.trunkGeometry, treeTrunkMat);
-  canopy.castShadow = canopy.receiveShadow = true;
-  trunk.castShadow = trunk.receiveShadow = true;
-  g.add(canopy, trunk);
-  return g;
+  const geo = buildConicalPineGeometry(seed);
+  const mesh = new THREE.Mesh(geo, propMat);
+  mesh.castShadow = mesh.receiveShadow = true;
+  return mesh;
 }
 
 // =========================================================================
@@ -311,8 +307,8 @@ const TREE_VARIANTS = [
     id: 'pine_conical',
     label: 'Pino cónico',
     module: 'PineBuilder.js',
-    desc: 'Pino bosque oscuro de alta densidad poligonal con 6 a 7 faldones volumétricos tallados con racimos Voronoi y tronco con raíces acampanadas, 100% coherente con el resto de árboles.',
-    camPos: [7.8, 4.8, 8.8],
+    desc: 'Pino bosque oscuro construido con hojas puntiagudas estilizadas en pliegue V distribuidas en 11 niveles cónicos escalonados, en perfecta armonía con el diseño de las palmeras.',
+    camPos: [8.0, 4.6, 9.0],
     targetY: 3.4,
     build(seed) {
       return makePineMesh(seed);
@@ -334,9 +330,9 @@ const TREE_VARIANTS = [
     id: 'palm',
     label: 'Palmera costera',
     module: 'PalmBuilder.js',
-    desc: 'Palmera veraniega de tronco curvo anillado y corona de frondas con nervios curvos y hojuelas puntiagudas.',
-    camPos: [7.8, 4.8, 8.6],
-    targetY: 3.1,
+    desc: 'Palmera estilizada de tronco alto, esbelto y curvado con corona frondosa tipo roseta de ~56 hojas puntiagudas anchas en tonos verde oliva cálido a bosque profundo.',
+    camPos: [8.6, 5.2, 9.4],
+    targetY: 3.9,
     build(seed) {
       const geo = buildPalmTreeGeometry(seed);
       const mesh = new THREE.Mesh(geo, propMat);

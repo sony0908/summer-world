@@ -82,25 +82,34 @@ function makeClumps(rand, count = 18) {
  */
 function appendOrganicTube(points, radii, radialSegs, posArr, normArr, idxArr) {
   const baseVert = posArr.length / 3;
-  const up = new THREE.Vector3(0, 1, 0);
-  const altUp = new THREE.Vector3(1, 0, 0);
   const tangent = new THREE.Vector3();
+  const prevTangent = new THREE.Vector3();
   const normal = new THREE.Vector3();
   const binormal = new THREE.Vector3();
+  const rotQuat = new THREE.Quaternion();
 
   for (let i = 0; i < points.length; i++) {
     const p = points[i];
     if (i === 0) {
       tangent.subVectors(points[1], p).normalize();
-    } else if (i === points.length - 1) {
-      tangent.subVectors(p, points[i - 1]).normalize();
+      // Marco inicial estable usando el eje menos paralelo a la tangente inicial
+      const ref = Math.abs(tangent.x) < 0.8 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1);
+      normal.crossVectors(ref, tangent).normalize();
     } else {
-      tangent.subVectors(points[i + 1], points[i - 1]).normalize();
+      if (i === points.length - 1) {
+        tangent.subVectors(p, points[i - 1]).normalize();
+      } else {
+        tangent.subVectors(points[i + 1], points[i - 1]).normalize();
+      }
+      // Transporte paralelo: rotar suavemente la normal anterior sin saltos ni estrangulamientos
+      rotQuat.setFromUnitVectors(prevTangent, tangent);
+      normal.applyQuaternion(rotQuat);
+      // Re-ortogonalizar para evitar deriva numérica
+      normal.addScaledVector(tangent, -normal.dot(tangent)).normalize();
     }
 
-    const ref = Math.abs(tangent.y) > 0.92 ? altUp : up;
-    normal.crossVectors(ref, tangent).normalize();
     binormal.crossVectors(tangent, normal).normalize();
+    prevTangent.copy(tangent);
 
     const r = radii[i];
     for (let s = 0; s < radialSegs; s++) {

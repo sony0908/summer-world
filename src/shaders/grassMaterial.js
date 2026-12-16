@@ -94,7 +94,7 @@ export function createGrassMaterial(preset) {
             dirShadow.shadowRadius,
             coord
           );
-          float rounded = smoothstep(0.36, 0.64, raw);
+          float rounded = smoothstep(0.45, 0.55, raw);
           vec2 edge = smoothstep(0.02, 0.12, proj.xy) * smoothstep(0.02, 0.12, 1.0 - proj.xy);
           shadow = mix(1.0, rounded, edge.x * edge.y);
         #endif

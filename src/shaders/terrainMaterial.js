@@ -91,8 +91,8 @@ export function createTerrainMaterial(preset) {
             dirShadow.shadowRadius,
             coord
           );
-          // Reconstrucción suave de borde cel-shaded redondeado y sólido
-          float rounded = smoothstep(0.36, 0.64, raw);
+          // Reconstrucción limpia y pareja de borde cel-shaded redondeado
+          float rounded = smoothstep(0.45, 0.55, raw);
           vec2 edge = smoothstep(0.02, 0.12, proj.xy) * smoothstep(0.02, 0.12, 1.0 - proj.xy);
           shadow = mix(1.0, rounded, edge.x * edge.y);
         #endif

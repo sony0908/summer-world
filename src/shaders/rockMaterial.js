@@ -69,7 +69,7 @@ export function createRockMaterial(preset) {
             dirShadow.shadowRadius,
             coord
           );
-          float rounded = smoothstep(0.36, 0.64, raw);
+          float rounded = smoothstep(0.45, 0.55, raw);
           vec2 edge = smoothstep(0.02, 0.12, proj.xy) * smoothstep(0.02, 0.12, 1.0 - proj.xy);
           shadow = mix(1.0, rounded, edge.x * edge.y);
         #endif
@@ -81,9 +81,10 @@ export function createRockMaterial(preset) {
         float ndotl = dot(N, uSunDir);
         float shadow = calcRoundedDirectionalShadow();
 
-        // 3 bandas cel-shaded limpias que abrazan los planos amplios de la roca
-        float midBand = smoothstep(-0.18, -0.04, ndotl);
-        float litBand = smoothstep(0.16, 0.30, ndotl) * shadow;
+        // 3 bandas cel-shaded limpias y parejas que abrazan los planos amplios de la roca
+        float w = max(fwidth(ndotl), 0.012);
+        float midBand = smoothstep(-0.10 - w, -0.10 + w, ndotl);
+        float litBand = min(smoothstep(0.22 - w, 0.22 + w, ndotl), shadow);
 
         // Tono sombra cálido-piedra, tono medio beige suave y cara iluminada crema luminosa
         vec3 darkCol = vRockColor * mix(uShadowTint, vec3(0.56, 0.54, 0.50), 0.65);

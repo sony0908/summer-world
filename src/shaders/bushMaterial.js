@@ -91,7 +91,7 @@ export function createBushMaterial(preset) {
             dirShadow.shadowRadius,
             coord
           );
-          float rounded = smoothstep(0.36, 0.64, raw);
+          float rounded = smoothstep(0.46, 0.54, raw);
           vec2 edge = smoothstep(0.02, 0.12, proj.xy) * smoothstep(0.02, 0.12, 1.0 - proj.xy);
           shadow = mix(1.0, rounded, edge.x * edge.y);
         #endif
@@ -101,20 +101,21 @@ export function createBushMaterial(preset) {
       void main() {
         // Normal geométrica nítida mezclada con normal suave para cortes angulares pictóricos
         vec3 flatN = normalize(cross(dFdx(vWorldPos), dFdy(vWorldPos)));
-        vec3 N = normalize(mix(normalize(vWorldNormal), flatN, 0.68));
+        vec3 N = normalize(mix(normalize(vWorldNormal), flatN, 0.72));
         float ndotl = dot(N, uSunDir);
         float shadow = calcRoundedDirectionalShadow();
 
-        // Combinar iluminación solar + altura + oclusión en hendiduras Voronoi
-        float crevice = mix(0.46, 1.12, vCreviceAO);
-        float heightBoost = mix(0.74, 1.08, vHeightFactor);
-        float shadeVal = (ndotl * 0.84 + 0.16 * vHeightFactor) * crevice * heightBoost;
+        // Combinar luz solar + oclusión en hendiduras Voronoi en un solo valor limpio
+        float crevice = mix(0.58, 1.08, vCreviceAO);
+        float shadeVal = (ndotl * 0.85 + 0.15 * vHeightFactor) * crevice;
 
-        // 3 bandas cel-shaded nítidas que resaltan cada pliegue y cresta del follaje
-        float midBand = smoothstep(-0.04, 0.01, shadeVal);
-        float litBand = smoothstep(0.30, 0.35, shadeVal) * shadow;
+        // 3 bandas cel-shaded completamente pulidas y parejas (sin degradados)
+        float w = max(fwidth(shadeVal), 0.008);
+        float midBand = smoothstep(-0.02 - w, -0.02 + w, shadeVal);
+        float litRaw  = smoothstep(0.32 - w, 0.32 + w, shadeVal);
+        float litBand = min(litRaw, shadow);
 
-        vec3 tint = vec3(1.0 + (vColorVar - 0.5) * 0.12, 1.0 + (vColorVar - 0.5) * 0.08, 1.0);
+        vec3 tint = vec3(1.0 + (vColorVar - 0.5) * 0.10, 1.0 + (vColorVar - 0.5) * 0.07, 1.0);
         vec3 darkCol = uBushDark * tint;
         vec3 midCol  = uBushMid * tint;
         vec3 litCol  = uBushLit * tint * mix(vec3(1.0), uSunColor, 0.42);

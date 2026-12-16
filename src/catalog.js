@@ -20,7 +20,15 @@ import { buildBushes } from './world/BushBuilder.js';
 import { buildSingleTreeArchetype } from './world/TreeBuilder.js';
 import { buildConicalPine } from './world/PineBuilder.js';
 import { buildGrassMesh } from './world/GrassBuilder.js';
-import { buildCoastalHouseGeometry, buildWoodenShedGeometry } from './world/HouseBuilder.js';
+import {
+  buildCoastalHouseGeometry,
+  buildWoodenShedGeometry,
+  buildDormerHouseGeometry,
+  buildLowPorchHouseGeometry,
+  buildLShapedHouseGeometry,
+  buildFlatTowerHouseGeometry,
+  buildNarrowChimneyHouseGeometry,
+} from './world/HouseBuilder.js';
 import { buildPalmTreeGeometry } from './world/PalmBuilder.js';
 import { createBirdFlock } from './world/BirdBuilder.js';
 import { buildStreetLampGeometry, buildWoodenBenchGeometry } from './world/PropBuilder.js';
@@ -39,23 +47,24 @@ stage.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 320);
-camera.position.set(8.8, 5.2, 10.2);
+camera.position.set(16.5, 11.5, 19.0);
 
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.dampingFactor = 0.07;
 controls.maxPolarAngle = Math.PI * 0.49;
 controls.minDistance = 2.0;
-controls.maxDistance = 32.0;
+controls.maxDistance = 42.0;
 controls.autoRotate = true;
-controls.autoRotateSpeed = 1.1;
+controls.autoRotateSpeed = 1.0;
 
 // =========================================================================
 // 2. ILUMINACIÓN, CIELO Y PEDESTAL
 // =========================================================================
 let presetIndex = 0;
 let currentSeed = 1042;
-let currentAssetId = 'house';
+let currentAssetId = 'houses';
+let currentHouseVariant = 'village';
 let currentTreeVariant = 'all';
 
 function getCatalogPreset(idx) {
@@ -71,12 +80,12 @@ const initialPreset = getCatalogPreset(presetIndex);
 const sunLight = new THREE.DirectionalLight(0xffffff, 1.0);
 sunLight.castShadow = true;
 sunLight.shadow.mapSize.set(2048, 2048);
-sunLight.shadow.camera.left = -16;
-sunLight.shadow.camera.right = 16;
-sunLight.shadow.camera.top = 16;
-sunLight.shadow.camera.bottom = -16;
+sunLight.shadow.camera.left = -22;
+sunLight.shadow.camera.right = 22;
+sunLight.shadow.camera.top = 22;
+sunLight.shadow.camera.bottom = -22;
 sunLight.shadow.camera.near = 2;
-sunLight.shadow.camera.far = 56;
+sunLight.shadow.camera.far = 72;
 sunLight.shadow.bias = -0.00015;
 sunLight.shadow.normalBias = 0.03;
 sunLight.shadow.radius = 1.5;
@@ -84,7 +93,7 @@ scene.add(sunLight);
 scene.add(sunLight.target);
 
 function syncSunPosition(preset) {
-  sunLight.position.set(preset.sunDir.x * 26, preset.sunDir.y * 26, preset.sunDir.z * 26);
+  sunLight.position.set(preset.sunDir.x * 32, preset.sunDir.y * 32, preset.sunDir.z * 32);
   sunLight.target.position.set(0, 0, 0);
   sunLight.target.updateMatrixWorld();
 }
@@ -101,7 +110,7 @@ const treeTrunkMat = createTreeTrunkMaterial(initialPreset);
 const propMat = createCelPropMaterial(initialPreset, { fog: false });
 const cloudMat = createCloudMaterial(initialPreset);
 
-const pedestalGeo = new THREE.CylinderGeometry(11.5, 10.6, 0.6, 56);
+const pedestalGeo = new THREE.CylinderGeometry(16.5, 15.2, 0.7, 64);
 const pedestalColor = new Float32Array(pedestalGeo.attributes.position.count * 3);
 for (let i = 0; i < pedestalGeo.attributes.position.count; i++) {
   pedestalColor[i * 3] = SURFACE_COLORS.grassBase.r;
@@ -111,13 +120,26 @@ for (let i = 0; i < pedestalGeo.attributes.position.count; i++) {
 pedestalGeo.setAttribute('color', new THREE.BufferAttribute(pedestalColor, 3));
 const pedestalMat = createCelPropMaterial(initialPreset, { fog: false });
 const pedestal = new THREE.Mesh(pedestalGeo, pedestalMat);
-pedestal.position.y = -0.3;
+pedestal.position.y = -0.35;
 pedestal.receiveShadow = true;
 scene.add(pedestal);
 
 // =========================================================================
-// 3. SUB-VARIANTES DEL APARTADO "ÁRBOLES"
+// 3. HELPERS COMPARTIDOS
 // =========================================================================
+function wrapWithSketchLines(mesh, seed, thresholdAngle = 24) {
+  const lines = createSketchLines(mesh.geometry, { seed, thresholdAngle });
+  mesh.add(lines);
+  return mesh;
+}
+
+function makePropMesh(geo, seed, thresholdAngle = 24) {
+  const mesh = new THREE.Mesh(geo, propMat);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return wrapWithSketchLines(mesh, seed, thresholdAngle);
+}
+
 function makeTreeMeshPair(canopyGeometry, trunkGeometry) {
   const g = new THREE.Group();
   const canopy = new THREE.Mesh(canopyGeometry, treeCanopyMat);
@@ -128,6 +150,119 @@ function makeTreeMeshPair(canopyGeometry, trunkGeometry) {
   return g;
 }
 
+// =========================================================================
+// 4. SUB-VARIANTES DEL APARTADO "CASAS"
+// =========================================================================
+const HOUSE_VARIANTS = [
+  {
+    id: 'village',
+    label: 'Todas (aldea)',
+    module: 'HouseBuilder.js',
+    desc: 'Aldea completa con los 7 tipos de construcciones herméticas y líneas dibujadas: cabaña costera, casa con buhardillas, casita con porche, casa en L, torre de techo plano, casa estrecha con chimenea y cobertizo.',
+    camPos: [17.5, 11.8, 20.5],
+    targetY: 2.2,
+    build(seed) {
+      const group = new THREE.Group();
+      const layout = [
+        { pos: [-7.0, 0, -4.5], rotY: 0.25,  build: () => makePropMesh(buildDormerHouseGeometry(seed + 1), seed + 1) },
+        { pos: [ 0.5, 0, -7.2], rotY: -0.15, build: () => makePropMesh(buildFlatTowerHouseGeometry(seed + 2), seed + 2) },
+        { pos: [ 7.0, 0, -4.0], rotY: -0.45, build: () => makePropMesh(buildCoastalHouseGeometry(seed + 3), seed + 3) },
+        { pos: [-6.5, 0,  3.5], rotY: 0.50,  build: () => makePropMesh(buildNarrowChimneyHouseGeometry(seed + 4), seed + 4) },
+        { pos: [ 0.0, 0,  6.5], rotY: 0.05,  build: () => makePropMesh(buildLowPorchHouseGeometry(seed + 5), seed + 5) },
+        { pos: [ 6.8, 0,  4.2], rotY: -0.35, build: () => makePropMesh(buildLShapedHouseGeometry(seed + 6), seed + 6) },
+        { pos: [-0.5, 0,  0.0], rotY: 0.20,  build: () => makePropMesh(buildWoodenShedGeometry(seed + 7), seed + 7, 28) },
+      ];
+      for (const item of layout) {
+        const obj = item.build();
+        obj.position.set(...item.pos);
+        obj.rotation.y = item.rotY;
+        group.add(obj);
+      }
+      return group;
+    },
+  },
+  {
+    id: 'coastal',
+    label: 'Cabaña costera',
+    module: 'HouseBuilder.js',
+    desc: 'Cabaña detallada estilo Summer Afternoon: vigas de madera, puerta en arco, persiana verde con lamas, ventana superior en arco y jardinera con hojas esculpidas y ménsulas huecas.',
+    camPos: [8.6, 4.8, 10.2],
+    targetY: 2.5,
+    build(seed) {
+      return makePropMesh(buildCoastalHouseGeometry(seed), seed);
+    },
+  },
+  {
+    id: 'dormer',
+    label: 'Con buhardillas',
+    module: 'HouseBuilder.js',
+    desc: 'Casa alta de 2 pisos con 2 lucarnas/buhardillas encastradas en el techo, chimenea y porche techado con pilares.',
+    camPos: [9.5, 5.4, 11.2],
+    targetY: 2.8,
+    build(seed) {
+      return makePropMesh(buildDormerHouseGeometry(seed), seed);
+    },
+  },
+  {
+    id: 'low_porch',
+    label: 'Casita con porche',
+    module: 'HouseBuilder.js',
+    desc: 'Casita acogedora de 1 piso con alero delantero inclinado sobre pilares de madera y ventanas con marco.',
+    camPos: [7.6, 4.0, 9.0],
+    targetY: 1.9,
+    build(seed) {
+      return makePropMesh(buildLowPorchHouseGeometry(seed), seed);
+    },
+  },
+  {
+    id: 'l_shaped',
+    label: 'Casa en L',
+    module: 'HouseBuilder.js',
+    desc: 'Doble volumen: cuerpo principal de 2 pisos unido a un anexo lateral de 1 piso con pequeño alero y cajas de madera apiladas.',
+    camPos: [10.5, 5.6, 12.0],
+    targetY: 2.6,
+    build(seed) {
+      return makePropMesh(buildLShapedHouseGeometry(seed), seed);
+    },
+  },
+  {
+    id: 'tower',
+    label: 'Torre techo plano',
+    module: 'HouseBuilder.js',
+    desc: 'Casa torre esbelta de 3 pisos con techo plano rodeado por parapeto perimetral y ventanas escalonadas.',
+    camPos: [8.5, 5.6, 10.2],
+    targetY: 3.4,
+    build(seed) {
+      return makePropMesh(buildFlatTowerHouseGeometry(seed), seed);
+    },
+  },
+  {
+    id: 'narrow_chimney',
+    label: 'Estrecha con chimenea',
+    module: 'HouseBuilder.js',
+    desc: 'Casa angosta de 2 pisos con chimenea exterior alta pegada al muro lateral y ventana de ático en el hastial.',
+    camPos: [8.4, 4.8, 9.8],
+    targetY: 2.8,
+    build(seed) {
+      return makePropMesh(buildNarrowChimneyHouseGeometry(seed), seed);
+    },
+  },
+  {
+    id: 'shed',
+    label: 'Cobertizo de madera',
+    module: 'HouseBuilder.js',
+    desc: 'Cobertizo rústico con lámina fina sinusoidal de zinc, tablas verticales individuales en madera miel y puerta rehundida con manilla horizontal.',
+    camPos: [5.4, 3.0, 6.4],
+    targetY: 1.4,
+    build(seed) {
+      return makePropMesh(buildWoodenShedGeometry(seed), seed, 28);
+    },
+  },
+];
+
+// =========================================================================
+// 5. SUB-VARIANTES DEL APARTADO "ÁRBOLES"
+// =========================================================================
 const TREE_VARIANTS = [
   {
     id: 'all',
@@ -186,7 +321,7 @@ const TREE_VARIANTS = [
     id: 'palm',
     label: 'Palmera costera',
     module: 'PalmBuilder.js',
-    desc: 'Palmera veraniega de tronco curvo anillado y corona de 8–9 frondas arqueadas en verde esmeralda.',
+    desc: 'Palmera veraniega de tronco curvo anillado y corona de frondas con nervios curvos y hojuelas puntiagudas.',
     camPos: [7.8, 4.8, 8.6],
     targetY: 3.1,
     build(seed) {
@@ -247,47 +382,33 @@ const TREE_VARIANTS = [
 ];
 
 // =========================================================================
-// 4. APARTADOS PRINCIPALES DEL CATÁLOGO
+// 6. APARTADOS PRINCIPALES DEL CATÁLOGO
 // =========================================================================
 const flatHeight = () => 0;
 
-function wrapWithSketchLines(mesh, seed, thresholdAngle = 24) {
-  const lines = createSketchLines(mesh.geometry, { seed, thresholdAngle });
-  mesh.add(lines);
-  return mesh;
-}
-
 const CATALOG_ITEMS = [
   {
-    id: 'house',
-    name: 'Casa costera',
-    tag: 'Arquitectura',
+    id: 'houses',
+    name: 'Casas',
+    tag: '7 tipos + aldea',
     module: 'HouseBuilder.js',
-    desc: 'Techo sellado sin rendijas, vigas de madera, puerta en arco, persiana verde con lamas, jardinera con plantitas y líneas discontinuas estilo dibujado. Pulsa R para variar estilo y paleta.',
+    desc: 'Apartado completo de arquitectura: selecciona arriba entre toda la aldea o cada tipo de casa y cobertizo por separado.',
     showPedestal: true,
-    camPos: [8.6, 4.8, 10.2],
-    targetY: 2.5,
+    variants: HOUSE_VARIANTS,
+    getVariantId: () => currentHouseVariant,
+    setVariantId: (v) => { currentHouseVariant = v; },
     build(seed) {
-      const geo = buildCoastalHouseGeometry(seed);
-      const mesh = new THREE.Mesh(geo, propMat);
-      mesh.castShadow = mesh.receiveShadow = true;
-      return { object: wrapWithSketchLines(mesh, seed, 24) };
-    },
-  },
-  {
-    id: 'shed',
-    name: 'Cobertizo de madera',
-    tag: 'Arquitectura',
-    module: 'HouseBuilder.js',
-    desc: 'Cabaña de tablas verticales con puerta metálica clara, techo de zinc acanalado sellado con la inclinación corregida y trazos dibujados no uniformes.',
-    showPedestal: true,
-    camPos: [5.4, 3.0, 6.4],
-    targetY: 1.4,
-    build(seed) {
-      const geo = buildWoodenShedGeometry();
-      const mesh = new THREE.Mesh(geo, propMat);
-      mesh.castShadow = mesh.receiveShadow = true;
-      return { object: wrapWithSketchLines(mesh, seed + 5, 22) };
+      const v = HOUSE_VARIANTS.find((x) => x.id === currentHouseVariant) || HOUSE_VARIANTS[0];
+      return {
+        object: v.build(seed),
+        overrideMeta: {
+          name: `Casas · ${v.label}`,
+          module: v.module,
+          desc: v.desc,
+          camPos: v.camPos,
+          targetY: v.targetY,
+        },
+      };
     },
   },
   {
@@ -297,19 +418,19 @@ const CATALOG_ITEMS = [
     module: 'TreeBuilder + Pine + Palm',
     desc: 'Apartado completo de árboles: selecciona arriba entre pino cónico, roble ancho, palmera costera, bifurcado en Y, costero inclinado, pino escalonado, ciprés o todos juntos.',
     showPedestal: true,
-    hasTreeVariants: true,
-    camPos: [14.5, 8.2, 16.5],
-    targetY: 3.2,
+    variants: TREE_VARIANTS,
+    getVariantId: () => currentTreeVariant,
+    setVariantId: (v) => { currentTreeVariant = v; },
     build(seed) {
-      const variant = TREE_VARIANTS.find((v) => v.id === currentTreeVariant) || TREE_VARIANTS[0];
+      const v = TREE_VARIANTS.find((x) => x.id === currentTreeVariant) || TREE_VARIANTS[0];
       return {
-        object: variant.build(seed),
+        object: v.build(seed),
         overrideMeta: {
-          name: `Árboles · ${variant.label}`,
-          module: variant.module,
-          desc: variant.desc,
-          camPos: variant.camPos,
-          targetY: variant.targetY,
+          name: `Árboles · ${v.label}`,
+          module: v.module,
+          desc: v.desc,
+          camPos: v.camPos,
+          targetY: v.targetY,
         },
       };
     },
@@ -404,35 +525,31 @@ const CATALOG_ITEMS = [
     name: 'Farol y banca',
     tag: 'Mobiliario',
     module: 'PropBuilder.js',
-    desc: 'Poste de luz curvo con ampolleta cálida y banca de madera con líneas sutiles dibujadas para caminos y miradores.',
+    desc: 'Poste de luz curvo con ampolleta cálida y banca de madera con respaldo delantero y líneas dibujadas.',
     showPedestal: true,
     camPos: [5.6, 3.2, 6.2],
     targetY: 2.0,
     build(seed) {
       const group = new THREE.Group();
-      const lamp = new THREE.Mesh(buildStreetLampGeometry(), propMat);
+      const lamp = makePropMesh(buildStreetLampGeometry(), seed + 1, 26);
       lamp.position.set(-1.3, 0, 0);
-      lamp.castShadow = lamp.receiveShadow = true;
 
-      const bench = new THREE.Mesh(buildWoodenBenchGeometry(), propMat);
+      const bench = makePropMesh(buildWoodenBenchGeometry(), seed + 2, 26);
       bench.position.set(1.1, 0, 0.3);
       bench.rotation.y = -0.35;
-      bench.castShadow = bench.receiveShadow = true;
 
-      group.add(
-        wrapWithSketchLines(lamp, seed + 1, 26),
-        wrapWithSketchLines(bench, seed + 2, 26)
-      );
+      group.add(lamp, bench);
       return { object: group };
     },
   },
 ];
 
 // =========================================================================
-// 5. GESTIÓN DEL ESCENARIO Y SELECTORES
+// 7. GESTIÓN DEL ESCENARIO Y BARRA DINÁMICA DE SUB-VARIANTES
 // =========================================================================
 let activeRoot = null;
 let activeUpdater = null;
+const subBar = document.getElementById('sub-variants');
 
 function countTriangles(obj) {
   let tris = 0;
@@ -459,17 +576,24 @@ function disposeObject(obj) {
   });
 }
 
-const subBar = document.getElementById('sub-variants');
-for (const v of TREE_VARIANTS) {
-  const pill = document.createElement('button');
-  pill.className = 'sub-pill';
-  pill.dataset.vid = v.id;
-  pill.textContent = v.label;
-  pill.addEventListener('click', () => {
-    currentTreeVariant = v.id;
-    showAsset('trees', true);
-  });
-  subBar.appendChild(pill);
+function renderSubVariants(item) {
+  subBar.innerHTML = '';
+  if (!item.variants) {
+    subBar.classList.remove('visible');
+    return;
+  }
+  const activeVid = item.getVariantId();
+  for (const v of item.variants) {
+    const pill = document.createElement('button');
+    pill.className = 'sub-pill' + (v.id === activeVid ? ' active' : '');
+    pill.textContent = v.label;
+    pill.addEventListener('click', () => {
+      item.setVariantId(v.id);
+      showAsset(item.id, true);
+    });
+    subBar.appendChild(pill);
+  }
+  subBar.classList.add('visible');
 }
 
 function showAsset(id, resetCamera = true) {
@@ -486,7 +610,7 @@ function showAsset(id, resetCamera = true) {
 
   const meta = built.overrideMeta || item;
   pedestal.visible = item.showPedestal;
-  subBar.classList.toggle('visible', Boolean(item.hasTreeVariants));
+  renderSubVariants(item);
 
   if (resetCamera) {
     camera.position.set(...meta.camPos);
@@ -501,9 +625,6 @@ function showAsset(id, resetCamera = true) {
 
   document.querySelectorAll('.cat-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.id === item.id);
-  });
-  document.querySelectorAll('.sub-pill').forEach((pill) => {
-    pill.classList.toggle('active', pill.dataset.vid === currentTreeVariant);
   });
 }
 
@@ -556,10 +677,10 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-showAsset('house', true);
+showAsset('houses', true);
 
 // =========================================================================
-// 6. BUCLE DE ANIMACIÓN
+// 8. BUCLE DE ANIMACIÓN
 // =========================================================================
 const clock = new THREE.Clock();
 

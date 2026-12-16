@@ -490,3 +490,272 @@ export function buildWoodenShedGeometry(seed = 202) {
   merged.computeBoundingSphere();
   return merged;
 }
+
+// =========================================================================
+// HELPERS COMPARTIDOS PARA ARQUETIPOS DE ALDEA (TODOS HERMÉTICOS)
+// =========================================================================
+function addPentagonBody(parts, w, wallH, roofH, d, wallCol, baseCol = 0xc9beae) {
+  const shape = new THREE.Shape();
+  shape.moveTo(-w * 0.5, 0);
+  shape.lineTo(w * 0.5, 0);
+  shape.lineTo(w * 0.5, wallH);
+  shape.lineTo(0, wallH + roofH);
+  shape.lineTo(-w * 0.5, wallH);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: d, bevelEnabled: false });
+  geo.translate(0, 0, -d * 0.5);
+  parts.push(colorizeGeometry(geo, wallCol));
+  geo.dispose();
+
+  parts.push(makeBox(w + 0.14, 0.24, d + 0.14, 0, 0.08, 0, baseCol));
+}
+
+function addFramedWindow(parts, x, y, z, ww, wh, rotY = 0, glassCol = 0x6f99b3, trimCol = 0xf4eee0) {
+  const wf = makeBox(ww + 0.14, wh + 0.14, 0.08, 0, 0, 0, trimCol);
+  const wg = makeBox(ww, wh, 0.10, 0, 0, 0.01, glassCol);
+  const ws = makeBox(ww + 0.22, 0.08, 0.18, 0, -wh * 0.5 - 0.05, 0.04, trimCol);
+  const win = mergeGeometries([wf, wg, ws], false);
+  wf.dispose(); wg.dispose(); ws.dispose();
+  if (rotY) win.rotateY(rotY);
+  win.translate(x, y, z);
+  parts.push(win);
+}
+
+function addSimpleDoor(parts, x, z, rotY = 0, doorCol = 0x7c5d46, trimCol = 0xf0e7d6) {
+  const df = makeBox(1.06, 1.88, 0.08, 0, 0.94, 0, trimCol);
+  const dp = makeBox(0.90, 1.78, 0.10, 0, 0.89, 0.01, doorCol);
+  const dh = makeBox(0.06, 0.14, 0.08, -0.30, 0.92, 0.06, 0xe8dfd0);
+  const door = mergeGeometries([df, dp, dh], false);
+  df.dispose(); dp.dispose(); dh.dispose();
+  if (rotY) door.rotateY(rotY);
+  door.translate(x, 0.10, z);
+  parts.push(door);
+}
+
+function addAwningPorch(parts, x, yTop, zCenter, width, depth, roofCol, postCol = 0x8f7256, rotY = 0) {
+  const groupParts = [];
+  const slope = 0.22;
+  groupParts.push(makeBox(width, 0.11, depth, 0, yTop, 0, roofCol, slope, 0, 0));
+  const postH = yTop - 0.14;
+  groupParts.push(makeBox(0.11, postH, 0.11, -width * 0.43, postH * 0.5, depth * 0.38, postCol));
+  groupParts.push(makeBox(0.11, postH, 0.11,  width * 0.43, postH * 0.5, depth * 0.38, postCol));
+  const merged = mergeGeometries(groupParts, false);
+  groupParts.forEach((p) => p.dispose());
+  if (rotY) merged.rotateY(rotY);
+  merged.translate(x, 0, zCenter);
+  parts.push(merged);
+}
+
+function pickVillageColors(rand) {
+  const walls = [0xefe4cf, 0xead8c6, 0xf2e7d3, 0xe5d9c8];
+  const roofs = [0x5d748f, 0x677e96, 0xc86b58, 0x71859c];
+  return {
+    wall: walls[Math.floor(rand() * walls.length)],
+    roof: roofs[Math.floor(rand() * roofs.length)],
+    glass: 0x76a2bd,
+    trim: 0xf6f0e2,
+  };
+}
+
+/**
+ * 2) Casa alta de 2 pisos con buhardillas/lucarnas en el techo y porche lateral
+ */
+export function buildDormerHouseGeometry(seed = 301) {
+  const rand = mulberry32(seed);
+  const c = pickVillageColors(rand);
+  const parts = [];
+
+  const w = 4.6;
+  const d = 5.4;
+  const wallH = 4.5;
+  const roofH = 1.85;
+
+  addPentagonBody(parts, w, wallH, roofH, d, c.wall);
+
+  const roofDepth = d + 0.65;
+  parts.push(makeSealedRoofSlope(0, wallH + roofH, -w * 0.5, wallH, roofDepth, 0.20, 0.45, c.roof));
+  parts.push(makeSealedRoofSlope(0, wallH + roofH,  w * 0.5, wallH, roofDepth, 0.20, 0.45, c.roof));
+  parts.push(makeBox(0.24, 0.20, roofDepth + 0.04, 0, wallH + roofH + 0.05, 0, c.roof));
+
+  for (const dz of [-1.2, 1.2]) {
+    parts.push(makeBox(0.85, 0.85, 0.95, w * 0.24, wallH + roofH * 0.48, dz, c.wall));
+    parts.push(makeBox(0.98, 0.11, 1.08, w * 0.27, wallH + roofH * 0.48 + 0.45, dz, c.roof, 0, 0, -0.18));
+    parts.push(makeBox(0.10, 0.52, 0.58, w * 0.24 + 0.42, wallH + roofH * 0.48 - 0.04, dz, c.glass));
+  }
+
+  parts.push(makeBox(0.46, 1.35, 0.46, -w * 0.24, wallH + roofH * 0.72, -1.4, 0xd8cec0));
+
+  addAwningPorch(parts, 0, 2.25, d * 0.5 + 0.68, w * 0.72, 1.45, c.roof);
+  addSimpleDoor(parts, -0.5, d * 0.5 + 0.02, 0);
+  addFramedWindow(parts, 1.15, 1.45, d * 0.5 + 0.02, 0.92, 0.90, 0, c.glass, c.trim);
+  addFramedWindow(parts, -1.0, 3.45, d * 0.5 + 0.02, 0.95, 0.95, 0, c.glass, c.trim);
+  addFramedWindow(parts,  1.0, 3.45, d * 0.5 + 0.02, 0.95, 0.95, 0, c.glass, c.trim);
+
+  addFramedWindow(parts, w * 0.5 + 0.02, 1.45, -1.1, 1.0, 0.92, Math.PI * 0.5, c.glass, c.trim);
+  addFramedWindow(parts, w * 0.5 + 0.02, 1.45,  1.2, 1.0, 0.92, Math.PI * 0.5, c.glass, c.trim);
+  addFramedWindow(parts, w * 0.5 + 0.02, 3.45,  0.0, 1.0, 0.92, Math.PI * 0.5, c.glass, c.trim);
+  addFramedWindow(parts, -w * 0.5 - 0.02, 3.45, 0.8, 0.95, 0.90, -Math.PI * 0.5, c.glass, c.trim);
+
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+/**
+ * 3) Casita baja de 1 piso con porche delantero inclinado
+ */
+export function buildLowPorchHouseGeometry(seed = 302) {
+  const rand = mulberry32(seed);
+  const c = pickVillageColors(rand);
+  const parts = [];
+
+  const w = 4.2;
+  const d = 3.8;
+  const wallH = 2.65;
+  const roofH = 1.55;
+
+  addPentagonBody(parts, w, wallH, roofH, d, c.wall);
+
+  const roofDepth = d + 0.58;
+  parts.push(makeSealedRoofSlope(0, wallH + roofH, -w * 0.5, wallH, roofDepth, 0.18, 0.42, c.roof));
+  parts.push(makeSealedRoofSlope(0, wallH + roofH,  w * 0.5, wallH, roofDepth, 0.18, 0.42, c.roof));
+  parts.push(makeBox(0.22, 0.18, roofDepth + 0.04, 0, wallH + roofH + 0.05, 0, c.roof));
+
+  addAwningPorch(parts, -0.35, 2.25, d * 0.5 + 0.72, 2.85, 1.50, c.roof);
+  addSimpleDoor(parts, -0.55, d * 0.5 + 0.02, 0);
+  addFramedWindow(parts, 1.15, 1.38, d * 0.5 + 0.02, 0.92, 0.86, 0, c.glass, c.trim);
+  addFramedWindow(parts, w * 0.5 + 0.02, 1.38, 0, 0.96, 0.86, Math.PI * 0.5, c.glass, c.trim);
+  addFramedWindow(parts, -w * 0.5 - 0.02, 1.38, 0, 0.96, 0.86, -Math.PI * 0.5, c.glass, c.trim);
+  parts.push(makeBox(0.42, 1.05, 0.42, 0.95, wallH + roofH * 0.65, -0.9, 0xd8cec0));
+
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+/**
+ * 4) Casa en L / Doble volumen (cuerpo principal de 2 pisos + anexo lateral de 1 piso y cajas)
+ */
+export function buildLShapedHouseGeometry(seed = 303) {
+  const rand = mulberry32(seed);
+  const c = pickVillageColors(rand);
+  const parts = [];
+
+  const w1 = 4.6, d1 = 4.4, h1 = 4.4, r1 = 1.65;
+  const mainParts = [];
+  addPentagonBody(mainParts, w1, h1, r1, d1, c.wall);
+  mainParts.push(makeSealedRoofSlope(0, h1 + r1, -w1 * 0.5, h1, d1 + 0.62, 0.20, 0.44, c.roof));
+  mainParts.push(makeSealedRoofSlope(0, h1 + r1,  w1 * 0.5, h1, d1 + 0.62, 0.20, 0.44, c.roof));
+  mainParts.push(makeBox(0.24, 0.20, d1 + 0.66, 0, h1 + r1 + 0.05, 0, c.roof));
+  mainParts.push(makeBox(0.48, 1.4, 0.48, w1 * 0.26, h1 + r1 * 0.72, -0.8, 0xd8cec0));
+  addSimpleDoor(mainParts, -0.85, d1 * 0.5 + 0.02, 0);
+  addFramedWindow(mainParts,  0.95, 1.48, d1 * 0.5 + 0.02, 0.96, 0.92, 0, c.glass, c.trim);
+  addFramedWindow(mainParts, -0.95, 3.40, d1 * 0.5 + 0.02, 0.96, 0.92, 0, c.glass, c.trim);
+  addFramedWindow(mainParts,  0.95, 3.40, d1 * 0.5 + 0.02, 0.96, 0.92, 0, c.glass, c.trim);
+  addFramedWindow(mainParts, -w1 * 0.5 - 0.02, 3.40, 0, 1.0, 0.92, -Math.PI * 0.5, c.glass, c.trim);
+
+  const mainMerged = mergeGeometries(mainParts, false);
+  mainParts.forEach((p) => p.dispose());
+  mainMerged.translate(-1.35, 0, 0);
+  parts.push(mainMerged);
+
+  const w2 = 3.2, d2 = 3.4, h2 = 2.45, r2 = 1.15;
+  const annexParts = [];
+  addPentagonBody(annexParts, w2, h2, r2, d2, c.wall);
+  annexParts.push(makeSealedRoofSlope(0, h2 + r2, -w2 * 0.5, h2, d2 + 0.48, 0.16, 0.34, c.roof));
+  annexParts.push(makeSealedRoofSlope(0, h2 + r2,  w2 * 0.5, h2, d2 + 0.48, 0.16, 0.34, c.roof));
+  annexParts.push(makeBox(0.20, 0.16, d2 + 0.52, 0, h2 + r2 + 0.04, 0, c.roof));
+  addSimpleDoor(annexParts, 0.35, d2 * 0.5 + 0.02, 0);
+  addFramedWindow(annexParts, w2 * 0.5 + 0.02, 1.32, 0, 0.88, 0.82, Math.PI * 0.5, c.glass, c.trim);
+  annexParts.push(makeBox(1.45, 0.10, 0.85, 0.35, 2.22, d2 * 0.5 + 0.42, c.roof, 0.22, 0, 0));
+
+  const annexMerged = mergeGeometries(annexParts, false);
+  annexParts.forEach((p) => p.dispose());
+  annexMerged.translate(2.35, 0, 0.45);
+  parts.push(annexMerged);
+
+  parts.push(makeBox(0.62, 0.58, 0.62, 0.38, 0.29, 2.65, 0xb8936a, 0, 0.15, 0));
+  parts.push(makeBox(0.48, 0.46, 0.48, 0.96, 0.23, 2.55, 0xc7a379, 0, -0.22, 0));
+  parts.push(makeBox(0.42, 0.40, 0.42, 0.42, 0.78, 2.62, 0xaa855e, 0, 0.35, 0));
+
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+/**
+ * 5) Torre / Casa mirador de 3 pisos con techo plano y parapeto
+ */
+export function buildFlatTowerHouseGeometry(seed = 304) {
+  const rand = mulberry32(seed);
+  const c = pickVillageColors(rand);
+  const parts = [];
+
+  const w = 3.4;
+  const d = 3.4;
+  const h = 6.8;
+
+  parts.push(makeBox(w + 0.16, 0.28, d + 0.16, 0, 0.10, 0, 0xc9beae));
+  parts.push(makeBox(w, h, d, 0, h * 0.5, 0, c.wall));
+
+  const pH = 0.42;
+  const pT = 0.24;
+  parts.push(makeBox(w - 0.1, 0.18, d - 0.1, 0, h + 0.04, 0, c.roof));
+  parts.push(makeBox(w + 0.14, pH, pT, 0, h + pH * 0.5, d * 0.5 - pT * 0.5 + 0.05, c.wall));
+  parts.push(makeBox(w + 0.14, pH, pT, 0, h + pH * 0.5, -d * 0.5 + pT * 0.5 - 0.05, c.wall));
+  parts.push(makeBox(pT, pH, d + 0.14, w * 0.5 - pT * 0.5 + 0.05, h + pH * 0.5, 0, c.wall));
+  parts.push(makeBox(pT, pH, d + 0.14, -w * 0.5 + pT * 0.5 - 0.05, h + pH * 0.5, 0, c.wall));
+  parts.push(makeBox(w + 0.22, 0.08, d + 0.22, 0, h + pH + 0.03, 0, c.roof));
+
+  addSimpleDoor(parts, 0, d * 0.5 + 0.02, 0);
+  addFramedWindow(parts, 0, 3.6, d * 0.5 + 0.02, 0.88, 1.08, 0, c.glass, c.trim);
+  addFramedWindow(parts, 0, 5.5, d * 0.5 + 0.02, 0.82, 0.92, 0, c.glass, c.trim);
+  addFramedWindow(parts, w * 0.5 + 0.02, 5.1, 0, 0.88, 1.05, Math.PI * 0.5, c.glass, c.trim);
+  addFramedWindow(parts, -w * 0.5 - 0.02, 3.8, 0, 0.82, 0.95, -Math.PI * 0.5, c.glass, c.trim);
+
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+/**
+ * 6) Casa estrecha de 2 pisos con chimenea exterior alta pegada al muro
+ */
+export function buildNarrowChimneyHouseGeometry(seed = 305) {
+  const rand = mulberry32(seed);
+  const c = pickVillageColors(rand);
+  const parts = [];
+
+  const w = 3.5;
+  const d = 4.6;
+  const wallH = 4.2;
+  const roofH = 1.65;
+
+  addPentagonBody(parts, w, wallH, roofH, d, c.wall);
+
+  const roofDepth = d + 0.58;
+  parts.push(makeSealedRoofSlope(0, wallH + roofH, -w * 0.5, wallH, roofDepth, 0.18, 0.40, c.roof));
+  parts.push(makeSealedRoofSlope(0, wallH + roofH,  w * 0.5, wallH, roofDepth, 0.18, 0.40, c.roof));
+  parts.push(makeBox(0.22, 0.18, roofDepth + 0.04, 0, wallH + roofH + 0.05, 0, c.roof));
+
+  const chimH = wallH + roofH + 0.65;
+  parts.push(makeBox(0.55, 2.2, 0.92, w * 0.5 + 0.22, 1.1, 0.35, 0xd4c7b4));
+  parts.push(makeBox(0.42, chimH - 2.0, 0.58, w * 0.5 + 0.18, 2.0 + (chimH - 2.0) * 0.5, 0.35, 0xddd1bf));
+  parts.push(makeBox(0.54, 0.14, 0.70, w * 0.5 + 0.18, chimH + 0.05, 0.35, c.roof));
+
+  addSimpleDoor(parts, -0.55, d * 0.5 + 0.02, 0);
+  addFramedWindow(parts, 0.68, 3.15, d * 0.5 + 0.02, 0.90, 0.95, 0, c.glass, c.trim);
+  addFramedWindow(parts, 0, wallH + roofH * 0.48, d * 0.5 + 0.02, 0.58, 0.58, 0, c.glass, c.trim);
+  addFramedWindow(parts, -w * 0.5 - 0.02, 1.48, -0.6, 0.92, 0.90, -Math.PI * 0.5, c.glass, c.trim);
+  addFramedWindow(parts, -w * 0.5 - 0.02, 3.25,  0.8, 0.92, 0.90, -Math.PI * 0.5, c.glass, c.trim);
+
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  merged.computeBoundingSphere();
+  return merged;
+}

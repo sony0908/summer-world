@@ -43,9 +43,9 @@ sunLight.shadow.camera.top = SHADOW_EXTENT;
 sunLight.shadow.camera.bottom = -SHADOW_EXTENT;
 sunLight.shadow.camera.near = 8;
 sunLight.shadow.camera.far = 145;
-sunLight.shadow.bias = -0.0003;
-sunLight.shadow.normalBias = 0.09;
-sunLight.shadow.radius = 1.8;
+sunLight.shadow.bias = -0.00015;
+sunLight.shadow.normalBias = 0.03;
+sunLight.shadow.radius = 1.6;
 scene.add(sunLight);
 scene.add(sunLight.target);
 

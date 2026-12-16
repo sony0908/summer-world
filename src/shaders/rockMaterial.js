@@ -9,6 +9,7 @@ export function createRockMaterial(preset) {
   return new THREE.ShaderMaterial({
     lights: true,
     vertexColors: true,
+    shadowSide: THREE.DoubleSide,
     uniforms: THREE.UniformsUtils.merge([
       THREE.UniformsLib.lights,
       {

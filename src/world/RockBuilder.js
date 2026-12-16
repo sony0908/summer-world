@@ -5,7 +5,7 @@ import { WORLD_CONFIG } from './TerrainBuilder.js';
 
 /**
  * Crea una esfera geodésica indexada (detail = 2 -> 162 vértices, 320 triángulos).
- * Al ser indexada, permite calcular normales suaves sin aristas triangulares visibles.
+ * Al ser indexada, permite normales suaves sin aristas triangulares visibles.
  */
 function createIndexedUnitSphere(detail = 2) {
   const t = (1 + Math.sqrt(5)) / 2;
@@ -57,48 +57,145 @@ function createIndexedUnitSphere(detail = 2) {
 
 const UNIT_SPHERE = createIndexedUnitSphere(2);
 
+function normalize3(x, y, z) {
+  const l = Math.hypot(x, y, z) || 1;
+  return [x / l, y / l, z / l];
+}
+
 /**
- * Genera 7 a 9 planos de corte distribuidos orgánicamente para esculpir una roca
- * estilo Houdini / Summer Afternoon: caras amplias y suaves con bordes biselados.
+ * 5 arquetipos procedurales de rocas para lograr variedad orgánica natural
+ * (bloques inclinados, losas anchas, cuñas asimétricas, cantos redondeados y peñascos).
  */
-function createSculptPlanes(rand) {
+function createRockRecipe(rand, baseScale) {
+  const archetypeIdx = Math.floor(rand() * 5);
   const planes = [];
+  let sx, sy, sz, bevel, taperTop, rotX, rotZ;
 
-  // 1) Corte superior amplio (lomo ligeramente inclinado de la roca)
-  const topTiltX = (rand() - 0.5) * 0.45;
-  const topTiltZ = (rand() - 0.5) * 0.45;
-  const topLen = Math.hypot(topTiltX, 1, topTiltZ);
-  planes.push({
-    nx: topTiltX / topLen,
-    ny: 1 / topLen,
-    nz: topTiltZ / topLen,
-    d: 0.62 + rand() * 0.16,
-  });
+  if (archetypeIdx === 0) {
+    // 1) Bloque inclinado / monolito (como el bloque grande de la colina en Summer Afternoon)
+    sx = baseScale * (0.95 + rand() * 0.35);
+    sy = baseScale * (0.95 + rand() * 0.45);
+    sz = baseScale * (0.85 + rand() * 0.35);
+    bevel = 0.17;
+    taperTop = 0.12 + rand() * 0.12;
+    rotX = (rand() - 0.5) * 0.44;
+    rotZ = (rand() - 0.5) * 0.44;
 
-  // 2) Corte inferior plano para asentar la roca en el suelo
-  planes.push({ nx: 0, ny: -1, nz: 0, d: 0.52 + rand() * 0.10 });
+    const [tx, ty, tz] = normalize3((rand() - 0.5) * 0.85, 1.0, (rand() - 0.5) * 0.85);
+    planes.push({ nx: tx, ny: ty, nz: tz, d: 0.64 + rand() * 0.16 });
+    const sideCount = 4 + Math.floor(rand() * 2);
+    const baseA = rand() * Math.PI * 2;
+    for (let i = 0; i < sideCount; i++) {
+      const ang = baseA + (i / sideCount) * Math.PI * 2 + (rand() - 0.5) * 0.55;
+      const elev = (rand() - 0.4) * 0.65;
+      planes.push({
+        nx: Math.cos(ang) * Math.cos(elev),
+        ny: Math.sin(elev),
+        nz: Math.sin(ang) * Math.cos(elev),
+        d: 0.58 + rand() * 0.22,
+      });
+    }
+  } else if (archetypeIdx === 1) {
+    // 2) Losa ancha y baja (como la gran roca en primer plano derecho de Summer Afternoon)
+    sx = baseScale * (1.45 + rand() * 0.55);
+    sy = baseScale * (0.52 + rand() * 0.24);
+    sz = baseScale * (0.95 + rand() * 0.35);
+    bevel = 0.21;
+    taperTop = 0.08 + rand() * 0.10;
+    rotX = (rand() - 0.5) * 0.26;
+    rotZ = (rand() - 0.5) * 0.26;
 
-  // 3) 5 a 7 cortes laterales amplios alrededor del perímetro
-  const sideCount = 5 + Math.floor(rand() * 3);
-  const baseAngle = rand() * Math.PI * 2;
-  for (let i = 0; i < sideCount; i++) {
-    const ang = baseAngle + (i / sideCount) * Math.PI * 2 + (rand() - 0.5) * 0.42;
-    const elev = (rand() - 0.35) * 0.52;
-    const cosE = Math.cos(elev);
-    planes.push({
-      nx: Math.cos(ang) * cosE,
-      ny: Math.sin(elev),
-      nz: Math.sin(ang) * cosE,
-      d: 0.60 + rand() * 0.24,
-    });
+    const [tx, ty, tz] = normalize3((rand() - 0.5) * 0.4, 1.0, (rand() - 0.5) * 0.4);
+    planes.push({ nx: tx, ny: ty, nz: tz, d: 0.62 + rand() * 0.14 });
+    const sideCount = 5 + Math.floor(rand() * 2);
+    const baseA = rand() * Math.PI * 2;
+    for (let i = 0; i < sideCount; i++) {
+      const ang = baseA + (i / sideCount) * Math.PI * 2 + (rand() - 0.5) * 0.45;
+      const elev = (rand() - 0.3) * 0.48;
+      planes.push({
+        nx: Math.cos(ang) * Math.cos(elev),
+        ny: Math.sin(elev),
+        nz: Math.sin(ang) * Math.cos(elev),
+        d: 0.64 + rand() * 0.22,
+      });
+    }
+  } else if (archetypeIdx === 2) {
+    // 3) Cuña asimétrica / cresta natural (2 planos superiores en ángulo)
+    sx = baseScale * (1.15 + rand() * 0.45);
+    sy = baseScale * (0.72 + rand() * 0.34);
+    sz = baseScale * (0.80 + rand() * 0.35);
+    bevel = 0.18;
+    taperTop = 0.18 + rand() * 0.14;
+    rotX = (rand() - 0.5) * 0.36;
+    rotZ = (rand() - 0.5) * 0.36;
+
+    const ridgeAng = rand() * Math.PI * 2;
+    const [r1x, r1y, r1z] = normalize3(Math.cos(ridgeAng) * 0.65, 0.85, Math.sin(ridgeAng) * 0.65);
+    const [r2x, r2y, r2z] = normalize3(-Math.cos(ridgeAng) * 0.55, 0.90, -Math.sin(ridgeAng) * 0.55);
+    planes.push({ nx: r1x, ny: r1y, nz: r1z, d: 0.58 + rand() * 0.14 });
+    planes.push({ nx: r2x, ny: r2y, nz: r2z, d: 0.62 + rand() * 0.14 });
+
+    for (let i = 0; i < 4; i++) {
+      const ang = ridgeAng + (i / 4) * Math.PI * 2 + (rand() - 0.5) * 0.5;
+      const elev = (rand() - 0.45) * 0.5;
+      planes.push({
+        nx: Math.cos(ang) * Math.cos(elev),
+        ny: Math.sin(elev),
+        nz: Math.sin(ang) * Math.cos(elev),
+        d: 0.60 + rand() * 0.22,
+      });
+    }
+  } else if (archetypeIdx === 3) {
+    // 4) Canto rodado / roca redondeada de ladera
+    sx = baseScale * (1.0 + rand() * 0.40);
+    sy = baseScale * (0.68 + rand() * 0.32);
+    sz = baseScale * (0.95 + rand() * 0.38);
+    bevel = 0.32;
+    taperTop = 0.05 + rand() * 0.08;
+    rotX = (rand() - 0.5) * 0.32;
+    rotZ = (rand() - 0.5) * 0.32;
+
+    const count = 7 + Math.floor(rand() * 3);
+    for (let i = 0; i < count; i++) {
+      const ang = (i / count) * Math.PI * 2 + (rand() - 0.5) * 0.6;
+      const elev = (rand() - 0.2) * 1.1;
+      planes.push({
+        nx: Math.cos(ang) * Math.cos(elev),
+        ny: Math.sin(elev),
+        nz: Math.sin(ang) * Math.cos(elev),
+        d: 0.68 + rand() * 0.18,
+      });
+    }
+  } else {
+    // 5) Peñasco angular con caras marcadas y punta suave
+    sx = baseScale * (0.85 + rand() * 0.38);
+    sy = baseScale * (0.90 + rand() * 0.48);
+    sz = baseScale * (0.85 + rand() * 0.38);
+    bevel = 0.14;
+    taperTop = 0.24 + rand() * 0.16;
+    rotX = (rand() - 0.5) * 0.40;
+    rotZ = (rand() - 0.5) * 0.40;
+
+    const count = 6 + Math.floor(rand() * 2);
+    const baseA = rand() * Math.PI * 2;
+    for (let i = 0; i < count; i++) {
+      const ang = baseA + (i / count) * Math.PI * 2 + (rand() - 0.5) * 0.55;
+      const elev = 0.1 + rand() * 0.72;
+      planes.push({
+        nx: Math.cos(ang) * Math.cos(elev),
+        ny: Math.sin(elev),
+        nz: Math.sin(ang) * Math.cos(elev),
+        d: 0.56 + rand() * 0.22,
+      });
+    }
   }
 
-  return planes;
+  return { sx, sy, sz, bevel, taperTop, rotX, rotZ, planes };
 }
 
 /**
  * Construye una sola BufferGeometry indexada combinada con todas las rocas.
- * Usa normales suaves por vértice para eliminar por completo las aristas triangulares.
+ * Entierra la base tomando la altura mínima de toda la huella para evitar cualquier fuga de luz.
  */
 export function buildRocksGeometry(seed, noise, getHeight) {
   const rand = mulberry32(seed ^ 0x9e3779b9);
@@ -121,40 +218,34 @@ export function buildRocksGeometry(seed, noise, getHeight) {
       tries++;
     } while (Math.hypot(cx - spawnX, cz - spawnZ) < 6.5 && tries < 20);
 
-    const mainScale = 1.35 + rand() * 2.1;
+    const mainScale = 1.3 + rand() * 2.0;
     const color = palettes[Math.floor(rand() * palettes.length)];
     instances.push({
       x: cx,
       z: cz,
-      sx: mainScale * (1.05 + rand() * 0.45),
-      sy: mainScale * (0.72 + rand() * 0.36),
-      sz: mainScale * (0.95 + rand() * 0.42),
       rotY: rand() * Math.PI * 2,
       color,
       seed: rand() * 100,
-      planes: createSculptPlanes(rand),
+      ...createRockRecipe(rand, mainScale),
     });
 
     const subCount = 1 + Math.floor(rand() * 2);
     for (let s = 0; s < subCount; s++) {
       const sa = rand() * Math.PI * 2;
       const sd = mainScale * (1.05 + rand() * 1.45);
-      const sc = mainScale * (0.34 + rand() * 0.40);
+      const sc = mainScale * (0.34 + rand() * 0.42);
       instances.push({
         x: cx + Math.cos(sa) * sd,
         z: cz + Math.sin(sa) * sd,
-        sx: sc * (1.05 + rand() * 0.40),
-        sy: sc * (0.68 + rand() * 0.34),
-        sz: sc * (0.95 + rand() * 0.40),
         rotY: rand() * Math.PI * 2,
         color,
         seed: rand() * 100,
-        planes: createSculptPlanes(rand),
+        ...createRockRecipe(rand, sc),
       });
     }
   }
 
-  // 2) Piedras medianas/pequeñas solitarias (como en la captura de Summer Afternoon)
+  // 2) Piedras medianas/pequeñas solitarias
   for (let i = 0; i < 28; i++) {
     const ang = rand() * Math.PI * 2;
     const rad = 5 + Math.sqrt(rand()) * (playRadius - 6);
@@ -162,18 +253,15 @@ export function buildRocksGeometry(seed, noise, getHeight) {
     const z = Math.sin(ang) * rad;
     if (Math.hypot(x - spawnX, z - spawnZ) < 4.5) continue;
 
-    const sc = 0.45 + rand() * 0.85;
+    const sc = 0.45 + rand() * 0.9;
     const color = palettes[Math.floor(rand() * palettes.length)];
     instances.push({
       x,
       z,
-      sx: sc * (1.05 + rand() * 0.45),
-      sy: sc * (0.66 + rand() * 0.34),
-      sz: sc * (0.92 + rand() * 0.42),
       rotY: rand() * Math.PI * 2,
       color,
       seed: rand() * 100,
-      planes: createSculptPlanes(rand),
+      ...createRockRecipe(rand, sc),
     });
   }
 
@@ -187,33 +275,48 @@ export function buildRocksGeometry(seed, noise, getHeight) {
   const colors = new Float32Array(totalVerts * 3);
   const indices = new Uint32Array(totalIndices);
 
-  const bevel = 0.22; // Bisel suave entre planos para bordes redondeados
+  const euler = new THREE.Euler();
+  const rotMat = new THREE.Matrix4();
+  const vTemp = new THREE.Vector3();
 
   for (let i = 0; i < instances.length; i++) {
     const inst = instances[i];
-    const groundY = getHeight(inst.x, inst.z);
-    const baseY = groundY + inst.sy * 0.24;
-    const cosR = Math.cos(inst.rotY);
-    const sinR = Math.sin(inst.rotY);
+    const footprint = Math.max(inst.sx, inst.sz) * 0.55;
+
+    // Muestrear la altura mínima alrededor de la huella para que nunca quede un hueco en pendientes
+    const hCenter = getHeight(inst.x, inst.z);
+    const hMin = Math.min(
+      hCenter,
+      getHeight(inst.x + footprint, inst.z),
+      getHeight(inst.x - footprint, inst.z),
+      getHeight(inst.x, inst.z + footprint),
+      getHeight(inst.x, inst.z - footprint)
+    );
+
+    // Anclar firmemente dentro del terreno
+    const baseY = hMin + inst.sy * 0.14;
+
+    euler.set(inst.rotX, inst.rotY, inst.rotZ, 'YXZ');
+    rotMat.makeRotationFromEuler(euler);
+
     const vOffset = i * vertsPerRock;
     const iOffset = i * indicesPerRock;
 
-    // 1) Esculpir vértices aplicando cortes suaves por planos + leve variación orgánica
     const localPts = new Array(vertsPerRock);
     for (let v = 0; v < vertsPerRock; v++) {
       let px = UNIT_SPHERE.verts[v][0];
       let py = UNIT_SPHERE.verts[v][1];
       let pz = UNIT_SPHERE.verts[v][2];
 
-      // Dos pasadas suaves de recorte por planos para caras planas amplias y esquinas redondeadas
+      // 1) Cortes suaves por planos según el arquetipo
       for (let pass = 0; pass < 2; pass++) {
         for (let p = 0; p < inst.planes.length; p++) {
           const pl = inst.planes[p];
           const proj = px * pl.nx + py * pl.ny + pz * pl.nz;
-          const start = pl.d - bevel;
+          const start = pl.d - inst.bevel;
           if (proj > start) {
             const excess = proj - start;
-            const clamped = start + bevel * (1.0 - Math.exp(-excess / bevel));
+            const clamped = start + inst.bevel * (1.0 - Math.exp(-excess / inst.bevel));
             const pull = proj - clamped;
             px -= pl.nx * pull;
             py -= pl.ny * pull;
@@ -222,18 +325,28 @@ export function buildRocksGeometry(seed, noise, getHeight) {
         }
       }
 
-      // Mínima organicidad sin romper la limpieza de las caras
-      const n = noise.noise3D(px * 1.2 + inst.seed, py * 1.2 - inst.seed * 0.4, pz * 1.2 + inst.seed * 0.2);
-      const organic = 1.0 + n * 0.045;
-      const lx = px * organic * inst.sx;
-      const ly = py * organic * inst.sy;
-      const lz = pz * organic * inst.sz;
+      // 2) Ahusamiento suave hacia la parte superior para romper la simetría de caja
+      const topT = Math.max(0, Math.min(1, (py + 0.5) * 0.75));
+      const taper = 1.0 - inst.taperTop * topT;
+      px *= taper;
+      pz *= taper;
 
-      const rx = lx * cosR - lz * sinR;
-      const rz = lx * sinR + lz * cosR;
-      const wx = inst.x + rx;
-      const wy = baseY + ly;
-      const wz = inst.z + rz;
+      // 3) Leve variación orgánica
+      const n = noise.noise3D(px * 1.3 + inst.seed, py * 1.3 - inst.seed * 0.4, pz * 1.3 + inst.seed * 0.2);
+      const organic = 1.0 + n * 0.06;
+
+      vTemp.set(px * organic * inst.sx, py * organic * inst.sy, pz * organic * inst.sz);
+      vTemp.applyMatrix4(rotMat);
+
+      let wx = inst.x + vTemp.x;
+      let wy = baseY + vTemp.y;
+      let wz = inst.z + vTemp.z;
+
+      // 4) Extender la parte inferior por debajo del suelo para sellar la sombra (cero fuga de luz)
+      const localGround = getHeight(wx, wz);
+      if (vTemp.y < -inst.sy * 0.18) {
+        wy = Math.min(wy, localGround - 0.45);
+      }
 
       localPts[v] = [wx, wy, wz];
       const p3 = (vOffset + v) * 3;
@@ -246,7 +359,7 @@ export function buildRocksGeometry(seed, noise, getHeight) {
       colors[p3 + 2] = inst.color.b;
     }
 
-    // 2) Acumular normales suaves ponderadas por área de triángulo
+    // Normales suaves ponderadas por área
     for (let f = 0; f < UNIT_SPHERE.faces.length; f++) {
       const [ia, ib, ic] = UNIT_SPHERE.faces[f];
       const A = localPts[ia];
@@ -272,7 +385,6 @@ export function buildRocksGeometry(seed, noise, getHeight) {
       indices[f3 + 2] = vOffset + ic;
     }
 
-    // 3) Normalizar normales suaves de esta roca
     for (let v = 0; v < vertsPerRock; v++) {
       const n3 = (vOffset + v) * 3;
       const len = Math.hypot(normals[n3], normals[n3 + 1], normals[n3 + 2]) || 1;

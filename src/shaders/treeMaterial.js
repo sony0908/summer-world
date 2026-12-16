@@ -6,7 +6,11 @@ import { SURFACE_COLORS } from '../core/palette.js';
  * 3 bandas planas y pulidas (sin degradados), normales geométricas mezcladas para crestas nítidas,
  * oclusión ambiental en hendiduras Voronoi y suave balanceo con la brisa.
  */
-export function createTreeCanopyMaterial(preset) {
+export function createTreeCanopyMaterial(preset, colors = null) {
+  const lit = colors?.lit ?? SURFACE_COLORS.treeLit;
+  const mid = colors?.mid ?? SURFACE_COLORS.treeMid;
+  const dark = colors?.dark ?? SURFACE_COLORS.treeDark;
+
   return new THREE.ShaderMaterial({
     lights: true,
     side: THREE.DoubleSide,
@@ -18,9 +22,9 @@ export function createTreeCanopyMaterial(preset) {
         uSunDir: { value: preset.sunDir.clone() },
         uSunColor: { value: preset.sunColor.clone() },
         uFogColor: { value: preset.fogColor.clone() },
-        uTreeLit: { value: SURFACE_COLORS.treeLit.clone() },
-        uTreeMid: { value: SURFACE_COLORS.treeMid.clone() },
-        uTreeDark: { value: SURFACE_COLORS.treeDark.clone() },
+        uTreeLit: { value: lit.clone() },
+        uTreeMid: { value: mid.clone() },
+        uTreeDark: { value: dark.clone() },
       },
     ]),
     vertexShader: /* glsl */ `
@@ -236,12 +240,83 @@ export function createTreeTrunkMaterial(preset) {
   });
 }
 
-export function applyTreePresets(canopyMat, trunkMat, preset) {
-  canopyMat.uniforms.uSunDir.value.copy(preset.sunDir);
-  canopyMat.uniforms.uSunColor.value.copy(preset.sunColor);
-  canopyMat.uniforms.uFogColor.value.copy(preset.fogColor);
-
-  trunkMat.uniforms.uSunDir.value.copy(preset.sunDir);
-  trunkMat.uniforms.uSunColor.value.copy(preset.sunColor);
-  trunkMat.uniforms.uFogColor.value.copy(preset.fogColor);
+/**
+ * Material cel-shaded oscuro dedicado a pinos y coníferas de bosque profundo.
+ */
+export function createPineCanopyMaterial(preset) {
+  return createTreeCanopyMaterial(preset, {
+    lit: SURFACE_COLORS.pineLit,
+    mid: SURFACE_COLORS.pineMid,
+    dark: SURFACE_COLORS.pineDark,
+  });
 }
+
+/**
+ * Material para líneas dibujadas a mano sobre pinos:
+ * sincroniza el mismo balanceo de brisa (uTime + aHeightFactor) en el follaje
+ * mientras mantiene firmes las líneas de corteza del tronco (aSwayMask = 0).
+ */
+export function createPineInkLineMaterial(preset, {
+  color = 0x0a1c19,
+  opacity = 0.56,
+} = {}) {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color(color) },
+      uOpacity: { value: opacity },
+      uFogColor: { value: preset.fogColor.clone() },
+    },
+    vertexShader: /* glsl */ `
+      attribute float aHeightFactor;
+      attribute float aSwayMask;
+      uniform float uTime;
+      varying float vDist;
+
+      void main() {
+        vec3 pos = position;
+        if (aSwayMask > 0.5) {
+          float swayPhase = uTime * 1.35 + pos.x * 0.28 + pos.z * 0.24;
+          float amp = (0.04 + 0.055 * aHeightFactor);
+          pos.x += sin(swayPhase) * amp;
+          pos.z += cos(swayPhase * 0.8) * amp * 0.7;
+        }
+        vec4 worldPos = modelMatrix * vec4(pos, 1.0);
+        vDist = length(worldPos.xyz - cameraPosition);
+        vec4 clipPos = projectionMatrix * viewMatrix * worldPos;
+        // Pequeño sesgo hacia cámara para evitar z-fighting sobre las agujas
+        clipPos.z -= 0.0012 * clipPos.w;
+        gl_Position = clipPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      uniform vec3 uFogColor;
+      varying float vDist;
+
+      void main() {
+        float fog = smoothstep(46.0, 126.0, vDist);
+        vec3 col = mix(uColor, uFogColor, fog * 0.85);
+        float alpha = uOpacity * (1.0 - fog * 0.75);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+}
+
+export function applyTreePresets(canopyMat, trunkMat, preset) {
+  if (canopyMat) {
+    canopyMat.uniforms.uSunDir.value.copy(preset.sunDir);
+    canopyMat.uniforms.uSunColor.value.copy(preset.sunColor);
+    canopyMat.uniforms.uFogColor.value.copy(preset.fogColor);
+  }
+  if (trunkMat) {
+    trunkMat.uniforms.uSunDir.value.copy(preset.sunDir);
+    trunkMat.uniforms.uSunColor.value.copy(preset.sunColor);
+    trunkMat.uniforms.uFogColor.value.copy(preset.fogColor);
+  }
+}
+

@@ -11,6 +11,8 @@ import { createGrassMaterial, applyGrassPreset } from './shaders/grassMaterial.j
 import {
   createTreeCanopyMaterial,
   createTreeTrunkMaterial,
+  createPineCanopyMaterial,
+  createPineInkLineMaterial,
   applyTreePresets,
 } from './shaders/treeMaterial.js';
 import { createCelPropMaterial, applyCelPropPreset } from './shaders/celPropMaterial.js';
@@ -108,6 +110,8 @@ const bushMat = createBushMaterial(initialPreset);
 const grassMat = createGrassMaterial(initialPreset);
 const treeCanopyMat = createTreeCanopyMaterial(initialPreset);
 const treeTrunkMat = createTreeTrunkMaterial(initialPreset);
+const pineCanopyMat = createPineCanopyMaterial(initialPreset);
+const pineInkMat = createPineInkLineMaterial(initialPreset);
 const propMat = createCelPropMaterial(initialPreset, { fog: false });
 const cloudMat = createCloudMaterial(initialPreset);
 
@@ -148,6 +152,19 @@ function makeTreeMeshPair(canopyGeometry, trunkGeometry) {
   canopy.castShadow = canopy.receiveShadow = true;
   trunk.castShadow = trunk.receiveShadow = true;
   g.add(canopy, trunk);
+  return g;
+}
+
+function makePineMesh(seed) {
+  const p = buildConicalPine(seed);
+  const g = new THREE.Group();
+  const canopy = new THREE.Mesh(p.canopyGeometry, pineCanopyMat);
+  const trunk = new THREE.Mesh(p.trunkGeometry, treeTrunkMat);
+  const lines = new THREE.LineSegments(p.lineGeometry, pineInkMat);
+  lines.renderOrder = 2;
+  canopy.castShadow = canopy.receiveShadow = true;
+  trunk.castShadow = trunk.receiveShadow = true;
+  g.add(canopy, trunk, lines);
   return g;
 }
 
@@ -277,7 +294,7 @@ const TREE_VARIANTS = [
       const group = new THREE.Group();
 
       const items = [
-        { pos: [-6.5, 0, -2.5], build: () => { const p = buildConicalPine(seed + 11); return makeTreeMeshPair(p.canopyGeometry, p.trunkGeometry); } },
+        { pos: [-6.5, 0, -2.5], build: () => makePineMesh(seed + 11) },
         { pos: [-2.0, 0, -4.5], build: () => { const t = buildSingleTreeArchetype(0, seed + 22, noise); return makeTreeMeshPair(t.canopyGeometry, t.trunkGeometry); } },
         { pos: [3.5, 0, -3.5], build: () => { const t = buildSingleTreeArchetype(1, seed + 33, noise); return makeTreeMeshPair(t.canopyGeometry, t.trunkGeometry); } },
         { pos: [6.8, 0, 1.5], build: () => { const m = new THREE.Mesh(buildPalmTreeGeometry(seed + 44), propMat); m.castShadow = m.receiveShadow = true; return m; } },
@@ -298,12 +315,11 @@ const TREE_VARIANTS = [
     id: 'pine_conical',
     label: 'Pino cónico',
     module: 'PineBuilder.js',
-    desc: 'Pino clásico de bosque con 5 a 6 faldones cónicos festoneados y sombreado cel-shaded en 3 tonos verde bosque.',
+    desc: 'Pino bosque oscuro de 6 a 7 faldones cóncavos con racimos de agujas, tronco con raíces acampanadas y líneas de tinta dibujadas a mano sincronizadas con el viento.',
     camPos: [7.8, 4.8, 8.8],
-    targetY: 3.3,
+    targetY: 3.4,
     build(seed) {
-      const p = buildConicalPine(seed);
-      return makeTreeMeshPair(p.canopyGeometry, p.trunkGeometry);
+      return makePineMesh(seed);
     },
   },
   {
@@ -577,7 +593,7 @@ function disposeObject(obj) {
     if ((child.isMesh || child.isLineSegments) && child.geometry) {
       child.geometry.dispose();
     }
-    if (child.isLineSegments && child.material) {
+    if (child.isLineSegments && child.material && child.material !== pineInkMat) {
       child.material.dispose();
     }
   });
@@ -654,6 +670,8 @@ function cycleLighting() {
   applyBushPreset(bushMat, preset);
   applyGrassPreset(grassMat, preset);
   applyTreePresets(treeCanopyMat, treeTrunkMat, preset);
+  applyTreePresets(pineCanopyMat, null, preset);
+  pineInkMat.uniforms.uFogColor.value.copy(preset.fogColor);
   applyCelPropPreset(propMat, preset);
   applyCelPropPreset(pedestalMat, preset);
   applyCloudPreset(cloudMat, preset);
@@ -711,6 +729,8 @@ function animate() {
   bushMat.uniforms.uTime.value = elapsed;
   grassMat.uniforms.uTime.value = elapsed;
   treeCanopyMat.uniforms.uTime.value = elapsed;
+  pineCanopyMat.uniforms.uTime.value = elapsed;
+  pineInkMat.uniforms.uTime.value = elapsed;
   if (activeUpdater) activeUpdater(elapsed);
 
   paperPost.render(scene, camera);

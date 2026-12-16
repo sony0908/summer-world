@@ -14,6 +14,9 @@ export const SURFACE_COLORS = {
   treeLit: new THREE.Color(0.18, 0.54, 0.38),    // Copa iluminada verde esmeralda vibrante
   treeMid: new THREE.Color(0.10, 0.38, 0.30),    // Copa tono medio bosque
   treeDark: new THREE.Color(0.05, 0.22, 0.21),   // Sombra profunda bajo la copa
+  pineLit: new THREE.Color(0.11, 0.34, 0.25),    // Agujas de pino verde bosque oscuro iluminado
+  pineMid: new THREE.Color(0.06, 0.23, 0.19),    // Pino tono medio abeto profundo
+  pineDark: new THREE.Color(0.03, 0.12, 0.13),   // Sombra densa interior de pino
   trunkLit: new THREE.Color(0.47, 0.34, 0.26),   // Corteza café cálido iluminada
   trunkDark: new THREE.Color(0.28, 0.20, 0.17),  // Corteza en sombra
   grassTuftDark: new THREE.Color(0.36, 0.59, 0.42),

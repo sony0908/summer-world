@@ -21,7 +21,7 @@ function makeBox(w, h, d, x, y, z, color, rotX = 0, rotY = 0, rotZ = 0) {
  * (x0, y0) -> (x1, y1), sobresaliendo `overhang` hacia afuera y penetrando ligeramente
  * en el muro para garantizar CERO rendijas desde cualquier ángulo.
  */
-function makeSealedRoofSlope(x0, y0, x1, y1, depthZ, thick, overhang, color) {
+function makeSealedRoofSlope(x0, y0, x1, y1, depthZ, thick, overhang, color, woodMarginCol = 0x7b583e) {
   const dx = x1 - x0;
   const dy = y1 - y0;
   const baseLen = Math.hypot(dx, dy);
@@ -36,25 +36,73 @@ function makeSealedRoofSlope(x0, y0, x1, y1, depthZ, thick, overhang, color) {
     ny = -ny;
   }
 
-  // Extender ligeramente en la cumbrera (+0.08) y hacia el alero (+overhang)
   const startX = x0 - ux * 0.08;
   const startY = y0 - uy * 0.08;
   const endX = x1 + ux * overhang;
   const endY = y1 + uy * overhang;
   const totalLen = Math.hypot(endX - startX, endY - startY);
 
-  // Centro del bloque desplazado (thick*0.5 - 0.05) hacia afuera -> penetra 5cm dentro del muro
-  const midX = (startX + endX) * 0.5 + nx * (thick * 0.5 - 0.05);
-  const midY = (startY + endY) * 0.5 + ny * (thick * 0.5 - 0.05);
+  const midX = (startX + endX) * 0.5;
+  const midY = (startY + endY) * 0.5;
   const angleZ = Math.atan2(dy, dx);
 
-  return makeBox(totalLen, thick, depthZ, midX, midY, 0, color, 0, 0, angleZ);
+  const slopeParts = [];
+  const woodH = Math.max(0.08, thick * 0.55);
+
+  // 1) Margen inferior continuo de madera debajo del techo (penetra 5cm en el muro para cero rendijas)
+  const woodShift = woodH * 0.5 - 0.05;
+  slopeParts.push(makeBox(
+    totalLen - 0.04,
+    woodH,
+    depthZ - 0.04,
+    midX + nx * woodShift,
+    midY + ny * woodShift,
+    0,
+    woodMarginCol,
+    0,
+    0,
+    angleZ
+  ));
+
+  // 2) Plancha superior acanalada sinusoidal delgada (como el cobertizo) apoyada sobre la madera
+  const waveCount = Math.max(8, Math.round(depthZ * 4.0));
+  const amp = 0.024;
+  const sheetThick = 0.036;
+  const steps = waveCount * 4;
+  const shape = new THREE.Shape();
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const sx = -depthZ * 0.5 + t * depthZ;
+    const sy = Math.sin(t * waveCount * Math.PI * 2) * amp;
+    if (i === 0) shape.moveTo(sx, sy + sheetThick);
+    else shape.lineTo(sx, sy + sheetThick);
+  }
+  for (let i = steps; i >= 0; i--) {
+    const t = i / steps;
+    const sx = -depthZ * 0.5 + t * depthZ;
+    const sy = Math.sin(t * waveCount * Math.PI * 2) * amp;
+    shape.lineTo(sx, sy);
+  }
+  shape.closePath();
+
+  const sheet = new THREE.ExtrudeGeometry(shape, { depth: totalLen + 0.04, bevelEnabled: false });
+  sheet.translate(0, 0, -(totalLen + 0.04) * 0.5);
+  sheet.rotateY(Math.PI * 0.5);
+  sheet.rotateZ(angleZ);
+  const sheetShift = woodH - 0.02;
+  sheet.translate(midX + nx * sheetShift, midY + ny * sheetShift, 0);
+  slopeParts.push(colorizeGeometry(sheet, color));
+  sheet.dispose();
+
+  const merged = mergeGeometries(slopeParts, false);
+  slopeParts.forEach((p) => p.dispose());
+  return merged;
 }
 
 /**
  * Casa costera detallada estilo Summer Afternoon:
- * - Volumen pentagonal único + faldones de techo sellados (cero rendijas)
- * - Vigas de madera (timber framing), puerta en arco, persianas con lamas,
+ * - Volumen pentagonal único + faldones acanalados con margen de madera debajo (cero rendijas)
+ * - Vigas de madera (timber framing), puerta en arco, tapaventanas de madera con lamas,
  *   ventana superior en arco, jardinera con plantitas, porche y chimenea.
  */
 export function buildCoastalHouseGeometry(seed = 101) {
@@ -63,7 +111,7 @@ export function buildCoastalHouseGeometry(seed = 101) {
 
   const wallPalettes = [0xece2ca, 0xe7d6c7, 0xede3c9, 0xe2d8cc];
   const roofPalettes = [0x677a91, 0xd16c55, 0xc36c75, 0x778d9f];
-  const shutterPalettes = [0x8eb87c, 0x7da49a, 0xc98d6b, 0x8ea7b8];
+  const shutterPalettes = [0x956c4c, 0x8b6244, 0xa37855, 0x805a3e];
 
   const wallCol = wallPalettes[Math.floor(rand() * wallPalettes.length)];
   const roofCol = roofPalettes[Math.floor(rand() * roofPalettes.length)];
@@ -72,7 +120,7 @@ export function buildCoastalHouseGeometry(seed = 101) {
   const woodCol = 0xa98562;
   const trimCol = 0xf4eee0;
   const glassCol = 0xbde1ff;
-  const blindCol = 0x88a8a0;
+  const blindCol = 0xdfd3bc;
   const frameSageCol = 0x9cb9ae;
   const plantCol = 0x206852;
   const bracketCol = 0x4f5f70;
@@ -159,14 +207,15 @@ export function buildCoastalHouseGeometry(seed = 101) {
   parts.push(makeBox(0.05, 0.18, 0.08, doorX - 0.32, 1.02, d * 0.5 + 0.11, trimCol));
   parts.push(makeBox(doorW * 0.94, 0.05, 0.04, doorX, 1.18, d * 0.5 + 0.10, beamCol));
 
-  // 5) Ventana con persiana de lamas horizontales (como en image_2.png!)
+  // 5) Ventana con tapaventana de madera con lamas horizontales
   const addLouveredWindow = (x, y, z, ww, wh, rotY = 0) => {
     const winParts = [];
+    const slatDark = new THREE.Color(shutterCol).multiplyScalar(0.72).getHex();
     winParts.push(makeBox(ww + 0.14, wh + 0.14, 0.10, 0, 0, 0, shutterCol));
-    const slatCount = 7;
+    const slatCount = 8;
     for (let s = 0; s < slatCount; s++) {
       const sy = -wh * 0.42 + (s / (slatCount - 1)) * (wh * 0.84);
-      winParts.push(makeBox(ww * 0.92, 0.055, 0.13, 0, sy, 0.02, 0x6f9462, 0.25, 0, 0));
+      winParts.push(makeBox(ww * 0.90, 0.052, 0.13, 0, sy, 0.02, slatDark, 0.26, 0, 0));
     }
     const mergedWin = mergeGeometries(winParts, false);
     winParts.forEach((p) => p.dispose());

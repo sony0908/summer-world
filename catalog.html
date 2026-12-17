@@ -13,15 +13,22 @@
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
         <path d="m15 18-6-6 6-6"/>
       </svg>
-      <span>Volver al mundo</span>
+      <span>Volver</span>
     </a>
 
     <div class="title-pill">
-      <strong>Catálogo Procedural 3D</strong>
+      <strong id="asset-title">Catálogo 3D</strong>
       <span id="item-stats">0 triángulos</span>
     </div>
 
     <div class="top-actions">
+      <button id="btn-rotate" class="icon-card" title="Rotar estructura 90° (E)" aria-label="Rotar estructura 90 grados">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12a9 9 0 1 1-3-6.7"/>
+          <path d="M21 3v6h-6"/>
+          <rect x="9" y="9" width="6" height="6" rx="1"/>
+        </svg>
+      </button>
       <button id="btn-seed" class="icon-card" title="Nueva variación procedural (R)" aria-label="Nueva semilla">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
@@ -62,111 +69,123 @@
 
   <div id="sub-variants" aria-label="Variantes del apartado"></div>
 
-  <aside id="modular-builder" aria-label="Constructor de combinaciones modulares">
-    <div class="builder-head">
-      <strong>Combinador Modular</strong>
-      <button id="btn-rand-combo" class="mini-btn" type="button">Aleatorizar</button>
-    </div>
+  <div id="builder-drawer" aria-label="Panel lateral desplegable del Combinador Modular">
+    <button id="btn-toggle-builder" class="drawer-tab" type="button" title="Desplegar/ocultar Combinador Modular">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+        <path d="m15 18-6-6 6-6"/>
+      </svg>
+      <span>Combinar</span>
+    </button>
 
-    <div class="builder-group">
-      <label>Planta / Forma</label>
-      <select id="mb-layout">
-        <option value="cottage_2x2">Cabaña 2×2</option>
-        <option value="long_3x2">Casa alargada 3×2</option>
-        <option value="l_shape">Posada en L</option>
-        <option value="villa_tower">Villa con mirador</option>
-      </select>
-    </div>
+    <aside id="modular-builder">
+      <div class="builder-head">
+        <strong>Combinador Modular</strong>
+        <button id="btn-rand-combo" class="mini-btn" type="button">Aleatorizar</button>
+      </div>
 
-    <div class="builder-row">
       <div class="builder-group">
-        <label>Pisos</label>
-        <select id="mb-floors">
-          <option value="1">1 piso</option>
-          <option value="2">2 pisos</option>
+        <label>Rotación (<span id="mb-rot-val">0°</span>)</label>
+        <div class="rot-pills">
+          <button type="button" class="rot-btn active" data-deg="0">0°</button>
+          <button type="button" class="rot-btn" data-deg="90">90°</button>
+          <button type="button" class="rot-btn" data-deg="180">180°</button>
+          <button type="button" class="rot-btn" data-deg="270">270°</button>
+        </div>
+        <input id="mb-rotation" type="range" min="0" max="360" step="5" value="0" aria-label="Ángulo de rotación" />
+      </div>
+
+      <div class="builder-group">
+        <label>Planta / Forma</label>
+        <select id="mb-layout">
+          <option value="cottage_2x2">Cabaña 2×2</option>
+          <option value="long_3x2">Casa alargada 3×2</option>
+          <option value="l_shape">Posada en L</option>
+          <option value="villa_tower">Villa con mirador</option>
         </select>
       </div>
+
+      <div class="builder-row">
+        <div class="builder-group">
+          <label>Pisos</label>
+          <select id="mb-floors">
+            <option value="1">1 piso</option>
+            <option value="2">2 pisos</option>
+          </select>
+        </div>
+        <div class="builder-group">
+          <label>Tejado</label>
+          <select id="mb-roof-style">
+            <option value="corrugated">Acanalado (cobertizo)</option>
+            <option value="tiles">Tejas</option>
+            <option value="snowy">Nevado (aldea)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="builder-row">
+        <div class="builder-group">
+          <label>Forma techo</label>
+          <select id="mb-roof-shape">
+            <option value="gable">Dos aguas</option>
+            <option value="pyramid">Piramidal 4 aguas</option>
+          </select>
+        </div>
+        <div class="builder-group">
+          <label>Color techo</label>
+          <select id="mb-roof-color">
+            <option value="0xc96b4b">Terracota</option>
+            <option value="0x5c7180">Azul pizarra</option>
+            <option value="0x7d8c98">Zinc gris</option>
+            <option value="0xd0924b">Ocre soleado</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="builder-row">
+        <div class="builder-group">
+          <label>Puerta</label>
+          <select id="mb-door">
+            <option value="arched_door">En arco</option>
+            <option value="door">Recta</option>
+          </select>
+        </div>
+        <div class="builder-group">
+          <label>Ventanas</label>
+          <select id="mb-window">
+            <option value="shutter">Tapaventanas madera</option>
+            <option value="window">Persianas</option>
+            <option value="arched_window">En arco</option>
+            <option value="double_window">Doble medieval</option>
+            <option value="shop_window">Escaparate cálido</option>
+            <option value="round_window">Redonda ático</option>
+          </select>
+        </div>
+      </div>
+
       <div class="builder-group">
-        <label>Tejado</label>
-        <select id="mb-roof-style">
-          <option value="corrugated">Acanalado (cobertizo)</option>
-          <option value="tiles">Tejas</option>
-          <option value="snowy">Nevado (aldea)</option>
+        <label>Muros laterales</label>
+        <select id="mb-sidewall">
+          <option value="timber">Entramado de madera</option>
+          <option value="medieval_timber">Entramado medieval X</option>
+          <option value="stone_base">Piedra rústica</option>
+          <option value="solid">Estuco liso</option>
+          <option value="planks">Tablones rústicos</option>
         </select>
       </div>
-    </div>
 
-    <div class="builder-row">
       <div class="builder-group">
-        <label>Forma techo</label>
-        <select id="mb-roof-shape">
-          <option value="gable">Dos aguas</option>
-          <option value="pyramid">Piramidal 4 aguas</option>
-        </select>
+        <label>Anexos acoplados</label>
+        <div class="builder-checks">
+          <label class="chk"><input type="checkbox" id="mb-porch" checked /> Porche</label>
+          <label class="chk"><input type="checkbox" id="mb-balcony" /> Balcón (2° piso)</label>
+          <label class="chk"><input type="checkbox" id="mb-dormer" checked /> Buhardilla</label>
+          <label class="chk"><input type="checkbox" id="mb-chimney" checked /> Chimenea</label>
+          <label class="chk"><input type="checkbox" id="mb-ext-chimney" /> Chimenea ext.</label>
+          <label class="chk"><input type="checkbox" id="mb-shed" /> Cobertizo zinc</label>
+        </div>
       </div>
-      <div class="builder-group">
-        <label>Color techo</label>
-        <select id="mb-roof-color">
-          <option value="0xc96b4b">Terracota</option>
-          <option value="0x5c7180">Azul pizarra</option>
-          <option value="0x7d8c98">Zinc gris</option>
-          <option value="0xd0924b">Ocre soleado</option>
-        </select>
-      </div>
-    </div>
-
-    <div class="builder-row">
-      <div class="builder-group">
-        <label>Puerta</label>
-        <select id="mb-door">
-          <option value="arched_door">En arco</option>
-          <option value="door">Recta</option>
-        </select>
-      </div>
-      <div class="builder-group">
-        <label>Ventanas</label>
-        <select id="mb-window">
-          <option value="shutter">Tapaventanas madera</option>
-          <option value="window">Persianas</option>
-          <option value="arched_window">En arco</option>
-          <option value="double_window">Doble medieval</option>
-          <option value="shop_window">Escaparate cálido</option>
-          <option value="round_window">Redonda ático</option>
-        </select>
-      </div>
-    </div>
-
-    <div class="builder-group">
-      <label>Muros laterales</label>
-      <select id="mb-sidewall">
-        <option value="timber">Entramado de madera</option>
-        <option value="medieval_timber">Entramado medieval X</option>
-        <option value="stone_base">Piedra rústica</option>
-        <option value="solid">Estuco liso</option>
-        <option value="planks">Tablones rústicos</option>
-      </select>
-    </div>
-
-    <div class="builder-group">
-      <label>Anexos acoplados</label>
-      <div class="builder-checks">
-        <label class="chk"><input type="checkbox" id="mb-porch" checked /> Porche</label>
-        <label class="chk"><input type="checkbox" id="mb-balcony" /> Balcón (2° piso)</label>
-        <label class="chk"><input type="checkbox" id="mb-dormer" checked /> Buhardilla</label>
-        <label class="chk"><input type="checkbox" id="mb-chimney" checked /> Chimenea</label>
-        <label class="chk"><input type="checkbox" id="mb-ext-chimney" /> Chimenea ext.</label>
-        <label class="chk"><input type="checkbox" id="mb-shed" /> Cobertizo zinc</label>
-      </div>
-    </div>
-  </aside>
-
-  <section id="info-card">
-    <div class="info-head">
-      <h2 id="asset-name">Casa costera</h2>
-      <span id="asset-module">HouseBuilder.js</span>
-    </div>
-    <p id="asset-desc"></p>
-  </section>
+    </aside>
+  </div>
 
   <script type="module" src="/src/catalog.js"></script>
 </body>

@@ -16,7 +16,6 @@ import {
 } from './shaders/treeMaterial.js';
 import { createCelPropMaterial, applyCelPropPreset } from './shaders/celPropMaterial.js';
 import { createSketchLines } from './shaders/sketchEdges.js';
-import { buildSingleCloudGeometry, createCloudMaterial, applyCloudPreset } from './world/CloudBuilder.js';
 import { buildRocksGeometry } from './world/RockBuilder.js';
 import { buildBushes } from './world/BushBuilder.js';
 import { buildSingleTreeArchetype } from './world/TreeBuilder.js';
@@ -124,7 +123,6 @@ const treeCanopyMat = createTreeCanopyMaterial(initialPreset);
 const treeTrunkMat = createTreeTrunkMaterial(initialPreset);
 const pineCanopyMat = createPineCanopyMaterial(initialPreset);
 const propMat = createCelPropMaterial(initialPreset, { fog: false });
-const cloudMat = createCloudMaterial(initialPreset);
 
 const pedestalGeo = new THREE.CylinderGeometry(16.5, 15.2, 0.7, 64);
 const pedestalColor = new Float32Array(pedestalGeo.attributes.position.count * 3);
@@ -674,22 +672,6 @@ const CATALOG_ITEMS = [
     },
   },
   {
-    id: 'cloud',
-    name: 'Nube cúmulo 3D',
-    tag: 'Cielo',
-    module: 'CloudBuilder.js',
-    desc: 'Escultura 3D de cúmulo de verano con base plana, volumen abultado y 3 bandas cálidas (crema -> durazno -> sombra fría) sobre cielo azul despejado.',
-    showPedestal: false,
-    camPos: [5.6, 1.8, 6.8],
-    targetY: 0.8,
-    build(seed) {
-      const geo = buildSingleCloudGeometry(seed, 1.45);
-      const mesh = new THREE.Mesh(geo, cloudMat);
-      mesh.position.y = 0.4;
-      return { object: mesh };
-    },
-  },
-  {
     id: 'birds',
     name: 'Pájaros volando',
     tag: 'Fauna',
@@ -779,8 +761,38 @@ function renderSubVariants(item) {
   subBar.classList.add('visible');
 }
 
+let currentRotationDeg = 0;
+
+function applyStructureRotation(deg, pauseAutoSpin = false) {
+  currentRotationDeg = ((Math.round(deg) % 360) + 360) % 360;
+  if (activeRoot) {
+    activeRoot.rotation.y = THREE.MathUtils.degToRad(currentRotationDeg);
+  }
+  const slider = document.getElementById('mb-rotation');
+  const lbl = document.getElementById('mb-rot-val');
+  if (slider) slider.value = String(currentRotationDeg);
+  if (lbl) lbl.textContent = `${currentRotationDeg}°`;
+  document.querySelectorAll('.rot-btn').forEach((b) => {
+    b.classList.toggle('active', Number(b.dataset.deg) === currentRotationDeg);
+  });
+  if (pauseAutoSpin && controls.autoRotate) {
+    controls.autoRotate = false;
+    const sb = document.getElementById('btn-spin');
+    if (sb) sb.classList.remove('active');
+  }
+}
+
+const builderDrawer = document.getElementById('builder-drawer');
+const toggleBuilderBtn = document.getElementById('btn-toggle-builder');
+if (toggleBuilderBtn && builderDrawer) {
+  toggleBuilderBtn.addEventListener('click', () => {
+    builderDrawer.classList.toggle('open');
+  });
+}
+
 function showAsset(id, resetCamera = true) {
   const item = CATALOG_ITEMS.find((x) => x.id === id) || CATALOG_ITEMS[0];
+  const changedCategory = currentAssetId !== item.id;
   currentAssetId = item.id;
 
   disposeObject(activeRoot);
@@ -789,13 +801,21 @@ function showAsset(id, resetCamera = true) {
   const built = item.build(currentSeed);
   activeRoot = built.object;
   activeUpdater = built.update || null;
+  activeRoot.rotation.y = THREE.MathUtils.degToRad(currentRotationDeg);
   scene.add(activeRoot);
 
   const meta = built.overrideMeta || item;
   pedestal.visible = item.showPedestal;
   renderSubVariants(item);
-  const builderEl = document.getElementById('modular-builder');
-  if (builderEl) builderEl.classList.toggle('visible', item.id === 'modular_builder');
+
+  if (builderDrawer) {
+    const isBuilder = item.id === 'modular_builder';
+    builderDrawer.classList.toggle('visible', isBuilder);
+    if (isBuilder && changedCategory) {
+      // En escritorio se despliega automáticamente; en celular arranca plegado para no tapar la pantalla
+      builderDrawer.classList.toggle('open', window.innerWidth > 760);
+    }
+  }
 
   if (resetCamera) {
     camera.position.set(...meta.camPos);
@@ -803,9 +823,8 @@ function showAsset(id, resetCamera = true) {
     controls.update();
   }
 
-  document.getElementById('asset-name').textContent = meta.name;
-  document.getElementById('asset-module').textContent = meta.module;
-  document.getElementById('asset-desc').textContent = meta.desc;
+  const titleEl = document.getElementById('asset-title');
+  if (titleEl) titleEl.textContent = meta.name;
   document.getElementById('item-stats').textContent = `${countTriangles(activeRoot).toLocaleString('es-CL')} triángulos · #${currentSeed}`;
 
   document.querySelectorAll('.cat-btn').forEach((btn) => {
@@ -814,7 +833,7 @@ function showAsset(id, resetCamera = true) {
 }
 
 // =========================================================================
-// 7B. CONTROLES INTERACTIVOS DEL COMBINADOR MODULAR
+// 7B. CONTROLES INTERACTIVOS DEL COMBINADOR MODULAR Y ROTACIÓN
 // =========================================================================
 function syncBuilderUI() {
   document.getElementById('mb-layout').value = builderConfig.layout;
@@ -863,18 +882,31 @@ function readBuilderUIAndRebuild() {
   if (el) el.addEventListener('change', readBuilderUIAndRebuild);
 });
 
+// Controles de rotación (botones 0°/90°/180°/270°, slider 0-360° y botón rápido 90° arriba)
+document.querySelectorAll('.rot-btn').forEach((btn) => {
+  btn.addEventListener('click', () => applyStructureRotation(Number(btn.dataset.deg), true));
+});
+const rotSlider = document.getElementById('mb-rotation');
+if (rotSlider) {
+  rotSlider.addEventListener('input', (e) => applyStructureRotation(Number(e.target.value), true));
+}
+const topRotateBtn = document.getElementById('btn-rotate');
+if (topRotateBtn) {
+  topRotateBtn.addEventListener('click', () => applyStructureRotation(currentRotationDeg + 90, true));
+}
+
 const randComboBtn = document.getElementById('btn-rand-combo');
 if (randComboBtn) {
   randComboBtn.addEventListener('click', () => {
     const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
     builderConfig.layout = pick(['cottage_2x2', 'long_3x2', 'l_shape', 'villa_tower']);
     builderConfig.floors = pick([1, 2]);
-    builderConfig.roofStyle = pick(['corrugated', 'tiles']);
+    builderConfig.roofStyle = pick(['corrugated', 'tiles', 'snowy']);
     builderConfig.roofShape = pick(['gable', 'gable', 'pyramid']);
     builderConfig.roofColor = pick([0xc96b4b, 0x5c7180, 0x7d8c98, 0xd0924b]);
     builderConfig.doorType = pick(['arched_door', 'door']);
-    builderConfig.windowType = pick(['shutter', 'window', 'arched_window']);
-    builderConfig.sideWall = pick(['timber', 'solid', 'planks']);
+    builderConfig.windowType = pick(['shutter', 'window', 'arched_window', 'double_window', 'shop_window']);
+    builderConfig.sideWall = pick(['timber', 'medieval_timber', 'stone_base', 'solid', 'planks']);
     builderConfig.hasPorch = Math.random() > 0.25;
     builderConfig.hasBalcony = builderConfig.floors === 2 && Math.random() > 0.35;
     builderConfig.hasDormer = builderConfig.roofShape === 'gable' && Math.random() > 0.35;
@@ -909,7 +941,6 @@ function cycleLighting() {
   applyTreePresets(pineCanopyMat, null, preset);
   applyCelPropPreset(propMat, preset);
   applyCelPropPreset(pedestalMat, preset);
-  applyCloudPreset(cloudMat, preset);
 }
 
 function randomizeSeed() {
@@ -935,6 +966,7 @@ spinBtn.addEventListener('click', () => {
 });
 
 window.addEventListener('keydown', (e) => {
+  if (e.code === 'KeyE' && !e.repeat) applyStructureRotation(currentRotationDeg + 90, true);
   if (e.code === 'KeyR' && !e.repeat) randomizeSeed();
   if (e.code === 'KeyL' && !e.repeat) cycleLighting();
   if (e.code === 'KeyP' && !e.repeat) togglePaperFilter();
@@ -947,7 +979,7 @@ window.addEventListener('resize', () => {
   paperPost.resize();
 });
 
-showAsset('houses', true);
+showAsset('modular_builder', true);
 
 // =========================================================================
 // 8. BUCLE DE ANIMACIÓN
@@ -960,6 +992,7 @@ function animate() {
 
   controls.update();
   skyDome.position.copy(camera.position);
+  skyDome.material.uniforms.uTime.value = elapsed;
 
   bushMat.uniforms.uTime.value = elapsed;
   grassMat.uniforms.uTime.value = elapsed;

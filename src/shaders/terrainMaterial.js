@@ -188,17 +188,14 @@ export function createTerrainMaterial(preset) {
             float puddleField = max(pBig, max(pMed * 0.90, pSml * 0.84));
 
             float thresh = mix(0.84, 0.60, rainOnly);
-            float rimMask = smoothstep(thresh - 0.045, thresh, puddleField) * flatMask;
-            float waterMask = smoothstep(thresh, thresh + 0.018, puddleField) * flatMask;
+            // Borde suavemente difuminado sin sombreado oscuro alrededor ni dentro de la poza
+            float waterMask = smoothstep(thresh - 0.035, thresh + 0.065, puddleField) * flatMask;
 
-            // Borde de pasto/tierra más húmedo rodeando cada poza
-            color *= mix(1.0, 0.76, rimMask * (1.0 - waterMask) * rainOnly);
-
-            if (waterMask > 0.01) {
+            if (waterMask > 0.005) {
               vec3 viewDir = normalize(cameraPosition - vWorldPos);
-              float fresnel = pow(1.0 - max(dot(N, viewDir), 0.0), 2.2);
-              vec3 puddleSky = mix(uFogColor * 0.86, vec3(0.70, 0.79, 0.88), 0.45);
-              vec3 puddleDeep = mix(color * 0.55, puddleSky, clamp(0.48 + fresnel * 0.46, 0.0, 0.92));
+              float fresnel = pow(1.0 - max(dot(N, viewDir), 0.0), 1.8);
+              vec3 puddleSky = mix(uFogColor * 0.92, vec3(0.74, 0.83, 0.91), 0.50);
+              vec3 puddleCol = mix(puddleSky * 0.94, puddleSky * 1.04, fresnel);
 
               // Aros concéntricos limpios de gotas cayendo sobre la poza
               vec2 rCell = vWorldPos.xz * 1.15;
@@ -209,9 +206,9 @@ export function createTerrainMaterial(preset) {
               vec2 rOff = (vec2(hash21(rId + 7.0), hash21(rId + 19.0)) - 0.5) * 0.45;
               float rDist = length(rUv - rOff);
               float ring = smoothstep(0.032, 0.0, abs(rDist - rPhase * 0.42)) * (1.0 - rPhase);
-              puddleDeep = mix(puddleDeep, vec3(0.92, 0.96, 1.0), ring * 0.52 * rainOnly);
+              puddleCol = mix(puddleCol, vec3(0.95, 0.98, 1.0), ring * 0.48 * rainOnly);
 
-              color = mix(color, puddleDeep, waterMask * rainOnly);
+              color = mix(color, puddleCol, waterMask * rainOnly * 0.88);
             }
           }
         }

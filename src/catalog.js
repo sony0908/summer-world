@@ -41,6 +41,9 @@ import {
   assembleModularCottage,
   assembleModularLInn,
   assembleModularLookoutVilla,
+  buildWinterPiecesShowcase,
+  assembleSnowyWatermill,
+  assembleSnowyTownhouse,
 } from './world/ModularAssembler.js';
 
 // =========================================================================
@@ -77,6 +80,7 @@ let currentAssetId = 'houses';
 let currentHouseVariant = 'village';
 let currentTreeVariant = 'all';
 let currentModularVariant = 'pieces';
+let currentWinterVariant = 'winter_pieces';
 
 function getCatalogPreset(idx) {
   const base = LIGHTING_PRESETS[idx];
@@ -453,6 +457,42 @@ const MODULAR_VARIANTS = [
   },
 ];
 
+const WINTER_VARIANTS = [
+  {
+    id: 'winter_pieces',
+    label: 'Piezas nevadas (11)',
+    module: 'WinterVillageKit.js',
+    desc: 'Las 11 piezas extraídas de Midnight Village: muro piedra rústica, entramado medieval X, ventana doble cálida, escaparate con cornisa nevada y farol, ventana redonda, porche nevado, buhardilla nevada, chimenea nevada, rueda de molino, farol y techo alpino nevado.',
+    camPos: [14.5, 9.2, 16.5],
+    targetY: 1.6,
+    build(seed) {
+      return makePropMesh(buildWinterPiecesShowcase(), seed, 24);
+    },
+  },
+  {
+    id: 'watermill',
+    label: 'Molino de agua nevado',
+    module: 'ModularAssembler.js',
+    desc: 'Molino de agua ensamblado con el kit nevado: planta de piedra, anexo entramado, techo alpino nevado empinado, 2 buhardillas nevadas, chimenea con nieve, farol cálido y rueda hidráulica lateral.',
+    camPos: [12.4, 6.8, 13.8],
+    targetY: 2.6,
+    build(seed) {
+      return makePropMesh(assembleSnowyWatermill(seed), seed, 24);
+    },
+  },
+  {
+    id: 'townhouse',
+    label: 'Posada medieval nevada',
+    module: 'ModularAssembler.js',
+    desc: 'Posada alpina de 2 pisos en L con entramado Tudor, escaparates encendidos, ventanas dobles, ojo de buey en el ático, porche nevado, buhardilla y chimenea nevada.',
+    camPos: [13.5, 7.6, 14.8],
+    targetY: 3.4,
+    build(seed) {
+      return makePropMesh(assembleSnowyTownhouse(seed), seed, 24);
+    },
+  },
+];
+
 // =========================================================================
 // 6. APARTADOS PRINCIPALES DEL CATÁLOGO
 // =========================================================================
@@ -467,13 +507,37 @@ const CATALOG_ITEMS = [
     name: 'Combinador modular',
     tag: 'Interactivo',
     module: 'ModularAssembler.js',
-    desc: 'Combina libremente planta, pisos, tejado acanalado o de tejas con margen de madera, puertas en arco/rectas, tapaventanas de madera, muros y anexos sin rendijas.',
+    desc: 'Combina libremente planta, pisos, tejado acanalado, de tejas o nevado alpino, puertas en arco/rectas, tapaventanas de madera, ventanas medievales, muros y anexos sin rendijas.',
     showPedestal: true,
     camPos: [12.4, 6.8, 13.6],
     targetY: 2.8,
     build(seed) {
       return {
         object: makePropMesh(assembleCustomModularCombo(builderConfig, seed), seed, 24),
+      };
+    },
+  },
+  {
+    id: 'winter_kit',
+    name: 'Kit Aldea Nevada',
+    tag: '11 piezas + 2 casas',
+    module: 'WinterVillageKit.js',
+    desc: 'Recursos arquitectónicos extraídos de la aldea nevada: muros de piedra y entramado medieval X, techos empinados nevados, ventanas cálidas, buhardillas, chimeneas nevadas y rueda de molino.',
+    showPedestal: true,
+    variants: WINTER_VARIANTS,
+    getVariantId: () => currentWinterVariant,
+    setVariantId: (v) => { currentWinterVariant = v; },
+    build(seed) {
+      const v = WINTER_VARIANTS.find((x) => x.id === currentWinterVariant) || WINTER_VARIANTS[0];
+      return {
+        object: v.build(seed),
+        overrideMeta: {
+          name: `Kit Aldea Nevada · ${v.label}`,
+          module: v.module,
+          desc: v.desc,
+          camPos: v.camPos,
+          targetY: v.targetY,
+        },
       };
     },
   },

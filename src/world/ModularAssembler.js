@@ -27,6 +27,19 @@ import {
   buildBalcony,
   buildExteriorStairs,
 } from './ModularKit.js';
+import {
+  WINTER_PALETTE,
+  buildWinterFacadeDetail,
+  buildRoofSnowyGable,
+  buildSnowyDormer,
+  buildSnowyChimney,
+  buildSnowyPorch,
+  buildWaterwheel,
+  buildWallLantern,
+  buildWinterPiecesShowcase,
+} from './WinterVillageKit.js';
+
+export { buildWinterPiecesShowcase };
 
 /**
  * Reglas explícitas de ensamblaje del Kit Modular:
@@ -166,7 +179,7 @@ export function assembleModularBuilding(blueprint, seed = 1042) {
             hasPlinth,
             flowerbox: custom?.flowerbox !== false,
             blindDrop: 0.24 + rand() * 0.28,
-          });
+          }) || buildWinterFacadeDetail(detailType, pal, { hasPlinth });
           if (detailGeo) {
             parts.push(placeGeo(detailGeo, wx + side.offX, floorY, wz + side.offZ, side.rotY));
           }
@@ -207,7 +220,7 @@ export function assembleModularBuilding(blueprint, seed = 1042) {
   }
 
   // -----------------------------------------------------------------------
-  // REGLA 4: Techos herméticos por bloque (acanalado cobertizo o tejas + margen madera)
+  // REGLA 4: Techos herméticos por bloque (acanalado, tejas o nevado alpino)
   // -----------------------------------------------------------------------
   for (const blk of blueprint.blocks) {
     const bx = (blk.x + blk.cols * 0.5) * U - centerX;
@@ -220,16 +233,25 @@ export function assembleModularBuilding(blueprint, seed = 1042) {
     } else if (blk.roof === 'pyramid') {
       const rp = buildRoofPyramid(blk.cols, blk.rows, pal, {
         peakHeight: blk.peakHeight ?? 1.75,
-        roofStyle: blkRoofStyle,
+        roofStyle: blkRoofStyle === 'snowy' ? 'tiles' : blkRoofStyle,
       });
       parts.push(placeGeo(rp, bx, roofY, bz));
     } else if (blk.roof === 'zinc') {
       const rot = blk.roofRotY ?? 0;
       const rz = buildZincShedRoof(blk.cols, blk.rows, pal, {
-        roofStyle: blkRoofStyle,
+        roofStyle: blkRoofStyle === 'snowy' ? 'corrugated' : blkRoofStyle,
         useZincColor: blk.useZincColor !== false,
       });
       parts.push(placeGeo(rz, bx, roofY, bz, rot));
+    } else if (blk.roof === 'snowy_gable' || blkRoofStyle === 'snowy') {
+      const axis = blk.roofAxis || 'z';
+      if (axis === 'x') {
+        const rg = buildRoofSnowyGable(blk.rows, blk.cols, pal, { ridgeHeight: blk.ridgeHeight });
+        parts.push(placeGeo(rg, bx, roofY, bz, Math.PI * 0.5));
+      } else {
+        const rg = buildRoofSnowyGable(blk.cols, blk.rows, pal, { ridgeHeight: blk.ridgeHeight });
+        parts.push(placeGeo(rg, bx, roofY, bz, 0));
+      }
     } else {
       const axis = blk.roofAxis || 'z';
       if (axis === 'x') {
@@ -256,31 +278,57 @@ export function assembleModularBuilding(blueprint, seed = 1042) {
     const ax = cellCenterX(att.cx ?? 0);
     const az = cellCenterZ(att.cz ?? 0);
     const ay = (att.floor ?? 0) * H;
+    const isSnow = roofStyle === 'snowy';
 
-    if (att.type === 'porch') {
+    if (att.type === 'porch' || att.type === 'snowy_porch') {
       const span = att.spanCols ?? 1;
       const centerShift = (span - 1) * U * 0.5;
       const sx = ax + sideInfo.offX + (sideInfo.id === 'S' || sideInfo.id === 'N' ? centerShift : 0);
       const sz = az + sideInfo.offZ + (sideInfo.id === 'E' || sideInfo.id === 'W' ? centerShift : 0);
-      parts.push(placeGeo(buildPorchBay(pal, span, { roofStyle }), sx, ay, sz, sideInfo.rotY));
+      const porchGeo = (isSnow || att.type === 'snowy_porch')
+        ? buildSnowyPorch(pal, span)
+        : buildPorchBay(pal, span, { roofStyle });
+      parts.push(placeGeo(porchGeo, sx, ay, sz, sideInfo.rotY));
     } else if (att.type === 'balcony') {
       parts.push(placeGeo(buildBalcony(pal), ax + sideInfo.offX, ay, az + sideInfo.offZ, sideInfo.rotY));
-    } else if (att.type === 'dormer') {
+    } else if (att.type === 'dormer' || att.type === 'snowy_dormer') {
       const roofY = (att.floor ?? 1) * H + (att.yOffset ?? 0.35);
+      const dGeo = (isSnow || att.type === 'snowy_dormer')
+        ? buildSnowyDormer(pal)
+        : buildRoofDormer(pal, { roofStyle });
       parts.push(placeGeo(
-        buildRoofDormer(pal, { roofStyle }),
+        dGeo,
         ax + sideInfo.offX * 0.52,
         roofY,
         az + sideInfo.offZ * 0.52,
         sideInfo.rotY,
       ));
-    } else if (att.type === 'chimney') {
+    } else if (att.type === 'chimney' || att.type === 'snowy_chimney') {
       const roofY = (att.floor ?? 1) * H + (att.yOffset ?? 0.55);
+      const cGeo = (isSnow || att.type === 'snowy_chimney')
+        ? buildSnowyChimney(pal, att.height ?? 1.95)
+        : buildChimney(pal, att.height ?? 1.85);
       parts.push(placeGeo(
-        buildChimney(pal, att.height ?? 1.85),
+        cGeo,
         ax + (att.offsetX ?? 0),
         roofY,
         az + (att.offsetZ ?? 0),
+      ));
+    } else if (att.type === 'waterwheel') {
+      parts.push(placeGeo(
+        buildWaterwheel(pal, att.radius ?? 1.28),
+        ax + sideInfo.offX,
+        att.yOffset ?? 1.25,
+        az + sideInfo.offZ,
+        sideInfo.rotY,
+      ));
+    } else if (att.type === 'wall_lantern') {
+      parts.push(placeGeo(
+        buildWallLantern(pal),
+        ax + sideInfo.offX,
+        ay + (att.yOffset ?? 1.75),
+        az + sideInfo.offZ,
+        sideInfo.rotY,
       ));
     } else if (att.type === 'ext_chimney') {
       parts.push(placeGeo(
@@ -556,3 +604,77 @@ export function buildModularPiecesShowcase() {
   merged.computeBoundingSphere();
   return merged;
 }
+
+// =========================================================================
+// ENSAMBLAJES DE LA ALDEA NEVADA (EXTRAÍDOS DE Midnight_Village_V2.jpeg)
+// =========================================================================
+
+/**
+ * Molino de agua nevado (inspirado en la casa principal junto al río de Midnight_Village_V2):
+ * base de piedra, 2 pisos, techo alpino nevado empinado, 2 buhardillas nevadas, chimenea nevada,
+ * anexo lateral entramado y rueda hidráulica de madera.
+ */
+export function assembleSnowyWatermill(seed = 4042) {
+  return assembleModularBuilding({
+    roofStyle: 'snowy',
+    palette: { ...WINTER_PALETTE },
+    blocks: [
+      { x: 0, z: 0, cols: 3, rows: 2, floors: 1, roof: 'snowy_gable', roofAxis: 'x', defaultWall: 'stone_base' },
+      { x: 3, z: 1, cols: 1, rows: 1, floors: 1, roof: 'snowy_gable', roofAxis: 'z', defaultWall: 'medieval_timber' },
+    ],
+    openings: [
+      { cx: 0, cz: 1, floor: 0, side: 'S', type: 'double_window' },
+      { cx: 1, cz: 1, floor: 0, side: 'S', type: 'double_window' },
+      { cx: 2, cz: 1, floor: 0, side: 'S', type: 'door' },
+      { cx: 3, cz: 1, floor: 0, side: 'S', type: 'double_window' },
+      { cx: 3, cz: 1, floor: 0, side: 'E', type: 'medieval_timber' },
+      { cx: 0, cz: 0, floor: 0, side: 'W', type: 'stone_base' },
+      { cx: 1, cz: 0, floor: 0, side: 'N', type: 'double_window' },
+    ],
+    attachments: [
+      { type: 'waterwheel', cx: 0, cz: 1, floor: 0, side: 'W', radius: 1.32, yOffset: 1.28 },
+      { type: 'snowy_dormer', cx: 0, cz: 1, floor: 1, side: 'S', yOffset: 0.58 },
+      { type: 'snowy_dormer', cx: 2, cz: 1, floor: 1, side: 'S', yOffset: 0.58 },
+      { type: 'snowy_chimney', cx: 1, cz: 0, floor: 1, yOffset: 1.15, height: 1.95 },
+      { type: 'wall_lantern', cx: 2, cz: 1, floor: 0, side: 'S', yOffset: 1.85 },
+    ],
+  }, seed);
+}
+
+/**
+ * Posada medieval nevada en L (2 pisos de entramado Tudor, escaparates cálidos, ventana redonda,
+ * porche nevado, buhardillas y chimenea de piedra nevada).
+ */
+export function assembleSnowyTownhouse(seed = 5042) {
+  return assembleModularBuilding({
+    roofStyle: 'snowy',
+    palette: { ...WINTER_PALETTE },
+    blocks: [
+      { x: 0, z: 0, cols: 3, rows: 2, floors: 2, roof: 'snowy_gable', roofAxis: 'x', defaultWall: 'medieval_timber' },
+      { x: 2, z: 2, cols: 1, rows: 1, floors: 2, roof: 'snowy_gable', roofAxis: 'z', defaultWall: 'medieval_timber' },
+    ],
+    openings: [
+      // Planta baja (escaparates de taberna, piedra y puerta)
+      { cx: 0, cz: 1, floor: 0, side: 'S', type: 'shop_window' },
+      { cx: 1, cz: 1, floor: 0, side: 'S', type: 'arched_door' },
+      { cx: 2, cz: 2, floor: 0, side: 'S', type: 'shop_window' },
+      { cx: 2, cz: 2, floor: 0, side: 'E', type: 'double_window' },
+      { cx: 0, cz: 0, floor: 0, side: 'W', type: 'stone_base' },
+      { cx: 0, cz: 1, floor: 0, side: 'W', type: 'stone_base' },
+      // Segundo piso (ventanas dobles cálidas + ojo de buey)
+      { cx: 0, cz: 1, floor: 1, side: 'S', type: 'double_window' },
+      { cx: 1, cz: 1, floor: 1, side: 'S', type: 'double_window' },
+      { cx: 2, cz: 2, floor: 1, side: 'S', type: 'round_window' },
+      { cx: 2, cz: 2, floor: 1, side: 'E', type: 'double_window' },
+      { cx: 2, cz: 1, floor: 1, side: 'E', type: 'double_window' },
+      { cx: 0, cz: 0, floor: 1, side: 'W', type: 'double_window' },
+    ],
+    attachments: [
+      { type: 'snowy_porch', cx: 1, cz: 1, floor: 0, side: 'S', spanCols: 1 },
+      { type: 'snowy_dormer', cx: 0, cz: 1, floor: 2, side: 'S', yOffset: 0.62 },
+      { type: 'snowy_chimney', cx: 1, cz: 0, floor: 2, yOffset: 1.20, height: 2.0 },
+      { type: 'wall_lantern', cx: 1, cz: 1, floor: 0, side: 'S', yOffset: 1.85 },
+    ],
+  }, seed);
+}
+

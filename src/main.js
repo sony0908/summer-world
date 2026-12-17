@@ -3,7 +3,6 @@ import * as THREE from 'three';
 import { LIGHTING_PRESETS } from './core/palette.js';
 import { createSkyDome, applySkyPreset } from './shaders/skyShader.js';
 import { createPaperPostProcess } from './shaders/paperFilter.js';
-import { createCloudRing, applyCloudPreset } from './world/CloudBuilder.js';
 import { WorldManager } from './world/WorldManager.js';
 import { FirstPersonController } from './player/FirstPersonController.js';
 
@@ -53,13 +52,10 @@ scene.add(sunLight);
 scene.add(sunLight.target);
 
 // =========================================================================
-// 3. CIELO, NUBES 3D, MUNDO PROCEDURAL + BVH Y CONTROLADOR PRIMERA PERSONA
+// 3. CIELO CON NUBES 2D PINTADAS, MUNDO PROCEDURAL + BVH Y CONTROLADOR
 // =========================================================================
-const skyDome = createSkyDome(initialPreset);
+const skyDome = createSkyDome(initialPreset, { clouds: true });
 scene.add(skyDome);
-
-const clouds = createCloudRing(currentSeed, initialPreset);
-scene.add(clouds.group);
 
 const world = new WorldManager(scene, initialPreset);
 const controller = new FirstPersonController(camera, renderer.domElement);
@@ -75,7 +71,6 @@ function cycleLightingPreset() {
   presetIndex = (presetIndex + 1) % LIGHTING_PRESETS.length;
   const preset = LIGHTING_PRESETS[presetIndex];
   applySkyPreset(skyDome, preset);
-  applyCloudPreset(clouds.material, preset);
   world.applyLightingPreset(preset);
 }
 
@@ -131,10 +126,9 @@ function animate() {
   controller.update(dt, world.colliderBVH, world.getHeight);
   world.update(elapsed);
 
-  // Mantener cielo y anillo de nubes 3D centrados en la cámara con deriva suave
+  // Mantener cielo y nubes 2D pintadas centrados en la cámara con deriva suave
   skyDome.position.copy(camera.position);
-  clouds.group.position.set(camera.position.x, 0, camera.position.z);
-  clouds.group.rotation.y = elapsed * 0.0055;
+  skyDome.material.uniforms.uTime.value = elapsed;
 
   // Seguir al jugador con la cámara de sombras (cuantizado a texels para cero parpadeo)
   const preset = LIGHTING_PRESETS[presetIndex];

@@ -96,19 +96,17 @@ export function createSeaMaterial(preset) {
         vec3 deepC = mix(uDeepColor, vec3(0.22, 0.32, 0.42), storm * 0.78);
         vec3 waterBase = mix(shallowC, deepC, smoothstep(0.25, 3.2, d));
 
-        // 2) Micro-ondulación horizontal limpia para que el reflejo de las nubes se corte
-        //    en cintas horizontales suaves (igual que en Summer Afternoon)
-        vec2 rippleUv1 = vWorldPos.xz * vec2(0.16, 0.72) + vec2(uTime * 0.14, -uTime * 0.24);
-        vec2 rippleUv2 = vWorldPos.xz * vec2(0.30, 1.35) + vec2(-uTime * 0.10, -uTime * 0.18);
+        // 2) Ondulación horizontal limpia y prolija (sin ruido sucio) para espejar las nubes en cintas suaves
+        vec2 rippleUv1 = vWorldPos.xz * vec2(0.11, 0.56) + vec2(uTime * 0.12, -uTime * 0.20);
         float r1 = skyNoise(rippleUv1) - 0.5;
-        float r2 = skyNoise(rippleUv2) - 0.5;
-        vec3 waveN = normalize(vec3(r1 * 0.055, 1.0, (r1 * 0.095 + r2 * 0.065)));
+        float swellBand = sin(vWorldPos.z * 0.65 - uTime * 1.15 + r1 * 2.2) * 0.5;
+        vec3 waveN = normalize(vec3(r1 * 0.032, 1.0, (r1 * 0.075 + swellBand * 0.045)));
 
         vec3 viewDir = normalize(vWorldPos - cameraPosition);
         vec3 reflDir = reflect(viewDir, waveN);
         reflDir.y = max(reflDir.y, 0.004);
 
-        // Reflejo EXACTO 1-a-1 de las nubes, clima y cielo del domo (sin costuras)
+        // Reflejo EXACTO 1-a-1 de las nubes limpias, clima y cielo del domo
         vec3 skyRefl = evalSummerSkyAndClouds(
           reflDir,
           uTime,
@@ -122,20 +120,19 @@ export function createSeaMaterial(preset) {
           uCloudMid,
           uCloudShadow,
           1.0,
-          0.010
+          0.006
         );
 
         float ndotv = max(dot(waveN, -viewDir), 0.0);
         float fresnel = pow(1.0 - ndotv, 2.0);
-        float mirrorFactor = clamp(0.42 + fresnel * 0.52, 0.0, 0.90) * smoothstep(0.02, 0.35, d);
+        float mirrorFactor = clamp(0.46 + fresnel * 0.48, 0.0, 0.90) * smoothstep(0.02, 0.32, d);
         vec3 waterCol = mix(waterBase, skyRefl, mirrorFactor);
 
-        // 3) Pequeños destellos nítidos blancos bailando sobre las olas (se suavizan con lluvia)
+        // 3) Destellos horizontales finos y nítidos sobre el agua (estilo gouache limpio)
         float dist = length(vWorldPos - cameraPosition);
-        float sparkNoise = skyNoise(vWorldPos.xz * vec2(0.55, 2.8) + vec2(uTime * 0.32, -uTime * 0.42));
-        float sparkNoise2 = skyNoise(vWorldPos.xz * vec2(1.1, 4.6) - vec2(uTime * 0.22, uTime * 0.35));
-        float sparkle = smoothstep(0.76, 0.86, sparkNoise * 0.6 + sparkNoise2 * 0.4)
-                      * smoothstep(10.0, 42.0, dist) * (1.0 - smoothstep(125.0, 210.0, dist));
+        float sparkNoise = skyNoise(vWorldPos.xz * vec2(0.42, 2.4) + vec2(uTime * 0.28, -uTime * 0.36));
+        float sparkle = smoothstep(0.79, 0.85, sparkNoise)
+                      * smoothstep(10.0, 38.0, dist) * (1.0 - smoothstep(120.0, 200.0, dist));
         waterCol = mix(waterCol, uFoamColor, sparkle * 0.72 * (1.0 - storm * 0.65));
 
         // 4) Líneas finas y nítidas de oleaje blanco cerca de la orilla

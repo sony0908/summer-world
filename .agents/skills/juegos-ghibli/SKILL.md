@@ -75,7 +75,7 @@ Cuando se cree un juego nuevo, copiar o importar directamente los módulos neces
 ### Núcleo y Shaders (`src/core/`, `src/shaders/`)
 - `core/noise.js` — `mulberry32`, `SeededNoise` (ruido 2D/3D determinista por semilla).
 - `core/palette.js` — `SURFACE_COLORS` y `LIGHTING_PRESETS`.
-- `shaders/skyCloudGLSL.js` + `shaders/skyShader.js` — Función GLSL compartida (`evalSummerSkyAndClouds`) con generación procedural continua **100% sin costuras en 360°** (ruido 3D sobre `dir.xz` normalizado sin `atan()`, semilla `uSeed`), morfología **dual-phase**, **volumen interno 2.5D** con 3 muestras hacia el sol y control dinámico de clima `uWeather` (`0.0` despejado → `0.35` pocas nubes → `0.7` nublado → `1.0` tormenta cubierta de lluvia).
+- `shaders/skyCloudGLSL.js` + `shaders/skyShader.js` — Función GLSL compartida (`evalSummerSkyAndClouds`) 100% sin costuras en 360° (ruido 3D quíntico limpio de 2 octavas sobre `dir.xz`, sin micro-ruido sucio), morfología *dual-phase*, **sombras prolijas en bandas cel-shaded limpias usadas únicamente para definir volumen 3D** y control dinámico de clima `uWeather` (`0.0` despejado → `0.35` pocas nubes → `1.0` lluvia).
 - `shaders/terrainMaterial.js` — Suelo pasto liso + motas soleadas + playa con arena húmeda sincronizada con la marea (`uTime`) + sombras redondeadas.
 - `shaders/seaMaterial.js` — Mar espejo estilo *Summer Afternoon* (`560×560m`) que llama a la misma `evalSummerSkyAndClouds` para reflejar **1-a-1 las nubes y el clima (`uWeather`)** en cintas horizontales onduladas, con marea viva entrando/saliendo de la playa, líneas finas limpias de oleaje y destellos nítidos de sol.
 - `shaders/rockMaterial.js` — 3 bandas cel-shaded para rocas.

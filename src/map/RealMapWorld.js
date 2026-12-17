@@ -84,6 +84,7 @@ function buildRoadAndWaterMask(roads, waterways, worldSize) {
 
   const imgData = ctx.getImageData(0, 0, res, res).data;
   const texture = new THREE.CanvasTexture(canvas);
+  texture.flipY = false;
   texture.wrapS = THREE.ClampToEdgeWrapping;
   texture.wrapT = THREE.ClampToEdgeWrapping;
   texture.minFilter = THREE.LinearFilter;
@@ -330,8 +331,8 @@ export class RealMapWorld {
         [0, -hd], [0, hd], [-hw, 0], [hw, 0],
       ];
       for (const [lx, lz] of corners) {
-        const wx = cx + lx * c - lz * s;
-        const wz = cz + lx * s + lz * c;
+        const wx = cx + lx * c + lz * s;
+        const wz = cz - lx * s + lz * c;
         if (isOnRoadOrWater(wx, wz, 1.0)) return true;
       }
       return false;

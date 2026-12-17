@@ -6,6 +6,7 @@ import { createPaperPostProcess } from './shaders/paperFilter.js';
 import { WorldManager } from './world/WorldManager.js';
 import { createRainSystem } from './world/RainSystem.js';
 import { createLightningSystem } from './world/LightningSystem.js';
+import { createLowMistSystem } from './world/LowMistSystem.js';
 import { FirstPersonController } from './player/FirstPersonController.js';
 
 // =========================================================================
@@ -54,7 +55,7 @@ scene.add(sunLight);
 scene.add(sunLight.target);
 
 // =========================================================================
-// 3. CIELO CON NUBES, LLUVIA/NIEVE, RAYOS 3D, MUNDO PROCEDURAL + BVH
+// 3. CIELO CON NUBES, LLUVIA/NIEVE, RAYOS 3D, NUBES BAJAS DE NIEBLA Y MUNDO
 // =========================================================================
 const skyDome = createSkyDome(initialPreset, { clouds: true });
 scene.add(skyDome);
@@ -64,6 +65,10 @@ scene.add(rainSystem.mesh);
 
 const lightningSystem = createLightningSystem();
 scene.add(lightningSystem.group);
+
+const lowMistSystem = createLowMistSystem(currentSeed);
+lowMistSystem.applyPreset(initialPreset);
+scene.add(lowMistSystem.mesh);
 
 const world = new WorldManager(scene, initialPreset);
 const controller = new FirstPersonController(camera, renderer.domElement);
@@ -130,13 +135,19 @@ function setLightingPresetIndex(idx) {
   presetIndex = ((idx % LIGHTING_PRESETS.length) + LIGHTING_PRESETS.length) % LIGHTING_PRESETS.length;
   const preset = LIGHTING_PRESETS[presetIndex];
   applySkyPreset(skyDome, preset);
+  lowMistSystem.applyPreset(preset);
   world.applyLightingPreset(preset);
 }
 
+let currentWetness = 0.0;
 const snowBtn = document.getElementById('btn-snow');
 function setSnowMode(enabled) {
   isSnowy = Boolean(enabled);
   world.setSnowAmount(isSnowy ? 1 : 0);
+  if (isSnowy) {
+    currentWetness = 0.0;
+    world.setRainWetness(0.0);
+  }
   if (snowBtn) snowBtn.classList.toggle('active', isSnowy);
   const lbl = document.getElementById('weather-label');
   if (lbl) lbl.textContent = getWeatherLabel(currentWeather);
@@ -157,12 +168,14 @@ function applyClimatePreset(name) {
   } else if (name === 'fog') {
     setWeather(0.55);
     setFogDensity(0.85);
-    setWindStrength(0.12);
+    setWindStrength(0.18);
   } else if (name === 'storm') {
     setSnowMode(false);
     setWeather(0.96);
     setFogDensity(0.35);
     setWindStrength(0.92);
+    currentWetness = Math.max(currentWetness, 0.78);
+    world.setRainWetness(currentWetness);
     lightningSystem.triggerNow(camera.position);
   } else if (name === 'blizzard') {
     setSnowMode(true);
@@ -207,6 +220,7 @@ function regenerateWorld(seed) {
   skyDome.material.uniforms.uSeed.value = cloudSeed;
   world.seaMaterial.uniforms.uSeed.value = cloudSeed;
   world.generate(seed);
+  lowMistSystem.rebuildHeights(world.getHeight);
   controller.reset(world.getSpawnPoint());
   document.getElementById('seed-badge').textContent = '#' + currentSeed;
 }
@@ -275,12 +289,23 @@ function animate() {
 
   controller.update(dt, world.colliderBVH, world.getHeight);
   world.update(elapsed);
-  rainSystem.update(elapsed, camera.position, currentWeather, currentWind, isSnowy ? 1 : 0);
 
   // Tormenta eléctrica automática cuando el clima está en el tramo superior (>= 0.85)
   const flash = lightningSystem.update(dt, camera.position, currentWeather >= 0.85);
   skyDome.material.uniforms.uLightning.value = flash;
   world.setLightningFlash(flash);
+
+  // Precipitación: lluvia intensa en modo normal o copos de nieve reales en modo nieve
+  rainSystem.update(elapsed, camera.position, currentWeather, currentWind, isSnowy ? 1 : 0, flash);
+
+  // Pozas de lluvia de distintos tamaños en el terreno (se llenan al llover y se secan al despejar)
+  const targetWet = isSnowy ? 0.0 : Math.max(0, Math.min(1, (currentWeather - 0.56) / 0.34));
+  const wetRate = targetWet > currentWetness ? 0.55 : 0.35;
+  currentWetness += (targetWet - currentWetness) * Math.min(1, dt * wetRate);
+  world.setRainWetness(currentWetness);
+
+  // Nubes bajas difuminadas flotando entre los árboles cuando hay neblina
+  lowMistSystem.update(elapsed, currentFog, currentWind, flash);
 
   // Mantener cielo y nubes 2D pintadas centrados en la cámara con deriva suave
   skyDome.position.copy(camera.position);

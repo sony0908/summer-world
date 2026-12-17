@@ -13,6 +13,7 @@ export function createTerrainMaterial(preset) {
       {
         uTime: { value: 0 },
         uSnowAmount: { value: 0 },
+        uRainWetness: { value: 0 },
         uFogDensity: { value: 0 },
         uLightning: { value: 0 },
         uSunDir: { value: preset.sunDir.clone() },
@@ -54,6 +55,7 @@ export function createTerrainMaterial(preset) {
 
       uniform float uTime;
       uniform float uSnowAmount;
+      uniform float uRainWetness;
       uniform float uFogDensity;
       uniform float uLightning;
       uniform vec3 uSunDir;
@@ -150,6 +152,10 @@ export function createTerrainMaterial(preset) {
           baseCol = mix(baseCol, snowCol, snowMask);
         }
 
+        // Humedad general del suelo bajo lluvia (solo cuando no está nevado)
+        float rainOnly = uRainWetness * (1.0 - uSnowAmount);
+        baseCol *= mix(1.0, 0.86, rainOnly * 0.75);
+
         float ndotl = dot(N, uSunDir);
         float shadow = calcRoundedDirectionalShadow();
         float lightFactor = smoothstep(0.04, 0.18, ndotl) * shadow;
@@ -160,7 +166,45 @@ export function createTerrainMaterial(preset) {
         vec3 shadedCol = baseCol * curShadowTint;
         vec3 color = mix(shadedCol, litCol, lightFactor);
 
-        // Destello de relámpago iluminando brevemente el terreno
+        // Pozas de lluvia de distintos tamaños (grandes, medianas y charquitos) con aros de gotas
+        if (rainOnly > 0.01) {
+          float flatMask = (1.0 - smoothstep(0.055, 0.125, slope)) * smoothstep(1.25, 1.85, vWorldPos.y);
+          if (flatMask > 0.01) {
+            float pBig = vnoise(vWorldPos.xz * 0.13 + vec2(4.2, 9.1));
+            float pMed = vnoise(vWorldPos.xz * 0.31 + vec2(17.5, 3.4));
+            float pSml = vnoise(vWorldPos.xz * 0.68 + vec2(8.3, 22.6));
+            float puddleField = max(pBig * 0.92, max(pMed * 0.86, pSml * 0.78));
+
+            float thresh = mix(0.84, 0.62, rainOnly);
+            float rimMask = smoothstep(thresh - 0.045, thresh, puddleField) * flatMask;
+            float waterMask = smoothstep(thresh, thresh + 0.018, puddleField) * flatMask;
+
+            // Borde de pasto/tierra más húmedo rodeando cada poza
+            color *= mix(1.0, 0.76, rimMask * (1.0 - waterMask) * rainOnly);
+
+            if (waterMask > 0.01) {
+              vec3 viewDir = normalize(cameraPosition - vWorldPos);
+              float fresnel = pow(1.0 - max(dot(N, viewDir), 0.0), 2.2);
+              vec3 puddleSky = mix(uFogColor * 0.86, vec3(0.70, 0.79, 0.88), 0.45);
+              vec3 puddleDeep = mix(color * 0.55, puddleSky, clamp(0.48 + fresnel * 0.46, 0.0, 0.92));
+
+              // Aros concéntricos limpios de gotas cayendo sobre la poza
+              vec2 rCell = vWorldPos.xz * 1.15;
+              vec2 rId = floor(rCell);
+              vec2 rUv = fract(rCell) - 0.5;
+              float rSeed = hash21(rId + 31.0);
+              float rPhase = fract(uTime * 1.35 + rSeed * 6.0);
+              vec2 rOff = (vec2(hash21(rId + 7.0), hash21(rId + 19.0)) - 0.5) * 0.45;
+              float rDist = length(rUv - rOff);
+              float ring = smoothstep(0.032, 0.0, abs(rDist - rPhase * 0.42)) * (1.0 - rPhase);
+              puddleDeep = mix(puddleDeep, vec3(0.92, 0.96, 1.0), ring * 0.52 * rainOnly);
+
+              color = mix(color, puddleDeep, waterMask * rainOnly);
+            }
+          }
+        }
+
+        // Destello de relámpago iluminando brevemente el terreno y las pozas
         color += baseCol * vec3(0.32, 0.38, 0.48) * uLightning;
 
         float dist = length(vWorldPos - cameraPosition);

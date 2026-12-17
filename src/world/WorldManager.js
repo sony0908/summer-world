@@ -164,6 +164,11 @@ export class WorldManager {
     this.grassMaterial.uniforms.uSnowAmount.value = v;
   }
 
+  setRainWetness(amount) {
+    const v = THREE.MathUtils.clamp(amount, 0, 1);
+    this.terrainMaterial.uniforms.uRainWetness.value = v;
+  }
+
   setFogDensity(amount) {
     const v = THREE.MathUtils.clamp(amount, 0, 1);
     this.terrainMaterial.uniforms.uFogDensity.value = v;

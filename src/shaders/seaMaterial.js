@@ -16,6 +16,7 @@ export function createSeaMaterial(preset) {
     depthWrite: true,
     uniforms: {
       uTime: { value: 0 },
+      uSeed: { value: 1.042 },
       uSunDir: { value: preset.sunDir.clone() },
       uSunColor: { value: preset.sunColor.clone() },
       uSkyTop: { value: preset.skyTop.clone() },
@@ -67,6 +68,7 @@ export function createSeaMaterial(preset) {
       varying float vTideLift;
 
       uniform float uTime;
+      uniform float uSeed;
       uniform vec3 uSunDir;
       uniform vec3 uSunColor;
       uniform vec3 uSkyTop;
@@ -106,6 +108,7 @@ export function createSeaMaterial(preset) {
         vec3 skyRefl = evalSummerSkyAndClouds(
           reflDir,
           uTime,
+          uSeed,
           uSunDir,
           uSkyTop,
           uSkyMid,

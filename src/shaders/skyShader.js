@@ -16,6 +16,7 @@ export function createSkyDome(preset, { clouds = true } = {}) {
     depthTest: true,
     uniforms: {
       uTime: { value: 0 },
+      uSeed: { value: 1.042 },
       uSunDir: { value: preset.sunDir.clone() },
       uSkyTop: { value: preset.skyTop.clone() },
       uSkyMid: { value: preset.skyMid.clone() },
@@ -37,6 +38,7 @@ export function createSkyDome(preset, { clouds = true } = {}) {
       varying vec3 vDir;
 
       uniform float uTime;
+      uniform float uSeed;
       uniform vec3 uSunDir;
       uniform vec3 uSkyTop;
       uniform vec3 uSkyMid;
@@ -53,6 +55,7 @@ export function createSkyDome(preset, { clouds = true } = {}) {
         vec3 sky = evalSummerSkyAndClouds(
           dir,
           uTime,
+          uSeed,
           uSunDir,
           uSkyTop,
           uSkyMid,

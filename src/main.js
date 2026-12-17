@@ -62,6 +62,9 @@ const controller = new FirstPersonController(camera, renderer.domElement);
 
 function regenerateWorld(seed) {
   currentSeed = seed;
+  const cloudSeed = (seed % 997) * 0.037;
+  skyDome.material.uniforms.uSeed.value = cloudSeed;
+  world.seaMaterial.uniforms.uSeed.value = cloudSeed;
   world.generate(seed);
   controller.reset(world.getSpawnPoint());
   document.getElementById('seed-badge').textContent = '#' + currentSeed;

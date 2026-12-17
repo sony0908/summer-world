@@ -75,7 +75,7 @@ Cuando se cree un juego nuevo, copiar o importar directamente los módulos neces
 ### Núcleo y Shaders (`src/core/`, `src/shaders/`)
 - `core/noise.js` — `mulberry32`, `SeededNoise` (ruido 2D/3D determinista por semilla).
 - `core/palette.js` — `SURFACE_COLORS` y `LIGHTING_PRESETS`.
-- `shaders/skyCloudGLSL.js` + `shaders/skyShader.js` — Función GLSL compartida (`evalSummerSkyAndClouds`) con siluetas **nítidas tipo gouache** de cúmulos coliflor (SDF de 8 lóbulos redondeados + capa trasera de profundidad + nubecitas satélite), crema-durazno cálido luminoso y base difuminada en la bruma del horizonte.
+- `shaders/skyCloudGLSL.js` + `shaders/skyShader.js` — Función GLSL compartida (`evalSummerSkyAndClouds`) con generación procedural continua **no repetitiva en 360°** (`cos/sin` cilíndrico + `uSeed`), morfología orgánica **dual-phase** (las formas evolucionan suavemente y se reinician sin saltos) y **volumen interno 2.5D** con 3 muestras direccionales hacia el sol (sombras propias celeste-lavanda entre lóbulos coliflor y crestas crema-durazno luminosas).
 - `shaders/terrainMaterial.js` — Suelo pasto liso + motas soleadas + playa con arena húmeda sincronizada con la marea (`uTime`) + sombras redondeadas.
 - `shaders/seaMaterial.js` — Mar espejo estilo *Summer Afternoon* (`560×560m`) que llama a la misma `evalSummerSkyAndClouds` para reflejar **1-a-1 las nubes crema-durazno en cintas horizontales onduladas** sobre agua azul cielo, con marea viva entrando/saliendo de la playa, líneas finas limpias de oleaje en la orilla y pequeños destellos nítidos de sol.
 - `shaders/rockMaterial.js` — 3 bandas cel-shaded para rocas.

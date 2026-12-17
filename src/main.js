@@ -5,6 +5,7 @@ import { createSkyDome, applySkyPreset } from './shaders/skyShader.js';
 import { createPaperPostProcess } from './shaders/paperFilter.js';
 import { WorldManager } from './world/WorldManager.js';
 import { createRainSystem } from './world/RainSystem.js';
+import { createLightningSystem } from './world/LightningSystem.js';
 import { FirstPersonController } from './player/FirstPersonController.js';
 
 // =========================================================================
@@ -53,7 +54,7 @@ scene.add(sunLight);
 scene.add(sunLight.target);
 
 // =========================================================================
-// 3. CIELO CON NUBES 2D PINTADAS, MUNDO PROCEDURAL + BVH Y CONTROLADOR
+// 3. CIELO CON NUBES, LLUVIA/NIEVE, RAYOS 3D, MUNDO PROCEDURAL + BVH
 // =========================================================================
 const skyDome = createSkyDome(initialPreset, { clouds: true });
 scene.add(skyDome);
@@ -61,17 +62,37 @@ scene.add(skyDome);
 const rainSystem = createRainSystem(currentSeed);
 scene.add(rainSystem.mesh);
 
+const lightningSystem = createLightningSystem();
+scene.add(lightningSystem.group);
+
 const world = new WorldManager(scene, initialPreset);
 const controller = new FirstPersonController(camera, renderer.domElement);
 
 let currentWeather = 0.35;
+let currentFog = 0.0;
+let currentWind = 0.15;
+let isSnowy = false;
 
 function getWeatherLabel(v) {
   if (v <= 0.05) return 'Despejado';
   if (v < 0.38) return 'Pocas nubes';
-  if (v < 0.64) return 'Parcialmente nublado';
-  if (v < 0.80) return 'Nublado';
-  return 'Lluvia';
+  if (v < 0.64) return 'Nublado';
+  if (v < 0.85) return isSnowy ? 'Nevando' : 'Lluvia';
+  return isSnowy ? 'Ventisca ⚡' : 'Tormenta ⚡';
+}
+
+function getFogLabel(v) {
+  if (v <= 0.04) return 'Sin neblina';
+  if (v < 0.45) return 'Bruma suave';
+  if (v < 0.78) return 'Neblina';
+  return 'Muy densa';
+}
+
+function getWindLabel(v) {
+  if (v < 0.25) return 'Brisa suave';
+  if (v < 0.60) return 'Viento';
+  if (v < 0.85) return 'Fuerte';
+  return 'Vendaval';
 }
 
 function setWeather(val) {
@@ -79,20 +100,106 @@ function setWeather(val) {
   skyDome.material.uniforms.uWeather.value = currentWeather;
   world.seaMaterial.uniforms.uWeather.value = currentWeather;
   const lbl = document.getElementById('weather-label');
+  const pct = document.getElementById('w-cloud-val');
+  const sl = document.getElementById('weather-slider');
+  if (lbl) lbl.textContent = getWeatherLabel(currentWeather);
+  if (pct) pct.textContent = `${Math.round(currentWeather * 100)}%`;
+  if (sl && Math.abs(Number(sl.value) - currentWeather) > 0.005) sl.value = String(currentWeather);
+}
+
+function setFogDensity(val) {
+  currentFog = Math.max(0, Math.min(1, Number(val)));
+  skyDome.material.uniforms.uFogDensity.value = currentFog;
+  world.setFogDensity(currentFog);
+  const lbl = document.getElementById('fog-label');
+  const sl = document.getElementById('fog-slider');
+  if (lbl) lbl.textContent = getFogLabel(currentFog);
+  if (sl && Math.abs(Number(sl.value) - currentFog) > 0.005) sl.value = String(currentFog);
+}
+
+function setWindStrength(val) {
+  currentWind = Math.max(0, Math.min(1, Number(val)));
+  world.setWindStrength(currentWind);
+  const lbl = document.getElementById('wind-label');
+  const sl = document.getElementById('wind-slider');
+  if (lbl) lbl.textContent = getWindLabel(currentWind);
+  if (sl && Math.abs(Number(sl.value) - currentWind) > 0.005) sl.value = String(currentWind);
+}
+
+function setLightingPresetIndex(idx) {
+  presetIndex = ((idx % LIGHTING_PRESETS.length) + LIGHTING_PRESETS.length) % LIGHTING_PRESETS.length;
+  const preset = LIGHTING_PRESETS[presetIndex];
+  applySkyPreset(skyDome, preset);
+  world.applyLightingPreset(preset);
+}
+
+const snowBtn = document.getElementById('btn-snow');
+function setSnowMode(enabled) {
+  isSnowy = Boolean(enabled);
+  world.setSnowAmount(isSnowy ? 1 : 0);
+  if (snowBtn) snowBtn.classList.toggle('active', isSnowy);
+  const lbl = document.getElementById('weather-label');
   if (lbl) lbl.textContent = getWeatherLabel(currentWeather);
 }
 
+function applyClimatePreset(name) {
+  if (name === 'clear') {
+    setLightingPresetIndex(0);
+    setSnowMode(false);
+    setWeather(0.32);
+    setFogDensity(0.0);
+    setWindStrength(0.15);
+  } else if (name === 'night') {
+    setLightingPresetIndex(3); // Noche de luna
+    setWeather(0.22);
+    setFogDensity(0.12);
+    setWindStrength(0.18);
+  } else if (name === 'fog') {
+    setWeather(0.55);
+    setFogDensity(0.85);
+    setWindStrength(0.12);
+  } else if (name === 'storm') {
+    setSnowMode(false);
+    setWeather(0.96);
+    setFogDensity(0.35);
+    setWindStrength(0.92);
+    lightningSystem.triggerNow(camera.position);
+  } else if (name === 'blizzard') {
+    setSnowMode(true);
+    setWeather(0.92);
+    setFogDensity(0.62);
+    setWindStrength(0.88);
+  }
+}
+
 const weatherBar = document.getElementById('weather-bar');
+const weatherToggle = document.getElementById('weather-toggle');
 const weatherSlider = document.getElementById('weather-slider');
+const fogSlider = document.getElementById('fog-slider');
+const windSlider = document.getElementById('wind-slider');
+
 if (weatherBar) {
   ['pointerdown', 'mousedown', 'touchstart'].forEach((ev) => {
     weatherBar.addEventListener(ev, (e) => e.stopPropagation());
   });
 }
-if (weatherSlider) {
-  weatherSlider.addEventListener('input', (e) => setWeather(e.target.value));
+if (weatherToggle && weatherBar) {
+  weatherToggle.addEventListener('click', () => {
+    const open = weatherBar.classList.toggle('open');
+    weatherToggle.setAttribute('aria-expanded', String(open));
+  });
 }
+if (weatherSlider) weatherSlider.addEventListener('input', (e) => setWeather(e.target.value));
+if (fogSlider) fogSlider.addEventListener('input', (e) => setFogDensity(e.target.value));
+if (windSlider) windSlider.addEventListener('input', (e) => setWindStrength(e.target.value));
+
+document.querySelectorAll('.wp-btn').forEach((btn) => {
+  btn.addEventListener('click', () => applyClimatePreset(btn.dataset.preset));
+});
+
 setWeather(currentWeather);
+setFogDensity(currentFog);
+setWindStrength(currentWind);
 
 function regenerateWorld(seed) {
   currentSeed = seed;
@@ -105,10 +212,7 @@ function regenerateWorld(seed) {
 }
 
 function cycleLightingPreset() {
-  presetIndex = (presetIndex + 1) % LIGHTING_PRESETS.length;
-  const preset = LIGHTING_PRESETS[presetIndex];
-  applySkyPreset(skyDome, preset);
-  world.applyLightingPreset(preset);
+  setLightingPresetIndex(presetIndex + 1);
 }
 
 const paperBtn = document.getElementById('btn-paper');
@@ -117,12 +221,8 @@ function togglePaperFilter() {
   paperBtn.classList.toggle('active', active);
 }
 
-let isSnowy = false;
-const snowBtn = document.getElementById('btn-snow');
 function toggleSnowMode() {
-  isSnowy = !isSnowy;
-  world.setSnowAmount(isSnowy ? 1 : 0);
-  if (snowBtn) snowBtn.classList.toggle('active', isSnowy);
+  setSnowMode(!isSnowy);
 }
 
 regenerateWorld(currentSeed);
@@ -137,6 +237,8 @@ window.addEventListener('keydown', (e) => {
     cycleLightingPreset();
   } else if (e.code === 'KeyN' && !e.repeat) {
     toggleSnowMode();
+  } else if (e.code === 'KeyT' && !e.repeat) {
+    applyClimatePreset(currentWeather >= 0.86 ? 'clear' : 'storm');
   } else if (e.code === 'KeyP' && !e.repeat) {
     togglePaperFilter();
   }
@@ -173,7 +275,12 @@ function animate() {
 
   controller.update(dt, world.colliderBVH, world.getHeight);
   world.update(elapsed);
-  rainSystem.update(elapsed, camera.position, currentWeather);
+  rainSystem.update(elapsed, camera.position, currentWeather, currentWind, isSnowy ? 1 : 0);
+
+  // Tormenta eléctrica automática cuando el clima está en el tramo superior (>= 0.85)
+  const flash = lightningSystem.update(dt, camera.position, currentWeather >= 0.85);
+  skyDome.material.uniforms.uLightning.value = flash;
+  world.setLightningFlash(flash);
 
   // Mantener cielo y nubes 2D pintadas centrados en la cámara con deriva suave
   skyDome.position.copy(camera.position);

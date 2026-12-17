@@ -164,6 +164,36 @@ export class WorldManager {
     this.grassMaterial.uniforms.uSnowAmount.value = v;
   }
 
+  setFogDensity(amount) {
+    const v = THREE.MathUtils.clamp(amount, 0, 1);
+    this.terrainMaterial.uniforms.uFogDensity.value = v;
+    this.seaMaterial.uniforms.uFogDensity.value = v;
+    this.rockMaterial.uniforms.uFogDensity.value = v;
+    this.treeCanopyMaterial.uniforms.uFogDensity.value = v;
+    this.treeTrunkMaterial.uniforms.uFogDensity.value = v;
+    this.bushMaterial.uniforms.uFogDensity.value = v;
+    this.grassMaterial.uniforms.uFogDensity.value = v;
+  }
+
+  setWindStrength(amount) {
+    const v = THREE.MathUtils.clamp(amount, 0, 1);
+    this.seaMaterial.uniforms.uWindStrength.value = v;
+    this.treeCanopyMaterial.uniforms.uWindStrength.value = v;
+    this.bushMaterial.uniforms.uWindStrength.value = v;
+    this.grassMaterial.uniforms.uWindStrength.value = v;
+  }
+
+  setLightningFlash(amount) {
+    const v = THREE.MathUtils.clamp(amount, 0, 1);
+    this.terrainMaterial.uniforms.uLightning.value = v;
+    this.seaMaterial.uniforms.uLightning.value = v;
+    this.rockMaterial.uniforms.uLightning.value = v;
+    this.treeCanopyMaterial.uniforms.uLightning.value = v;
+    this.treeTrunkMaterial.uniforms.uLightning.value = v;
+    this.bushMaterial.uniforms.uLightning.value = v;
+    this.grassMaterial.uniforms.uLightning.value = v;
+  }
+
   disposeMeshes() {
     for (const key of [
       'terrainMesh',

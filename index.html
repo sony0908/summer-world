@@ -78,24 +78,50 @@
       <kbd>Espacio</kbd><span>Saltar (puedes subir a las rocas)</span>
       <kbd>Arrastrar</kbd><span>Mirar alrededor (o botón de mira)</span>
       <kbd>R</kbd><span>Nueva semilla procedural</span>
-      <kbd>L</kbd><span>Cambiar iluminación de la tarde</span>
-      <kbd>N</kbd><span>Modo nieve (terreno, árboles y arbustos)</span>
+      <kbd>L</kbd><span>Cambiar iluminación (incluye Noche)</span>
+      <kbd>N</kbd><span>Modo nieve (terreno, rocas, árboles y arbustos)</span>
+      <kbd>T</kbd><span>Tormenta eléctrica rápida</span>
       <kbd>P</kbd><span>Filtro de papel y desaturación</span>
     </div>
   </div>
 
-  <div id="hint">WASD moverse &middot; Arrastrar para mirar &middot; Espacio saltar &middot; R nueva semilla</div>
+  <div id="hint">WASD moverse &middot; Arrastrar para mirar &middot; L día/noche &middot; T tormenta &middot; N nieve</div>
 
-  <div id="weather-bar" aria-label="Control de nubes y clima">
-    <div class="weather-head">
+  <div id="weather-bar" aria-label="Control de clima y atmósfera">
+    <button id="weather-toggle" class="weather-head" type="button" aria-expanded="false">
       <span class="weather-title">Clima</span>
       <span id="weather-label">Pocas nubes</span>
-    </div>
-    <input id="weather-slider" type="range" min="0" max="1" step="0.01" value="0.35" aria-label="Cantidad de nubes y lluvia" />
-    <div class="weather-ticks">
-      <span>Despejado</span>
-      <span>Nublado</span>
-      <span>Lluvia</span>
+      <span class="weather-caret">▾</span>
+    </button>
+
+    <div id="weather-body">
+      <div class="weather-presets">
+        <button type="button" class="wp-btn" data-preset="clear">☀ Día</button>
+        <button type="button" class="wp-btn" data-preset="night">🌙 Noche</button>
+        <button type="button" class="wp-btn" data-preset="fog">🌫 Neblina</button>
+        <button type="button" class="wp-btn" data-preset="storm">⚡ Tormenta</button>
+        <button type="button" class="wp-btn" data-preset="blizzard">❄ Ventisca</button>
+      </div>
+
+      <div class="w-row">
+        <div class="w-row-head"><span>Nubes / Lluvia</span><span id="w-cloud-val">35%</span></div>
+        <input id="weather-slider" type="range" min="0" max="1" step="0.01" value="0.35" aria-label="Cantidad de nubes, lluvia y tormenta" />
+        <div class="weather-ticks">
+          <span>Despejado</span>
+          <span>Lluvia</span>
+          <span>Tormenta ⚡</span>
+        </div>
+      </div>
+
+      <div class="w-row">
+        <div class="w-row-head"><span>Neblina</span><span id="fog-label">Sin neblina</span></div>
+        <input id="fog-slider" type="range" min="0" max="1" step="0.01" value="0" aria-label="Densidad de neblina" />
+      </div>
+
+      <div class="w-row">
+        <div class="w-row-head"><span>Viento</span><span id="wind-label">Brisa suave</span></div>
+        <input id="wind-slider" type="range" min="0" max="1" step="0.01" value="0.15" aria-label="Intensidad del viento" />
+      </div>
     </div>
   </div>
 

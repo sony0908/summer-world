@@ -18,6 +18,8 @@ export function createRockMaterial(preset) {
         uShadowTint: { value: preset.shadowTint.clone() },
         uFogColor: { value: preset.fogColor.clone() },
         uSnowAmount: { value: 0 },
+        uFogDensity: { value: 0 },
+        uLightning: { value: 0 },
       },
     ]),
     vertexShader: /* glsl */ `
@@ -56,6 +58,8 @@ export function createRockMaterial(preset) {
       uniform vec3 uShadowTint;
       uniform vec3 uFogColor;
       uniform float uSnowAmount;
+      uniform float uFogDensity;
+      uniform float uLightning;
 
       float calcRoundedDirectionalShadow() {
         float shadow = 1.0;
@@ -112,9 +116,13 @@ export function createRockMaterial(preset) {
           color = mix(color, snowCol, snowCap);
         }
 
+        color += vec3(0.26, 0.31, 0.40) * uLightning;
+
         float dist = length(vWorldPos - cameraPosition);
-        float fog = smoothstep(46.0, 126.0, dist);
-        color = mix(color, uFogColor, fog * 0.85);
+        float fogNear = mix(46.0, 5.0, uFogDensity);
+        float fogFar = mix(126.0, 32.0, uFogDensity);
+        float fog = smoothstep(fogNear, fogFar, dist);
+        color = mix(color, uFogColor, fog * mix(0.85, 0.96, uFogDensity));
 
         gl_FragColor = vec4(color, 1.0);
       }

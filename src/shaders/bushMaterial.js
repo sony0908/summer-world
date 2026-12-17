@@ -21,6 +21,9 @@ export function createBushMaterial(preset) {
         uBushMid: { value: SURFACE_COLORS.bushMid.clone() },
         uBushDark: { value: SURFACE_COLORS.bushDark.clone() },
         uSnowAmount: { value: 0 },
+        uWindStrength: { value: 0.15 },
+        uFogDensity: { value: 0 },
+        uLightning: { value: 0 },
       },
     ]),
     vertexShader: /* glsl */ `
@@ -33,6 +36,7 @@ export function createBushMaterial(preset) {
       attribute float aCreviceAO;
 
       uniform float uTime;
+      uniform float uWindStrength;
 
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
@@ -42,10 +46,13 @@ export function createBushMaterial(preset) {
 
       void main() {
         vec3 pos = position;
-        float swayPhase = uTime * 1.65 + pos.x * 0.55 + pos.z * 0.45;
-        float sway = sin(swayPhase) * 0.042 * aHeightFactor;
+        float windSpeed = mix(1.4, 4.4, uWindStrength);
+        float windAmp = mix(0.032, 0.16, uWindStrength);
+        float swayPhase = uTime * windSpeed + pos.x * 0.55 + pos.z * 0.45;
+        float gust = sin(uTime * (windSpeed * 0.65) - pos.x * 0.18) * 0.5 + 0.5;
+        float sway = (sin(swayPhase) + gust * uWindStrength * 0.9) * windAmp * aHeightFactor;
         pos.x += sway;
-        pos.z += cos(swayPhase * 0.85) * 0.028 * aHeightFactor;
+        pos.z += cos(swayPhase * 0.85) * windAmp * 0.65 * aHeightFactor;
 
         vec3 transformedNormal = normalize(normalMatrix * normal);
         vec4 worldPosition = modelMatrix * vec4(pos, 1.0);
@@ -79,6 +86,8 @@ export function createBushMaterial(preset) {
       uniform vec3 uBushMid;
       uniform vec3 uBushDark;
       uniform float uSnowAmount;
+      uniform float uFogDensity;
+      uniform float uLightning;
 
       float calcRoundedDirectionalShadow() {
         float shadow = 1.0;
@@ -150,9 +159,13 @@ export function createBushMaterial(preset) {
           color = mix(color, snowCol, snowCap);
         }
 
+        color += vec3(0.20, 0.26, 0.34) * uLightning;
+
         float dist = length(vWorldPos - cameraPosition);
-        float fog = smoothstep(46.0, 126.0, dist);
-        color = mix(color, uFogColor, fog * 0.85);
+        float fogNear = mix(46.0, 5.0, uFogDensity);
+        float fogFar = mix(126.0, 32.0, uFogDensity);
+        float fog = smoothstep(fogNear, fogFar, dist);
+        color = mix(color, uFogColor, fog * mix(0.85, 0.96, uFogDensity));
 
         gl_FragColor = vec4(color, 1.0);
       }

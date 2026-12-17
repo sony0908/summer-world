@@ -74,20 +74,20 @@ Cuando se cree un juego nuevo, copiar o importar directamente los módulos neces
 
 ### Núcleo y Shaders (`src/core/`, `src/shaders/`)
 - `core/noise.js` — `mulberry32`, `SeededNoise` (ruido 2D/3D determinista por semilla).
-- `core/palette.js` — `SURFACE_COLORS` y `LIGHTING_PRESETS`.
-- `shaders/skyCloudGLSL.js` + `shaders/skyShader.js` — Función GLSL compartida (`evalSummerSkyAndClouds`) 100% sin costuras en 360° (ruido 3D quíntico limpio de 2 octavas sobre `dir.xz`, sin micro-ruido sucio), morfología *dual-phase*, **sombras prolijas en bandas cel-shaded limpias usadas únicamente para definir volumen 3D** y control dinámico de clima `uWeather` (`0.0` despejado → `0.35` pocas nubes → `1.0` lluvia).
-- `shaders/terrainMaterial.js` — Suelo pasto liso + motas soleadas + playa con arena húmeda sincronizada con la marea (`uTime`) + modo nieve cel-shaded (`uSnowAmount`) + sombras redondeadas.
-- `shaders/seaMaterial.js` — Mar espejo estilo *Summer Afternoon* (`560×560m`) que llama a la misma `evalSummerSkyAndClouds` para reflejar **1-a-1 las nubes y el clima (`uWeather`)** en cintas horizontales onduladas, con marea viva entrando/saliendo de la playa, líneas finas limpias de oleaje y destellos nítidos de sol.
-- `shaders/rockMaterial.js` — 3 bandas cel-shaded para rocas + manto superior de nieve limpia (`uSnowAmount`).
-- `shaders/bushMaterial.js` — Follaje Voronoi + viento + fade por líneas horizontales + capas de nieve superiores cel-shaded (`uSnowAmount`).
-- `shaders/grassMaterial.js` — Matitas instanciadas con onda de viento, recepción de sombras y escarcha invernal (`uSnowAmount`).
-- `shaders/treeMaterial.js` — `createTreeCanopyMaterial`, `createPineCanopyMaterial` (verde bosque oscuro), `createTreeTrunkMaterial`, con capas de nieve cel-shaded en copas (`uSnowAmount`).
+- `core/palette.js` — `SURFACE_COLORS` y `LIGHTING_PRESETS` (4 momentos: *Tarde de verano*, *Atardecer dorado*, *Mediodía luminoso* y *Noche de luna* con `isNight: true`).
+- `shaders/skyCloudGLSL.js` + `shaders/skyShader.js` — Función GLSL compartida (`evalSummerSkyAndClouds`) 100% sin costuras en 360° (ruido 3D quíntico limpio de 2 octavas sobre `dir.xz`, sin micro-ruido sucio), morfología *dual-phase*, **sombras prolijas en bandas cel-shaded limpias usadas únicamente para definir volumen 3D**, control dinámico de clima `uWeather` (`0.0` despejado → `1.0` tormenta), cielo nocturno con estrellas titilantes y luna llena con halo (`uNightAmount`), velo de neblina (`uFogDensity`) y destellos de relámpago (`uLightning`).
+- `shaders/terrainMaterial.js` — Suelo pasto liso + motas soleadas + playa con arena húmeda sincronizada con la marea (`uTime`) + modo nieve cel-shaded (`uSnowAmount`) + neblina densa (`uFogDensity`) + destello de rayo (`uLightning`) + sombras redondeadas.
+- `shaders/seaMaterial.js` — Mar espejo estilo *Summer Afternoon* (`560×560m`) que llama a la misma `evalSummerSkyAndClouds` para reflejar **1-a-1 las nubes y el clima (`uWeather`)** en cintas horizontales onduladas, con marea viva entrando/saliendo de la playa, oleaje dinámico según viento (`uWindStrength`), modo noche (`uNightAmount`), neblina densa (`uFogDensity`) y reflejo de relámpagos (`uLightning`).
+- `shaders/rockMaterial.js` — 3 bandas cel-shaded para rocas + manto superior de nieve limpia (`uSnowAmount`) + `uFogDensity` + `uLightning`.
+- `shaders/bushMaterial.js` — Follaje Voronoi + viento variable (`uWindStrength`) + fade por líneas horizontales + capas de nieve superiores cel-shaded (`uSnowAmount`) + `uFogDensity` + `uLightning`.
+- `shaders/grassMaterial.js` — Matitas instanciadas con onda de viento y ráfagas fuertes (`uWindStrength`), recepción de sombras, escarcha invernal (`uSnowAmount`), `uFogDensity` y `uLightning`.
+- `shaders/treeMaterial.js` — `createTreeCanopyMaterial`, `createPineCanopyMaterial` (verde bosque oscuro), `createTreeTrunkMaterial`, con capas de nieve cel-shaded en copas (`uSnowAmount`), ráfagas de viento (`uWindStrength`), `uFogDensity` y `uLightning`.
 - `shaders/celPropMaterial.js` — Material vertex-color cel-shaded + helper `colorizeGeometry(geo, hex)`.
 - `shaders/sketchEdges.js` — `createSketchLines` para contornos dibujados a mano no uniformes.
 - `shaders/paperFilter.js` — Filtro de papel acuarela y desaturación activable.
 
 ### Modelos 3D Procedurales (`src/world/`)
-- **Terreno costero:** `TerrainBuilder.js` (`SEA_LEVEL`, islas/penínsulas con colinas suaves y caletas de arena) + `WorldManager.setSnowAmount(0..1)` (tecla `N` / botón `❄`).
+- **Terreno costero y atmósfera:** `TerrainBuilder.js` (`SEA_LEVEL`, islas/penínsulas con colinas suaves y caletas de arena) + `WorldManager` (`setSnowAmount`, `setFogDensity`, `setWindStrength`, `setLightningFlash`; atajos `L` día/noche, `N` nieve, `T` tormenta eléctrica y panel desplegable de clima).
 - **Rocas (5 arquetipos):** `RockBuilder.js` (`buildRocksGeometry`).
 - **Arbustos Voronoi de alta densidad (1,280 tris):** `BushBuilder.js` (`buildBushes`).
 - **Pasto instanciado (~2,200 matas en 1 draw call):** `GrassBuilder.js` (`buildGrassMesh`).
@@ -101,7 +101,7 @@ Cuando se cree un juego nuevo, copiar o importar directamente los módulos neces
 - **Kit Aldea Nevada / Medieval (11 piezas + 2 edificios ensamblados):** `WinterVillageKit.js` (`WINTER_PALETTE`, 100% compatible con `KIT_SPEC` y `ModularAssembler.js`): `buildWallMedievalTimber` (entramado Tudor en X), `buildWallStoneBase` (mampostería de piedra), `buildWallDoubleWindow` (ventanas dobles cálidas con nieve en alféizar), `buildWallShopWindow` (escaparate de taberna 3×2 + cornisa nevada + farol), `buildWallRoundAtticWindow` (ojo de buey), `buildRoofSnowyGable` (techo alpino empinado nevado), `buildRoofPyramid({ roofStyle: 'snowy' })` (techo 4 aguas nevado), `buildSnowyDormer`, `buildSnowyChimney`, `buildSnowyPorch`, `buildWaterwheel` (rueda de molino de agua), `buildWallLantern`. Ensamblajes listos: `assembleSnowyWatermill` y `assembleSnowyTownhouse`.
 - **Mobiliario:** `PropBuilder.js` (`buildStreetLampGeometry`, `buildWoodenBenchGeometry({ snowy })` con versión de verano y versión nevada con cojines 3D de nieve en asiento y respaldo).
 - **Fauna:** `BirdBuilder.js` (`createBirdFlock` — bandada instanciada con aleteo en GPU).
-- **Lluvia GPU:** `RainSystem.js` (`createRainSystem` — gotas instanciadas activadas automáticamente cuando `uWeather > 0.72`).
+- **Lluvia, ventisca y tormenta eléctrica GPU:** `RainSystem.js` (`createRainSystem` — gotas inclinadas por el viento o nieve arremolinada cuando `snowMode = 1`) y `LightningSystem.js` (`createLightningSystem` — rayos 3D ramificados desde las nubes con doble parpadeo sincronizado al cielo, mar y terreno).
 - **Catálogo 3D interactivo:** `catalog.html` + `src/catalog.js` (visor con órbita, panel lateral desplegable del combinador modular, rotación de estructuras `E`, filtro de papel `P` y modo nieve `N`).
 
 ---

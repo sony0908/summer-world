@@ -22,6 +22,9 @@ export function createGrassMaterial(preset) {
         uTuftDark: { value: SURFACE_COLORS.grassTuftDark.clone() },
         uTuftLight: { value: SURFACE_COLORS.grassTuftLight.clone() },
         uSnowAmount: { value: 0 },
+        uWindStrength: { value: 0.15 },
+        uFogDensity: { value: 0 },
+        uLightning: { value: 0 },
       },
     ]),
     vertexShader: /* glsl */ `
@@ -33,6 +36,7 @@ export function createGrassMaterial(preset) {
       attribute float aTone;
 
       uniform float uTime;
+      uniform float uWindStrength;
 
       varying vec3 vWorldPos;
       varying float vBladeT;
@@ -43,12 +47,16 @@ export function createGrassMaterial(preset) {
 
         // Extraer posición base de la instancia para onda de viento coherente en el campo
         vec4 instOrigin = modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-        float windWave = sin(uTime * 2.1 + instOrigin.x * 0.28 + instOrigin.z * 0.22);
-        float gust = cos(uTime * 1.15 + instOrigin.x * 0.11 - instOrigin.z * 0.14);
-        float bend = (windWave * 0.08 + gust * 0.04) * aBladeT * aBladeT;
+        float wSpeed = mix(1.9, 5.4, uWindStrength);
+        float wAmp = mix(0.07, 0.34, uWindStrength);
+        float windWave = sin(uTime * wSpeed + instOrigin.x * 0.28 + instOrigin.z * 0.22);
+        float gust = cos(uTime * (wSpeed * 0.55) + instOrigin.x * 0.11 - instOrigin.z * 0.14);
+        float lean = uWindStrength * 0.22;
+        float bend = (windWave * wAmp + gust * (wAmp * 0.5) + lean) * aBladeT * aBladeT;
 
         localPos.x += bend;
         localPos.z += bend * 0.65;
+        localPos.y -= abs(bend) * 0.22;
 
         // Usar normal hacia arriba para iluminación limpia uniforme como el terreno
         vec3 upNormal = vec3(0.0, 1.0, 0.0);
@@ -81,6 +89,8 @@ export function createGrassMaterial(preset) {
       uniform vec3 uTuftDark;
       uniform vec3 uTuftLight;
       uniform float uSnowAmount;
+      uniform float uFogDensity;
+      uniform float uLightning;
 
       float calcRoundedDirectionalShadow() {
         float shadow = 1.0;
@@ -122,9 +132,13 @@ export function createGrassMaterial(preset) {
         vec3 shadedCol = baseCol * shadowMul;
         vec3 color = mix(shadedCol, litCol, shadow);
 
+        color += baseCol * vec3(0.28, 0.34, 0.44) * uLightning;
+
         float dist = length(vWorldPos - cameraPosition);
-        float fog = smoothstep(42.0, 118.0, dist);
-        color = mix(color, uFogColor, fog * 0.85);
+        float fogNear = mix(42.0, 5.0, uFogDensity);
+        float fogFar = mix(118.0, 30.0, uFogDensity);
+        float fog = smoothstep(fogNear, fogFar, dist);
+        color = mix(color, uFogColor, fog * mix(0.85, 0.96, uFogDensity));
 
         gl_FragColor = vec4(color, 1.0);
       }

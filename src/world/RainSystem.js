@@ -49,6 +49,8 @@ export function createRainSystem(seed = 909) {
     uniforms: {
       uTime: { value: 0 },
       uIntensity: { value: 0 },
+      uWind: { value: 0.15 },
+      uSnowMode: { value: 0 },
       uOrigin: { value: new THREE.Vector3() },
       uColor: { value: new THREE.Color(0.84, 0.90, 0.96) },
     },
@@ -58,6 +60,8 @@ export function createRainSystem(seed = 909) {
 
       uniform float uTime;
       uniform float uIntensity;
+      uniform float uWind;
+      uniform float uSnowMode;
       uniform vec3 uOrigin;
 
       varying float vAlpha;
@@ -66,20 +70,29 @@ export function createRainSystem(seed = 909) {
         const float spanXZ = 34.0;
         const float spanY = 22.0;
 
-        // Envolver cada gota dentro de la caja centrada en la cámara
-        vec3 p = position;
-        p.x = mod(p.x - uOrigin.x + uTime * 2.2 + spanXZ * 0.5, spanXZ) - spanXZ * 0.5 + uOrigin.x;
-        p.z = mod(p.z - uOrigin.z + uTime * 1.1 + spanXZ * 0.5, spanXZ) - spanXZ * 0.5 + uOrigin.z;
-        p.y = mod(p.y - uTime * aSpeed - uOrigin.y + spanY * 0.5, spanY) - spanY * 0.5 + uOrigin.y;
+        // Velocidad de caída: lluvia rápida vs copos de nieve más suaves y arremolinados
+        float fallSpeed = mix(aSpeed, aSpeed * 0.24, uSnowMode);
+        float driftX = mix(1.8, 12.5, uWind);
+        float driftZ = mix(0.9, 6.2, uWind);
+        float swirl = sin(uTime * 1.9 + position.y * 0.6 + position.x * 0.3) * 0.9 * uSnowMode;
 
-        // Estirar el vértice superior de cada segmento en diagonal según el viento
-        float streakLen = mix(0.45, 0.82, uIntensity);
-        p += vec3(-0.10, streakLen, -0.05) * aTail;
+        // Envolver cada partícula dentro de la caja centrada en la cámara
+        vec3 p = position;
+        p.x = mod(p.x - uOrigin.x + uTime * driftX + swirl + spanXZ * 0.5, spanXZ) - spanXZ * 0.5 + uOrigin.x;
+        p.z = mod(p.z - uOrigin.z + uTime * driftZ + spanXZ * 0.5, spanXZ) - spanXZ * 0.5 + uOrigin.z;
+        p.y = mod(p.y - uTime * fallSpeed - uOrigin.y + spanY * 0.5, spanY) - spanY * 0.5 + uOrigin.y;
+
+        // Estirar el vértice superior según viento (gotas inclinadas en lluvia, trazos cortos en nieve)
+        float streakY = mix(mix(0.45, 0.92, uIntensity), 0.14, uSnowMode);
+        float tiltX = -mix(0.08, 0.62, uWind) * mix(1.0, 0.35, uSnowMode);
+        float tiltZ = -mix(0.04, 0.32, uWind) * mix(1.0, 0.35, uSnowMode);
+        p += vec3(tiltX, streakY, tiltZ) * aTail;
 
         float dist = length(p - cameraPosition);
         float nearFade = smoothstep(1.2, 3.5, dist);
         float farFade = 1.0 - smoothstep(11.0, 17.0, dist);
-        vAlpha = uIntensity * nearFade * farFade * mix(0.55, 0.14, aTail);
+        float baseOp = mix(mix(0.56, 0.14, aTail), mix(0.88, 0.55, aTail), uSnowMode);
+        vAlpha = uIntensity * nearFade * farFade * baseOp;
 
         gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
       }
@@ -87,11 +100,13 @@ export function createRainSystem(seed = 909) {
     fragmentShader: /* glsl */ `
       precision mediump float;
       uniform vec3 uColor;
+      uniform float uSnowMode;
       varying float vAlpha;
 
       void main() {
         if (vAlpha < 0.01) discard;
-        gl_FragColor = vec4(uColor, vAlpha);
+        vec3 col = mix(uColor, vec3(0.95, 0.98, 1.0), uSnowMode);
+        gl_FragColor = vec4(col, vAlpha);
       }
     `,
   });
@@ -103,12 +118,14 @@ export function createRainSystem(seed = 909) {
 
   return {
     mesh,
-    update(elapsedTime, cameraPos, weather) {
-      const intensity = Math.max(0, Math.min(1, (weather - 0.74) / 0.24));
+    update(elapsedTime, cameraPos, weather, wind = 0.15, snowMode = 0) {
+      const intensity = Math.max(0, Math.min(1, (weather - 0.72) / 0.24));
       mesh.visible = intensity > 0.005;
       if (!mesh.visible) return;
       mat.uniforms.uTime.value = elapsedTime;
       mat.uniforms.uIntensity.value = intensity;
+      mat.uniforms.uWind.value = wind;
+      mat.uniforms.uSnowMode.value = snowMode;
       mat.uniforms.uOrigin.value.copy(cameraPos);
     },
   };

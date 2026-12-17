@@ -26,6 +26,9 @@ export function createTreeCanopyMaterial(preset, colors = null) {
         uTreeMid: { value: mid.clone() },
         uTreeDark: { value: dark.clone() },
         uSnowAmount: { value: 0 },
+        uWindStrength: { value: 0.15 },
+        uFogDensity: { value: 0 },
+        uLightning: { value: 0 },
       },
     ]),
     vertexShader: /* glsl */ `
@@ -38,6 +41,7 @@ export function createTreeCanopyMaterial(preset, colors = null) {
       attribute float aCreviceAO;
 
       uniform float uTime;
+      uniform float uWindStrength;
 
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
@@ -47,10 +51,12 @@ export function createTreeCanopyMaterial(preset, colors = null) {
 
       void main() {
         vec3 pos = position;
-        // Suave brisa veraniega en la copa
-        float swayPhase = uTime * 1.35 + pos.x * 0.28 + pos.z * 0.24;
-        float amp = (0.04 + 0.055 * aHeightFactor);
-        pos.x += sin(swayPhase) * amp;
+        // Brisa veraniega o ráfagas fuertes en la copa
+        float windSpeed = mix(1.25, 3.8, uWindStrength);
+        float swayPhase = uTime * windSpeed + pos.x * 0.28 + pos.z * 0.24;
+        float gust = sin(uTime * (windSpeed * 0.55) - pos.x * 0.08) * 0.5 + 0.5;
+        float amp = mix(0.035, 0.22, uWindStrength) + mix(0.045, 0.28, uWindStrength) * aHeightFactor;
+        pos.x += (sin(swayPhase) + gust * uWindStrength * 0.85) * amp;
         pos.z += cos(swayPhase * 0.8) * amp * 0.7;
 
         vec3 transformedNormal = normalize(normalMatrix * normal);
@@ -85,6 +91,8 @@ export function createTreeCanopyMaterial(preset, colors = null) {
       uniform vec3 uTreeMid;
       uniform vec3 uTreeDark;
       uniform float uSnowAmount;
+      uniform float uFogDensity;
+      uniform float uLightning;
 
       float calcRoundedDirectionalShadow() {
         float shadow = 1.0;
@@ -155,9 +163,13 @@ export function createTreeCanopyMaterial(preset, colors = null) {
           color = mix(color, snowCol, snowCap);
         }
 
+        color += vec3(0.20, 0.26, 0.34) * uLightning;
+
         float dist = length(vWorldPos - cameraPosition);
-        float fog = smoothstep(46.0, 126.0, dist);
-        color = mix(color, uFogColor, fog * 0.85);
+        float fogNear = mix(46.0, 5.0, uFogDensity);
+        float fogFar = mix(126.0, 32.0, uFogDensity);
+        float fog = smoothstep(fogNear, fogFar, dist);
+        color = mix(color, uFogColor, fog * mix(0.85, 0.96, uFogDensity));
 
         gl_FragColor = vec4(color, 1.0);
       }
@@ -180,6 +192,8 @@ export function createTreeTrunkMaterial(preset) {
         uFogColor: { value: preset.fogColor.clone() },
         uTrunkLit: { value: SURFACE_COLORS.trunkLit.clone() },
         uTrunkDark: { value: SURFACE_COLORS.trunkDark.clone() },
+        uFogDensity: { value: 0 },
+        uLightning: { value: 0 },
       },
     ]),
     vertexShader: /* glsl */ `
@@ -215,6 +229,8 @@ export function createTreeTrunkMaterial(preset) {
       uniform vec3 uFogColor;
       uniform vec3 uTrunkLit;
       uniform vec3 uTrunkDark;
+      uniform float uFogDensity;
+      uniform float uLightning;
 
       float calcRoundedDirectionalShadow() {
         float shadow = 1.0;
@@ -246,10 +262,13 @@ export function createTreeTrunkMaterial(preset) {
         float litBand = min(smoothstep(0.12 - w, 0.12 + w, ndotl), shadow);
 
         vec3 color = mix(uTrunkDark, uTrunkLit * uSunColor, litBand);
+        color += vec3(0.20, 0.24, 0.30) * uLightning;
 
         float dist = length(vWorldPos - cameraPosition);
-        float fog = smoothstep(46.0, 126.0, dist);
-        color = mix(color, uFogColor, fog * 0.85);
+        float fogNear = mix(46.0, 5.0, uFogDensity);
+        float fogFar = mix(126.0, 32.0, uFogDensity);
+        float fog = smoothstep(fogNear, fogFar, dist);
+        color = mix(color, uFogColor, fog * mix(0.85, 0.96, uFogDensity));
 
         gl_FragColor = vec4(color, 1.0);
       }

@@ -13,6 +13,8 @@ export function createTerrainMaterial(preset) {
       {
         uTime: { value: 0 },
         uSnowAmount: { value: 0 },
+        uFogDensity: { value: 0 },
+        uLightning: { value: 0 },
         uSunDir: { value: preset.sunDir.clone() },
         uSunColor: { value: preset.sunColor.clone() },
         uShadowTint: { value: preset.shadowTint.clone() },
@@ -52,6 +54,8 @@ export function createTerrainMaterial(preset) {
 
       uniform float uTime;
       uniform float uSnowAmount;
+      uniform float uFogDensity;
+      uniform float uLightning;
       uniform vec3 uSunDir;
       uniform vec3 uSunColor;
       uniform vec3 uShadowTint;
@@ -156,9 +160,14 @@ export function createTerrainMaterial(preset) {
         vec3 shadedCol = baseCol * curShadowTint;
         vec3 color = mix(shadedCol, litCol, lightFactor);
 
+        // Destello de relámpago iluminando brevemente el terreno
+        color += baseCol * vec3(0.32, 0.38, 0.48) * uLightning;
+
         float dist = length(vWorldPos - cameraPosition);
-        float fog = smoothstep(54.0, 155.0, dist);
-        color = mix(color, uFogColor, fog * 0.85);
+        float fogNear = mix(54.0, 6.0, uFogDensity);
+        float fogFar = mix(155.0, 34.0, uFogDensity);
+        float fog = smoothstep(fogNear, fogFar, dist);
+        color = mix(color, uFogColor, fog * mix(0.85, 0.96, uFogDensity));
 
         gl_FragColor = vec4(color, 1.0);
       }

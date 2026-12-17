@@ -65,12 +65,29 @@ function appendWindowAssembly(parts, cx, cy, zFace, w, h, pal, {
   // Respaldo interior de cristal celeste (#BDE1FF) levemente hundido en el muro
   parts.push(box(w - frameT, h - frameT, 0.04, cx, cy, zFace + 0.01, pal.glass));
 
-  // Persiana enrollable semi-bajada en la parte superior del cristal
+  // Persiana enrollable con lamas horizontales en relieve (textura real de persiana)
   if (blindDrop > 0.05) {
+    const bw = w - frameT - 0.02;
     const bh = (h - frameT) * Math.min(0.72, blindDrop);
-    parts.push(box(w - frameT - 0.02, bh, 0.025, cx, cy + (h - frameT) * 0.5 - bh * 0.5, zFace + 0.032, pal.blind));
+    const topY = cy + (h - frameT) * 0.5;
+    const grooveCol = new THREE.Color(pal.blind).multiplyScalar(0.74).getHex();
+    const slatPitch = 0.052;
+    const slatCount = Math.max(4, Math.round(bh / slatPitch));
+    const actualPitch = bh / slatCount;
+
+    // Fondo sombreado entre lamas
+    parts.push(box(bw, bh, 0.022, cx, topY - bh * 0.5, zFace + 0.026, grooveCol));
+    // Lamas horizontales individuales levemente inclinadas
+    for (let s = 0; s < slatCount; s++) {
+      const sy = topY - (s + 0.5) * actualPitch;
+      const slat = new THREE.BoxGeometry(bw - 0.008, actualPitch * 0.68, 0.026);
+      slat.rotateX(0.24);
+      slat.translate(cx, sy, zFace + 0.042);
+      parts.push(colorizeGeometry(slat, pal.blind));
+      slat.dispose();
+    }
     // Varilla inferior de la persiana
-    parts.push(box(w - frameT - 0.01, 0.03, 0.038, cx, cy + (h - frameT) * 0.5 - bh, zFace + 0.04, pal.wood));
+    parts.push(box(bw + 0.01, 0.03, 0.04, cx, topY - bh, zFace + 0.046, pal.wood));
   }
 
   // Marco perimetral completo (solapa el estuco por los 4 lados -> cero rendijas)
@@ -83,16 +100,30 @@ function appendWindowAssembly(parts, cx, cy, zFace, w, h, pal, {
   parts.push(box(0.036, h - frameT, 0.04, cx, cy, zFace + 0.042, pal.frame));
   parts.push(box(w - frameT, 0.036, 0.04, cx, cy - 0.02, zFace + 0.042, pal.frame));
 
-  // Postigos/persianas verdes laterales con lamas
+  // Postigos/persianas verdes laterales con marco rehundido y 8 lamas horizontales inclinadas
   if (withShutters) {
-    const sw = w * 0.44;
+    const sw = w * 0.46;
+    const sh = h + 0.02;
+    const shutterDark = new THREE.Color(pal.shutter).multiplyScalar(0.68).getHex();
+    const slatCount = 8;
+
     for (const side of [-1, 1]) {
       const sx = cx + side * (w * 0.5 + sw * 0.5 + 0.035);
-      parts.push(box(sw, h + 0.02, 0.045, sx, cy, zFace + 0.045, pal.shutter));
-      // 4 lamas horizontales en relieve
-      for (let l = 0; l < 4; l++) {
-        const ly = cy - h * 0.34 + (l / 3) * (h * 0.68);
-        parts.push(box(sw * 0.78, 0.035, 0.02, sx, ly, zFace + 0.072, pal.woodDark));
+      // Fondo oscuro interior del postigo para marcar las líneas entre lamas
+      parts.push(box(sw - 0.07, sh - 0.09, 0.032, sx, cy, zFace + 0.038, shutterDark));
+      // Marco perimetral del postigo (4 listones)
+      parts.push(box(sw, 0.055, 0.052, sx, cy + sh * 0.5 - 0.027, zFace + 0.048, pal.shutter));
+      parts.push(box(sw, 0.055, 0.052, sx, cy - sh * 0.5 + 0.027, zFace + 0.048, pal.shutter));
+      parts.push(box(0.05, sh, 0.052, sx - sw * 0.5 + 0.025, cy, zFace + 0.048, pal.shutter));
+      parts.push(box(0.05, sh, 0.052, sx + sw * 0.5 - 0.025, cy, zFace + 0.048, pal.shutter));
+      // 8 lamas horizontales inclinadas en relieve
+      for (let l = 0; l < slatCount; l++) {
+        const ly = cy - sh * 0.40 + (l / (slatCount - 1)) * (sh * 0.80);
+        const slat = new THREE.BoxGeometry(sw - 0.09, 0.052, 0.038);
+        slat.rotateX(0.28);
+        slat.translate(sx, ly, zFace + 0.058);
+        parts.push(colorizeGeometry(slat, pal.shutter));
+        slat.dispose();
       }
     }
   }

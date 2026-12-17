@@ -544,20 +544,40 @@ function addFramedWindow(
   const r1 = rand ? rand() : 0.35;
   const r2 = rand ? rand() : 0.65;
 
+  // Helper para persiana con lamas horizontales en relieve (textura real de persiana)
+  const addSlattedBlind = (bx, topY, bw, dropH) => {
+    const grooveCol = new THREE.Color(blindCol).multiplyScalar(0.76).getHex();
+    const slatPitch = 0.055;
+    const slatCount = Math.max(3, Math.round(dropH / slatPitch));
+    const actualPitch = dropH / slatCount;
+
+    // Fondo ligeramente más oscuro entre lamas para marcar las líneas horizontales
+    winParts.push(makeBox(bw, dropH, 0.024, bx, topY - dropH * 0.5, 0.036, grooveCol));
+
+    // Lamas horizontales individuales levemente inclinadas que atrapan la luz y sombra
+    for (let s = 0; s < slatCount; s++) {
+      const sy = topY - (s + 0.5) * actualPitch;
+      winParts.push(makeBox(bw - 0.006, actualPitch * 0.68, 0.028, bx, sy, 0.054, blindCol, 0.24, 0, 0));
+    }
+
+    // Remate inferior (varilla de peso de la persiana)
+    winParts.push(makeBox(bw + 0.01, 0.028, 0.042, bx, topY - dropH, 0.058, grooveCol));
+  };
+
   if (split) {
     winParts.push(makeBox(ft * 0.72, innerH, fd * 0.92, 0, 0, fd * 0.46 - 0.02, frameCol));
 
     const paneW = innerW * 0.5 - ft * 0.32;
-    const dropL = innerH * (0.18 + r1 * 0.24);
-    const dropR = innerH * (0.24 + r2 * 0.26);
+    const dropL = innerH * (0.22 + r1 * 0.26);
+    const dropR = innerH * (0.26 + r2 * 0.28);
 
-    // Persiana hoja izquierda (sobresale delante del cristal para proyectar sombra)
-    winParts.push(makeBox(paneW, dropL, 0.045, -innerW * 0.25 - ft * 0.16, innerH * 0.5 - dropL * 0.5, 0.055, blindCol));
-    // Persiana hoja derecha a distinta altura
-    winParts.push(makeBox(paneW, dropR, 0.045,  innerW * 0.25 + ft * 0.16, innerH * 0.5 - dropR * 0.5, 0.055, blindCol));
+    // Persiana hoja izquierda con lamas horizontales
+    addSlattedBlind(-innerW * 0.25 - ft * 0.16, innerH * 0.5, paneW, dropL);
+    // Persiana hoja derecha a distinta altura con lamas horizontales
+    addSlattedBlind(innerW * 0.25 + ft * 0.16, innerH * 0.5, paneW, dropR);
   } else {
-    const drop = innerH * (0.22 + r1 * 0.22);
-    winParts.push(makeBox(innerW, drop, 0.045, 0, innerH * 0.5 - drop * 0.5, 0.055, blindCol));
+    const drop = innerH * (0.24 + r1 * 0.24);
+    addSlattedBlind(0, innerH * 0.5, innerW, drop);
   }
 
   const win = mergeGeometries(winParts, false);

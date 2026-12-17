@@ -6,7 +6,7 @@ export const PRESET_PLACES = [
     name: 'Villa San Pedro, Pucón',
     lat: -39.2689,
     lon: -71.7853,
-    radius: 175,
+    radius: 260,
     desc: 'Valle precordillerano entre Pucón y Huife, La Araucanía',
   },
   {
@@ -14,7 +14,7 @@ export const PRESET_PLACES = [
     name: 'Pucón Centro (Plaza)',
     lat: -39.2768,
     lon: -71.9772,
-    radius: 175,
+    radius: 220,
     desc: 'Centro urbano junto al Lago Villarrica',
   },
   {

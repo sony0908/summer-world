@@ -225,7 +225,33 @@ export class RealMapWorld {
     const rand = mulberry32(seed);
     const noise = new SeededNoise(seed);
 
-    const { texture, isOnRoadOrWater } = buildRoadAndWaterMask(osm.roads, osm.waterways, MAP_WORLD_SIZE);
+    // Si Overpass devolvió vacío (rate-limit o sector rural sin calles mapeadas), trazar camino principal de paso por el valle
+    const roads = osm.roads.length > 0 ? osm.roads : [
+      {
+        pts: [
+          { x: -155, z: 24 },
+          { x: -90, z: 12 },
+          { x: -20, z: -4 },
+          { x: 55, z: -14 },
+          { x: 155, z: -26 },
+        ],
+        width: 7.4,
+        type: 'secondary',
+        name: 'Camino Pucón - Huife',
+      },
+      {
+        pts: [
+          { x: -12, z: -2 },
+          { x: -4, z: 48 },
+          { x: 14, z: 110 },
+        ],
+        width: 5.0,
+        type: 'residential',
+        name: 'Acceso Villa San Pedro',
+      },
+    ];
+
+    const { texture, isOnRoadOrWater } = buildRoadAndWaterMask(roads, osm.waterways, MAP_WORLD_SIZE);
     this.maskTexture = texture;
     this.terrainMaterial = createMapTerrainMaterial(this.preset, texture, MAP_WORLD_SIZE);
 
@@ -241,34 +267,40 @@ export class RealMapWorld {
 
     // 2) Preparar lista de edificios reales OSM (+ enriquecimiento suave a borde de calle si hay muy pocos mapeados)
     const buildings = [...osm.buildings];
-    if (buildings.length < 8 && osm.roads.length > 0) {
-      for (const road of osm.roads) {
-        for (let i = 0; i < road.pts.length - 1 && buildings.length < 22; i++) {
+    if (buildings.length < 12 && roads.length > 0) {
+      for (const road of roads) {
+        for (let i = 0; i < road.pts.length - 1 && buildings.length < 24; i++) {
           const a = road.pts[i];
           const b = road.pts[i + 1];
           const segLen = Math.hypot(b.x - a.x, b.z - a.z);
-          if (segLen < 14) continue;
+          if (segLen < 12) continue;
           const angle = Math.atan2(b.z - a.z, b.x - a.x);
           const nx = -Math.sin(angle);
           const nz = Math.cos(angle);
-          const side = rand() > 0.5 ? 1 : -1;
-          const distFromRoad = road.width * 0.5 + 8.5 + rand() * 5.0;
-          const mx = (a.x + b.x) * 0.5 + nx * side * distFromRoad;
-          const mz = (a.z + b.z) * 0.5 + nz * side * distFromRoad;
-          if (Math.hypot(mx, mz) > 130) continue;
-          if (isOnRoadOrWater(mx, mz, 5.5)) continue;
-          if (occupied.some((o) => Math.hypot(o.x - mx, o.z - mz) < 16)) continue;
+          const stepsOnSeg = Math.min(3, Math.max(1, Math.floor(segLen / 28)));
+          for (let st = 0; st < stepsOnSeg && buildings.length < 24; st++) {
+            const frac = (st + 0.5) / stepsOnSeg;
+            const bx0 = a.x + (b.x - a.x) * frac;
+            const bz0 = a.z + (b.z - a.z) * frac;
+            const side = (i + st) % 2 === 0 ? 1 : -1;
+            const distFromRoad = road.width * 0.5 + 8.5 + rand() * 5.0;
+            const mx = bx0 + nx * side * distFromRoad;
+            const mz = bz0 + nz * side * distFromRoad;
+            if (Math.hypot(mx, mz) > 130) continue;
+            if (isOnRoadOrWater(mx, mz, 5.2)) continue;
+            if (occupied.some((o) => Math.hypot(o.x - mx, o.z - mz) < 15)) continue;
 
-          buildings.push({
-            cx: mx,
-            cz: mz,
-            width: 5.5 + rand() * 3.2,
-            depth: 4.5 + rand() * 2.5,
-            angle: -angle + (side > 0 ? Math.PI : 0),
-            levels: rand() > 0.65 ? 2 : 1,
-            kind: 'house',
-          });
-          occupied.push({ x: mx, z: mz, r: 8.5 });
+            buildings.push({
+              cx: mx,
+              cz: mz,
+              width: 5.5 + rand() * 3.2,
+              depth: 4.5 + rand() * 2.5,
+              angle: -angle + (side > 0 ? Math.PI : 0),
+              levels: rand() > 0.65 ? 2 : 1,
+              kind: 'house',
+            });
+            occupied.push({ x: mx, z: mz, r: 8.5 });
+          }
         }
       }
     }
@@ -342,8 +374,8 @@ export class RealMapWorld {
 
     // 4) Faroles y bancas a lo largo de las calles principales
     let propsPlaced = 0;
-    for (const road of osm.roads) {
-      for (let i = 0; i < road.pts.length - 1 && propsPlaced < 18; i += 2) {
+    for (const road of roads) {
+      for (let i = 0; i < road.pts.length - 1 && propsPlaced < 18; i++) {
         const a = road.pts[i];
         const b = road.pts[i + 1];
         if (Math.hypot(a.x, a.z) > 105) continue;
@@ -390,7 +422,7 @@ export class RealMapWorld {
 
     let pineCount = 0;
     let treeCount = 0;
-    const totalAttempts = 190;
+    const totalAttempts = 210;
 
     for (let i = 0; i < totalAttempts && (pineCount + treeCount) < 88; i++) {
       const ang = rand() * Math.PI * 2;
@@ -414,7 +446,7 @@ export class RealMapWorld {
         pineTrunks.push(p.trunkGeometry);
         pineCount++;
       } else {
-        const t = buildSingleTreeArchetype(i % 5, seed + i * 31);
+        const t = buildSingleTreeArchetype(i % 5, seed + i * 31, noise);
         t.canopyGeometry.scale(scale, scale, scale);
         t.canopyGeometry.translate(x, y - 0.15, z);
         t.trunkGeometry.scale(scale, scale, scale);
@@ -426,28 +458,39 @@ export class RealMapWorld {
       treeFootprints.push({ x, z, r: 2.6 * scale });
     }
 
+    const safeMerge = (geos) => {
+      const normalized = geos.map((g) => (g.index ? g.toNonIndexed() : g));
+      const merged = mergeGeometries(normalized, false);
+      geos.forEach((g) => g.dispose());
+      normalized.forEach((g) => { if (!geos.includes(g)) g.dispose(); });
+      return merged;
+    };
+
     if (pineCanopies.length > 0) {
-      const mergedPineC = mergeGeometries(pineCanopies, false);
-      pineCanopies.forEach((g) => g.dispose());
-      const pineMesh = new THREE.Mesh(mergedPineC, this.pineCanopyMaterial);
-      pineMesh.castShadow = pineMesh.receiveShadow = true;
-      this.group.add(pineMesh);
+      const mergedPineC = safeMerge(pineCanopies);
+      if (mergedPineC) {
+        const pineMesh = new THREE.Mesh(mergedPineC, this.pineCanopyMaterial);
+        pineMesh.castShadow = pineMesh.receiveShadow = true;
+        this.group.add(pineMesh);
+      }
     }
     if (treeCanopies.length > 0) {
-      const mergedTreeC = mergeGeometries(treeCanopies, false);
-      treeCanopies.forEach((g) => g.dispose());
-      const treeMesh = new THREE.Mesh(mergedTreeC, this.treeCanopyMaterial);
-      treeMesh.castShadow = treeMesh.receiveShadow = true;
-      this.group.add(treeMesh);
+      const mergedTreeC = safeMerge(treeCanopies);
+      if (mergedTreeC) {
+        const treeMesh = new THREE.Mesh(mergedTreeC, this.treeCanopyMaterial);
+        treeMesh.castShadow = treeMesh.receiveShadow = true;
+        this.group.add(treeMesh);
+      }
     }
     const allTrunks = [...pineTrunks, ...treeTrunks];
     if (allTrunks.length > 0) {
-      const mergedTrunks = mergeGeometries(allTrunks, false);
-      allTrunks.forEach((g) => g.dispose());
-      const trunkMesh = new THREE.Mesh(mergedTrunks, this.treeTrunkMaterial);
-      trunkMesh.castShadow = trunkMesh.receiveShadow = true;
-      this.group.add(trunkMesh);
-      colliderPieces.push(mergedTrunks);
+      const mergedTrunks = safeMerge(allTrunks);
+      if (mergedTrunks) {
+        const trunkMesh = new THREE.Mesh(mergedTrunks, this.treeTrunkMaterial);
+        trunkMesh.castShadow = trunkMesh.receiveShadow = true;
+        this.group.add(trunkMesh);
+        colliderPieces.push(mergedTrunks);
+      }
     }
 
     // 6) Arbustos Voronoi y pasto instanciado (respetando calles)
@@ -491,7 +534,7 @@ export class RealMapWorld {
     let spawnX = 0;
     let spawnZ = 0;
     let bestDist = Infinity;
-    for (const r of osm.roads) {
+    for (const r of roads) {
       for (const p of r.pts) {
         const d = Math.hypot(p.x, p.z);
         if (d < bestDist && d < 65) {
@@ -504,7 +547,7 @@ export class RealMapWorld {
     this.spawnPoint.set(spawnX, getHeight(spawnX, spawnZ) + 0.1, spawnZ);
     this.stats = {
       buildings: placedBuildings,
-      roads: osm.roads.length,
+      roads: roads.length,
       trees: treeCount,
       pines: pineCount,
     };

@@ -190,28 +190,33 @@ const placeModal = document.getElementById('info-modal');
 const inpLat = document.getElementById('inp-lat');
 const inpLon = document.getElementById('inp-lon');
 
-async function loadRealPlace(name, lat, lon, radius = 175) {
+async function loadRealPlace(name, lat, lon, radius = 260) {
   placeNameEl.textContent = name;
   placeStatusEl.textContent = 'Escaneando relieve satelital y OpenStreetMap…';
   inpLat.value = lat.toFixed(4);
   inpLon.value = lon.toFixed(4);
 
-  const [elev, osm] = await Promise.all([
-    fetchElevationSampler(lat, lon, MAP_WORLD_SIZE),
-    fetchOSMFeatures(lat, lon, radius),
-  ]);
+  try {
+    const [elev, osm] = await Promise.all([
+      fetchElevationSampler(lat, lon, MAP_WORLD_SIZE),
+      fetchOSMFeatures(lat, lon, radius),
+    ]);
 
-  const seed = Math.abs(Math.round(lat * 10000 + lon * 10000)) || 3926;
-  world.buildFromGeoData({ getHeight: elev.getHeight, osm, seed });
-  world.setSnowAmount(isSnowy ? 1 : 0);
-  world.setFogDensity(currentFog);
-  world.setWindStrength(currentWind);
-  lowMistSystem.rebuildHeights(world.getHeight);
-  controller.reset(world.getSpawnPoint());
+    const seed = Math.abs(Math.round(lat * 10000 + lon * 10000)) || 3926;
+    world.buildFromGeoData({ getHeight: elev.getHeight, osm, seed });
+    world.setSnowAmount(isSnowy ? 1 : 0);
+    world.setFogDensity(currentFog);
+    world.setWindStrength(currentWind);
+    lowMistSystem.rebuildHeights(world.getHeight);
+    controller.reset(world.getSpawnPoint());
 
-  const s = world.stats;
-  placeStatusEl.textContent =
-    `${s.buildings} casas · ${s.roads} calles · ${s.pines + s.trees} árboles · ${elev.centerElevationM} msnm`;
+    const s = world.stats;
+    placeStatusEl.textContent =
+      `${s.buildings} casas · ${s.roads} calles · ${s.pines + s.trees} árboles · ${elev.centerElevationM} msnm`;
+  } catch (err) {
+    console.error('Error construyendo mapa real:', err);
+    placeStatusEl.textContent = `Error al generar: ${err.message || err}`;
+  }
 }
 
 // Poblar lugares sugeridos en el modal

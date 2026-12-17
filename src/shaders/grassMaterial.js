@@ -21,6 +21,7 @@ export function createGrassMaterial(preset) {
         uGrassBase: { value: SURFACE_COLORS.grassBase.clone() },
         uTuftDark: { value: SURFACE_COLORS.grassTuftDark.clone() },
         uTuftLight: { value: SURFACE_COLORS.grassTuftLight.clone() },
+        uSnowAmount: { value: 0 },
       },
     ]),
     vertexShader: /* glsl */ `
@@ -79,6 +80,7 @@ export function createGrassMaterial(preset) {
       uniform vec3 uGrassBase;
       uniform vec3 uTuftDark;
       uniform vec3 uTuftLight;
+      uniform float uSnowAmount;
 
       float calcRoundedDirectionalShadow() {
         float shadow = 1.0;
@@ -106,9 +108,18 @@ export function createGrassMaterial(preset) {
         vec3 tipCol = mix(uTuftDark, uTuftLight, vTone);
         vec3 baseCol = mix(uGrassBase, tipCol, smoothstep(0.05, 0.55, vBladeT));
 
+        // En modo nieve el pasto se escarcha y se integra limpiamente con las colinas nevadas
+        if (uSnowAmount > 0.001) {
+          vec3 snowBase = vec3(0.91, 0.95, 0.99);
+          vec3 snowTip  = mix(vec3(0.82, 0.89, 0.96), vec3(0.96, 0.98, 1.00), vTone);
+          vec3 winterBase = mix(snowBase, snowTip, smoothstep(0.05, 0.60, vBladeT));
+          baseCol = mix(baseCol, winterBase, uSnowAmount * 0.88);
+        }
+
         float shadow = calcRoundedDirectionalShadow();
-        vec3 litCol = baseCol * uSunColor * 1.02;
-        vec3 shadedCol = baseCol * uShadowTint;
+        vec3 litCol = baseCol * mix(uSunColor, vec3(1.0), uSnowAmount * 0.35) * 1.02;
+        vec3 shadowMul = mix(uShadowTint, vec3(0.68, 0.78, 0.90), uSnowAmount);
+        vec3 shadedCol = baseCol * shadowMul;
         vec3 color = mix(shadedCol, litCol, shadow);
 
         float dist = length(vWorldPos - cameraPosition);

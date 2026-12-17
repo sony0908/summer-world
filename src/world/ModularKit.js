@@ -579,7 +579,55 @@ export function buildRoofPyramid(spanCols = 1, depthRows = 1, palette = DEFAULT_
   const d = depthRows * U + T + EAVE * 2.0;
 
   // Margen inferior continuo de madera bajo el alero
-  parts.push(box(w - 0.06, 0.12 + OVERLAP, d - 0.06, 0, 0.04, 0, pal.roofTrim));
+  parts.push(box(w - 0.06, 0.12 + OVERLAP, d - 0.06, 0, 0.04, 0, pal.roofUnder || pal.roofTrim));
+
+  if (roofStyle === 'snowy') {
+    const snowCol = pal.snow || 0xf0f6fc;
+    const snowShade = pal.snowShade || 0xd5e4f4;
+    const slateCol = pal.roofSlate || 0x526174;
+    const steepH = peakHeight + 0.25;
+
+    // Base de pizarra oscura asomando levemente por el alero
+    const basePyr = new THREE.ConeGeometry(Math.SQRT1_2, steepH, 4, 1);
+    basePyr.rotateY(Math.PI * 0.25);
+    basePyr.scale(w, 1, d);
+    basePyr.translate(0, steepH * 0.5 + 0.07, 0);
+    parts.push(colorizeGeometry(basePyr, slateCol));
+    basePyr.dispose();
+
+    // Grueso manto de nieve piramidal cubriendo las 4 aguas
+    const snowPyr = new THREE.ConeGeometry(Math.SQRT1_2, steepH + 0.08, 4, 1);
+    snowPyr.rotateY(Math.PI * 0.25);
+    snowPyr.scale(w + 0.06, 1, d + 0.06);
+    snowPyr.translate(0, (steepH + 0.08) * 0.5 + 0.16, 0);
+    parts.push(colorizeGeometry(snowPyr, snowCol));
+    snowPyr.dispose();
+
+    // 4 bordes redondeados de nieve colgando en los 4 aleros
+    for (const sz of [-1, 1]) {
+      const driftZ = new THREE.CylinderGeometry(0.09, 0.09, w + 0.08, 8);
+      driftZ.rotateZ(Math.PI * 0.5);
+      driftZ.translate(0, 0.14, sz * (d * 0.5 + 0.02));
+      parts.push(colorizeGeometry(driftZ, snowShade));
+      driftZ.dispose();
+    }
+    for (const sx of [-1, 1]) {
+      const driftX = new THREE.CylinderGeometry(0.09, 0.09, d + 0.08, 8);
+      driftX.rotateX(Math.PI * 0.5);
+      driftX.translate(sx * (w * 0.5 + 0.02), 0.14, 0);
+      parts.push(colorizeGeometry(driftX, snowShade));
+      driftX.dispose();
+    }
+
+    // Copete de nieve redondeado en la cúspide
+    const cap = new THREE.IcosahedronGeometry(0.18, 1);
+    cap.scale(1.1, 0.85, 1.1);
+    cap.translate(0, steepH + 0.22, 0);
+    parts.push(colorizeGeometry(cap, snowCol));
+    cap.dispose();
+
+    return mergeParts(parts);
+  }
 
   // Pirámide base
   const pyr = new THREE.ConeGeometry(Math.SQRT1_2, peakHeight, 4, 1);

@@ -20,6 +20,7 @@ export function createBushMaterial(preset) {
         uBushLit: { value: SURFACE_COLORS.bushLit.clone() },
         uBushMid: { value: SURFACE_COLORS.bushMid.clone() },
         uBushDark: { value: SURFACE_COLORS.bushDark.clone() },
+        uSnowAmount: { value: 0 },
       },
     ]),
     vertexShader: /* glsl */ `
@@ -77,6 +78,7 @@ export function createBushMaterial(preset) {
       uniform vec3 uBushLit;
       uniform vec3 uBushMid;
       uniform vec3 uBushDark;
+      uniform float uSnowAmount;
 
       float calcRoundedDirectionalShadow() {
         float shadow = 1.0;
@@ -132,6 +134,21 @@ export function createBushMaterial(preset) {
 
         vec3 color = mix(darkCol, midCol, midBand);
         color = mix(color, litCol, litBand);
+
+        // Nieve cel-shaded limpia sobre las crestas superiores de los arbustos
+        if (uSnowAmount > 0.001) {
+          float snowSignal = N.y * 0.84 + vHeightFactor * 0.22;
+          float sw = max(fwidth(snowSignal), 0.012);
+          float snowThresh = mix(0.95, 0.36, uSnowAmount);
+          float snowCap = smoothstep(snowThresh - sw, snowThresh + sw, snowSignal) * uSnowAmount;
+
+          vec3 snowLit = vec3(0.95, 0.97, 1.00) * mix(vec3(1.0), uSunColor, 0.32);
+          vec3 snowMid = vec3(0.84, 0.90, 0.96);
+          vec3 snowDark = vec3(0.69, 0.79, 0.90);
+          vec3 snowCol = mix(snowDark, snowMid, midBand);
+          snowCol = mix(snowCol, snowLit, litBand);
+          color = mix(color, snowCol, snowCap);
+        }
 
         float dist = length(vWorldPos - cameraPosition);
         float fog = smoothstep(46.0, 126.0, dist);

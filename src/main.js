@@ -117,6 +117,14 @@ function togglePaperFilter() {
   paperBtn.classList.toggle('active', active);
 }
 
+let isSnowy = false;
+const snowBtn = document.getElementById('btn-snow');
+function toggleSnowMode() {
+  isSnowy = !isSnowy;
+  world.setSnowAmount(isSnowy ? 1 : 0);
+  if (snowBtn) snowBtn.classList.toggle('active', isSnowy);
+}
+
 regenerateWorld(currentSeed);
 
 // =========================================================================
@@ -127,6 +135,8 @@ window.addEventListener('keydown', (e) => {
     regenerateWorld(Math.floor(1000 + Math.random() * 8999));
   } else if (e.code === 'KeyL' && !e.repeat) {
     cycleLightingPreset();
+  } else if (e.code === 'KeyN' && !e.repeat) {
+    toggleSnowMode();
   } else if (e.code === 'KeyP' && !e.repeat) {
     togglePaperFilter();
   }
@@ -136,6 +146,7 @@ document.getElementById('btn-seed').addEventListener('click', () => {
   regenerateWorld(Math.floor(1000 + Math.random() * 8999));
 });
 document.getElementById('btn-sun').addEventListener('click', cycleLightingPreset);
+if (snowBtn) snowBtn.addEventListener('click', toggleSnowMode);
 document.getElementById('btn-lock').addEventListener('click', () => controller.togglePointerLock());
 paperBtn.addEventListener('click', togglePaperFilter);
 

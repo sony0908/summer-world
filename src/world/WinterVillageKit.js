@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { colorizeGeometry } from '../shaders/celPropMaterial.js';
-import { KIT_SPEC } from './ModularKit.js';
+import { KIT_SPEC, buildRoofPyramid } from './ModularKit.js';
 
 /**
  * Paleta arquitectónica extraída de Midnight_Village_V2.jpeg:
@@ -564,8 +564,9 @@ export function buildWinterPiecesShowcase() {
     place(buildWaterwheel(pal, 1.25), 3.6, 1.3, -0.2),
     place(buildWallLantern(pal), 6.0, 1.6, -0.2),
 
-    // Fila trasera: Techo alpino nevado a dos aguas con hastiales entramados
-    place(buildRoofSnowyGable(2, 2, pal), 0.0, 0.2, -5.2),
+    // Fila trasera: Techo alpino nevado a dos aguas + Techo piramidal nevado a 4 aguas
+    place(buildRoofSnowyGable(2, 2, pal), -2.8, 0.2, -5.2),
+    place(buildRoofPyramid(1, 1, pal, { roofStyle: 'snowy', peakHeight: 1.75 }), 3.2, 0.2, -5.2),
   ];
 
   return mergeParts(items);

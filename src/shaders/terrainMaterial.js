@@ -12,6 +12,7 @@ export function createTerrainMaterial(preset) {
       THREE.UniformsLib.lights,
       {
         uTime: { value: 0 },
+        uSnowAmount: { value: 0 },
         uSunDir: { value: preset.sunDir.clone() },
         uSunColor: { value: preset.sunColor.clone() },
         uShadowTint: { value: preset.shadowTint.clone() },
@@ -50,6 +51,7 @@ export function createTerrainMaterial(preset) {
       varying vec3 vWorldNormal;
 
       uniform float uTime;
+      uniform float uSnowAmount;
       uniform vec3 uSunDir;
       uniform vec3 uSunColor;
       uniform vec3 uShadowTint;
@@ -133,12 +135,25 @@ export function createTerrainMaterial(preset) {
         vec3 beachCol = mix(wetSand, uSandClean, smoothstep(0.06 + tideHigh * 0.4, 0.44 + tideHigh * 0.8, vWorldPos.y));
         vec3 baseCol = mix(grassCol, beachCol, sandMask);
 
+        // Modo nieve: cubre colinas y pasto con manto limpio de nieve gouache (dejando orilla húmeda)
+        if (uSnowAmount > 0.001) {
+          vec3 snowBright = vec3(0.93, 0.96, 0.99);
+          vec3 snowSoft   = vec3(0.87, 0.92, 0.97);
+          vec3 snowCol = mix(snowSoft, snowBright, smoothstep(0.35, 0.75, broadTone));
+          float shoreDry = smoothstep(0.18, 0.72, vWorldPos.y);
+          float cliffExpose = 1.0 - smoothstep(0.24, 0.36, slope);
+          float snowMask = uSnowAmount * shoreDry * mix(0.45, 1.0, cliffExpose);
+          baseCol = mix(baseCol, snowCol, snowMask);
+        }
+
         float ndotl = dot(N, uSunDir);
         float shadow = calcRoundedDirectionalShadow();
         float lightFactor = smoothstep(0.04, 0.18, ndotl) * shadow;
 
         vec3 litCol = baseCol * uSunColor * 1.02;
-        vec3 shadedCol = baseCol * uShadowTint;
+        vec3 snowShadowTint = vec3(0.68, 0.78, 0.90);
+        vec3 curShadowTint = mix(uShadowTint, snowShadowTint, uSnowAmount * 0.85);
+        vec3 shadedCol = baseCol * curShadowTint;
         vec3 color = mix(shadedCol, litCol, lightFactor);
 
         float dist = length(vWorldPos - cameraPosition);

@@ -138,6 +138,18 @@ pedestal.position.y = -0.35;
 pedestal.receiveShadow = true;
 scene.add(pedestal);
 
+let isSnowy = false;
+function setPedestalSnow(snowy) {
+  const colAttr = pedestalGeo.attributes.color;
+  const r = snowy ? 0.91 : SURFACE_COLORS.grassBase.r;
+  const g = snowy ? 0.95 : SURFACE_COLORS.grassBase.g;
+  const b = snowy ? 0.99 : SURFACE_COLORS.grassBase.b;
+  for (let i = 0; i < colAttr.count; i++) {
+    colAttr.setXYZ(i, r, g, b);
+  }
+  colAttr.needsUpdate = true;
+}
+
 // =========================================================================
 // 3. HELPERS COMPARTIDOS
 // =========================================================================
@@ -699,7 +711,7 @@ const CATALOG_ITEMS = [
       const lamp = makePropMesh(buildStreetLampGeometry(), seed + 1, 26);
       lamp.position.set(-1.3, 0, 0);
 
-      const bench = makePropMesh(buildWoodenBenchGeometry(), seed + 2, 26);
+      const bench = makePropMesh(buildWoodenBenchGeometry({ snowy: isSnowy }), seed + 2, 26);
       bench.position.set(1.1, 0, 0.3);
       bench.rotation.y = -0.35;
 
@@ -955,8 +967,24 @@ function togglePaperFilter() {
   paperBtn.classList.toggle('active', active);
 }
 
+const snowBtn = document.getElementById('btn-snow');
+function toggleSnowMode() {
+  isSnowy = !isSnowy;
+  const v = isSnowy ? 1 : 0;
+  treeCanopyMat.uniforms.uSnowAmount.value = v;
+  pineCanopyMat.uniforms.uSnowAmount.value = v;
+  bushMat.uniforms.uSnowAmount.value = v;
+  grassMat.uniforms.uSnowAmount.value = v;
+  setPedestalSnow(isSnowy);
+  if (snowBtn) snowBtn.classList.toggle('active', isSnowy);
+  if (currentAssetId === 'props') {
+    showAsset('props', false);
+  }
+}
+
 document.getElementById('btn-seed').addEventListener('click', randomizeSeed);
 document.getElementById('btn-sun').addEventListener('click', cycleLighting);
+if (snowBtn) snowBtn.addEventListener('click', toggleSnowMode);
 paperBtn.addEventListener('click', togglePaperFilter);
 
 const spinBtn = document.getElementById('btn-spin');
@@ -969,6 +997,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyE' && !e.repeat) applyStructureRotation(currentRotationDeg + 90, true);
   if (e.code === 'KeyR' && !e.repeat) randomizeSeed();
   if (e.code === 'KeyL' && !e.repeat) cycleLighting();
+  if (e.code === 'KeyN' && !e.repeat) toggleSnowMode();
   if (e.code === 'KeyP' && !e.repeat) togglePaperFilter();
 });
 

@@ -233,7 +233,7 @@ export function assembleModularBuilding(blueprint, seed = 1042) {
     } else if (blk.roof === 'pyramid') {
       const rp = buildRoofPyramid(blk.cols, blk.rows, pal, {
         peakHeight: blk.peakHeight ?? 1.75,
-        roofStyle: blkRoofStyle === 'snowy' ? 'tiles' : blkRoofStyle,
+        roofStyle: blkRoofStyle,
       });
       parts.push(placeGeo(rp, bx, roofY, bz));
     } else if (blk.roof === 'zinc') {

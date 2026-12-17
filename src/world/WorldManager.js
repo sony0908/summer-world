@@ -155,6 +155,14 @@ export class WorldManager {
     applyTreePresets(this.treeCanopyMaterial, this.treeTrunkMaterial, preset);
   }
 
+  setSnowAmount(amount) {
+    const v = THREE.MathUtils.clamp(amount, 0, 1);
+    this.terrainMaterial.uniforms.uSnowAmount.value = v;
+    this.treeCanopyMaterial.uniforms.uSnowAmount.value = v;
+    this.bushMaterial.uniforms.uSnowAmount.value = v;
+    this.grassMaterial.uniforms.uSnowAmount.value = v;
+  }
+
   disposeMeshes() {
     for (const key of [
       'terrainMesh',

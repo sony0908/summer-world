@@ -46,13 +46,15 @@ export function buildStreetLampGeometry() {
 }
 
 /**
- * Banca de madera veraniega para plazas o miradores en las colinas.
+ * Banca de madera veraniega o nevada (con cojines de nieve esculpidos sobre asiento y respaldo).
  */
-export function buildWoodenBenchGeometry() {
+export function buildWoodenBenchGeometry({ snowy = false } = {}) {
   const parts = [];
   const wood = 0xb5885c;
   const woodDark = 0x976e47;
   const legCol = 0x56605c;
+  const snowCol = 0xf0f6fc;
+  const snowShade = 0xd6e5f4;
 
   const makeBox = (w, h, d, x, y, z, col, rx = 0) => {
     const g = new THREE.BoxGeometry(w, h, d);
@@ -75,6 +77,30 @@ export function buildWoodenBenchGeometry() {
     parts.push(makeBox(0.08, 0.46, 0.08, sx, 0.23, 0.13, legCol));
     parts.push(makeBox(0.08, 0.96, 0.08, sx, 0.48, -0.24, legCol));
     parts.push(makeBox(0.08, 0.08, 0.44, sx, 0.42, -0.05, legCol));
+  }
+
+  // Cojines de nieve esculpidos sobre asiento y respaldo
+  if (snowy) {
+    parts.push(makeBox(1.82, 0.065, 0.34, 0, 0.555, 0.02, snowCol));
+    const frontDrift = new THREE.CylinderGeometry(0.036, 0.036, 1.82, 8);
+    frontDrift.rotateZ(Math.PI * 0.5);
+    frontDrift.translate(0, 0.55, 0.185);
+    parts.push(colorizeGeometry(frontDrift, snowShade));
+    frontDrift.dispose();
+
+    const backSnow = new THREE.CylinderGeometry(0.042, 0.042, 1.84, 8);
+    backSnow.rotateZ(Math.PI * 0.5);
+    backSnow.translate(0, 1.04, -0.20);
+    parts.push(colorizeGeometry(backSnow, snowCol));
+    backSnow.dispose();
+
+    for (const sx of [-0.58, 0.05, 0.60]) {
+      const puff = new THREE.IcosahedronGeometry(0.08, 1);
+      puff.scale(2.4, 0.45, 1.5);
+      puff.translate(sx, 0.585, 0.03);
+      parts.push(colorizeGeometry(puff, snowCol));
+      puff.dispose();
+    }
   }
 
   const merged = mergeGeometries(parts, false);

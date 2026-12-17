@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Villa San Pedro, Pucón — Mapa Real 3D Ghibli</title>
+</head>
+<body>
+  <div id="app"></div>
+  <div id="crosshair"></div>
+
+  <div id="map-banner" aria-live="polite">
+    <a href="./" class="map-back" title="Volver a la isla procedural">← Isla</a>
+    <div class="map-title-wrap">
+      <strong id="place-name">Villa San Pedro, Pucón</strong>
+      <span id="place-status">Escaneando mapa satelital y OpenStreetMap…</span>
+    </div>
+  </div>
+
+  <nav id="hud" aria-label="Controles del mundo real">
+    <button id="btn-place" class="card-btn" title="Cambiar ubicación o coordenadas" aria-label="Cambiar ubicación">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/>
+        <circle cx="12" cy="10" r="3"/>
+      </svg>
+    </button>
+    <button id="btn-sun" class="card-btn" title="Cambiar luz del día / Noche (L)" aria-label="Cambiar luz">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="4"/>
+        <path d="M12 2v2"/><path d="M12 20v2"/>
+        <path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/>
+        <path d="M2 12h2"/><path d="M20 12h2"/>
+        <path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
+      </svg>
+    </button>
+    <button id="btn-snow" class="card-btn" title="Activar/desactivar modo nieve (N)" aria-label="Modo nieve">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 2v20"/><path d="M2 12h20"/>
+        <path d="m4.93 4.93 14.14 14.14"/><path d="m19.07 4.93-14.14 14.14"/>
+        <path d="m9 4 3 3 3-3"/><path d="m9 20 3-3 3 3"/>
+        <path d="m4 9 3 3-3 3"/><path d="m20 9-3 3 3 3"/>
+      </svg>
+    </button>
+    <button id="btn-paper" class="card-btn" title="Filtro de papel acuarela (P)" aria-label="Filtro de papel">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+        <polyline points="14 2 14 8 20 8"/>
+        <line x1="8" y1="13" x2="16" y2="13"/>
+        <line x1="8" y1="17" x2="13" y2="17"/>
+      </svg>
+    </button>
+    <a id="btn-catalog" href="./catalog.html" class="card-btn" title="Abrir Catálogo 3D" aria-label="Catálogo 3D">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="3" width="7" height="7" rx="1.5"/>
+        <rect x="14" y="3" width="7" height="7" rx="1.5"/>
+        <rect x="3" y="14" width="7" height="7" rx="1.5"/>
+        <rect x="14" y="14" width="7" height="7" rx="1.5"/>
+      </svg>
+    </a>
+  </nav>
+
+  <div id="info-modal" role="dialog" aria-modal="true" aria-labelledby="place-modal-title">
+    <button id="close-place" aria-label="Cerrar">&times;</button>
+    <h2 id="place-modal-title">Escáner de Mapa Real</h2>
+    <p>Elige un lugar o ingresa coordenadas (latitud y longitud) para generar el terreno satelital, calles y casas reales en estilo Ghibli.</p>
+    <div id="preset-places" style="display:flex;flex-direction:column;gap:6px;margin:10px 0 12px;"></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">
+      <label style="font-size:11.5px;font-weight:700;color:#5c5448;">
+        Latitud
+        <input id="inp-lat" type="number" step="0.0001" value="-39.2689" style="width:100%;margin-top:3px;padding:6px 8px;border-radius:7px;border:1px solid rgba(140,126,102,0.4);background:#fffdf7;font-size:12.5px;" />
+      </label>
+      <label style="font-size:11.5px;font-weight:700;color:#5c5448;">
+        Longitud
+        <input id="inp-lon" type="number" step="0.0001" value="-71.7853" style="width:100%;margin-top:3px;padding:6px 8px;border-radius:7px;border:1px solid rgba(140,126,102,0.4);background:#fffdf7;font-size:12.5px;" />
+      </label>
+    </div>
+    <button id="btn-scan-custom" type="button" style="width:100%;padding:9px 12px;border:none;border-radius:9px;background:#2f7d5b;color:#fffaf0;font-weight:700;font-size:13px;cursor:pointer;">
+      Escanear coordenadas en 3D
+    </button>
+  </div>
+
+  <div id="hint">WASD moverse &middot; Arrastrar mirar &middot; L día/noche &middot; N nieve &middot; T tormenta</div>
+
+  <div id="weather-bar" aria-label="Control de clima y atmósfera">
+    <button id="weather-toggle" class="weather-head" type="button" aria-expanded="false">
+      <span class="weather-title">Clima</span>
+      <span id="weather-label">Pocas nubes</span>
+      <span class="weather-caret">▾</span>
+    </button>
+
+    <div id="weather-body">
+      <div class="weather-presets">
+        <button type="button" class="wp-btn" data-preset="clear">☀ Día</button>
+        <button type="button" class="wp-btn" data-preset="night">🌙 Noche</button>
+        <button type="button" class="wp-btn" data-preset="fog">🌫 Neblina</button>
+        <button type="button" class="wp-btn" data-preset="storm">⚡ Tormenta</button>
+        <button type="button" class="wp-btn" data-preset="blizzard">❄ Ventisca</button>
+      </div>
+
+      <div class="w-row">
+        <div class="w-row-head"><span>Nubes / Lluvia</span><span id="w-cloud-val">35%</span></div>
+        <input id="weather-slider" type="range" min="0" max="1" step="0.01" value="0.35" aria-label="Cantidad de nubes, lluvia y tormenta" />
+        <div class="weather-ticks">
+          <span>Despejado</span>
+          <span>Lluvia</span>
+          <span>Tormenta ⚡</span>
+        </div>
+      </div>
+
+      <div class="w-row">
+        <div class="w-row-head"><span>Neblina</span><span id="fog-label">Sin neblina</span></div>
+        <input id="fog-slider" type="range" min="0" max="1" step="0.01" value="0" aria-label="Densidad de neblina" />
+      </div>
+
+      <div class="w-row">
+        <div class="w-row-head"><span>Viento</span><span id="wind-label">Brisa suave</span></div>
+        <input id="wind-slider" type="range" min="0" max="1" step="0.01" value="0.15" aria-label="Intensidad del viento" />
+      </div>
+    </div>
+  </div>
+
+  <div id="touch-controls" aria-label="Controles táctiles">
+    <div id="touch-move-zone">
+      <div id="touch-joystick">
+        <div id="touch-knob"></div>
+      </div>
+    </div>
+    <button id="touch-jump" type="button" aria-label="Saltar">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 19V5"/>
+        <path d="m5 12 7-7 7 7"/>
+      </svg>
+    </button>
+  </div>
+
+  <style>
+    #map-banner {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 13px;
+      border-radius: 12px;
+      background: rgba(250, 244, 230, 0.92);
+      color: #4a4339;
+      box-shadow: 0 4px 14px rgba(24, 42, 60, 0.18), inset 0 -2px 0 rgba(168, 152, 126, 0.32);
+      backdrop-filter: blur(5px);
+      z-index: 25;
+      max-width: calc(100vw - 84px);
+    }
+    .map-back {
+      text-decoration: none;
+      font-size: 12px;
+      font-weight: 700;
+      color: #2f7d5b;
+      padding: 5px 8px;
+      border-radius: 8px;
+      background: rgba(47, 125, 91, 0.10);
+      white-space: nowrap;
+    }
+    .map-title-wrap {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    #place-name {
+      font-size: 13px;
+      font-weight: 700;
+      color: #3f3930;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #place-status {
+      font-size: 11px;
+      color: #6b6052;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .place-opt {
+      text-align: left;
+      border: 1px solid rgba(140, 126, 102, 0.32);
+      border-radius: 8px;
+      background: #fffdf7;
+      padding: 7px 10px;
+      cursor: pointer;
+      color: #4a4339;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .place-opt:hover { background: #efe6d4; }
+    .place-opt strong { font-size: 12.5px; color: #2f7d5b; }
+    .place-opt span { font-size: 11px; color: #6c6153; }
+  </style>
+
+  <script type="module" src="/src/map.js"></script>
+</body>
+</html>

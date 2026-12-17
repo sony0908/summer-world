@@ -14,6 +14,7 @@ export class FirstPersonController {
     this.radius = 0.48;
     this.capsuleHeight = 1.72;
     this.eyeOffset = 1.62;
+    this.playRadius = WORLD_CONFIG.playRadius;
 
     this.position = new THREE.Vector3(0, 2, 8);
     this.velocity = new THREE.Vector3();
@@ -261,10 +262,10 @@ export class FirstPersonController {
       }
       this.position.y += this.velocity.y * subDt;
 
-      // Mantener al jugador dentro del mundo pequeño
+      // Mantener al jugador dentro del mundo
       const dist = Math.hypot(this.position.x, this.position.z);
-      if (dist > WORLD_CONFIG.playRadius) {
-        const scale = WORLD_CONFIG.playRadius / dist;
+      if (dist > this.playRadius) {
+        const scale = this.playRadius / dist;
         this.position.x *= scale;
         this.position.z *= scale;
       }

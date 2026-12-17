@@ -7,6 +7,7 @@ export default defineConfig({
       input: {
         main: resolve(import.meta.dirname, 'index.html'),
         catalog: resolve(import.meta.dirname, 'catalog.html'),
+        map: resolve(import.meta.dirname, 'map.html'),
       },
     },
   },

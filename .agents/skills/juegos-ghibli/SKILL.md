@@ -75,9 +75,9 @@ Cuando se cree un juego nuevo, copiar o importar directamente los módulos neces
 ### Núcleo y Shaders (`src/core/`, `src/shaders/`)
 - `core/noise.js` — `mulberry32`, `SeededNoise` (ruido 2D/3D determinista por semilla).
 - `core/palette.js` — `SURFACE_COLORS` y `LIGHTING_PRESETS`.
-- `shaders/skyShader.js` — Domo de cielo (`SphereGeometry`) con **3 capas de profundidad** de nubes cúmulo 2D pintadas con paralaje y bordes *lost-and-found* (crestas soleadas más definidas + bases y sombras difuminadas en bruma, hash entero `uvec2` sin glitches móviles).
+- `shaders/skyCloudGLSL.js` + `shaders/skyShader.js` — Función GLSL compartida (`evalSummerSkyAndClouds`) con siluetas **nítidas tipo gouache** de cúmulos coliflor (SDF de 8 lóbulos redondeados + capa trasera de profundidad + nubecitas satélite), crema-durazno cálido luminoso y base difuminada en la bruma del horizonte.
 - `shaders/terrainMaterial.js` — Suelo pasto liso + motas soleadas + playa con arena húmeda sincronizada con la marea (`uTime`) + sombras redondeadas.
-- `shaders/seaMaterial.js` — Mar estilizado luminoso estilo *Summer Afternoon* (`560×560m`) con `aWaterDepth`, aguamarina claro→celeste pastel luminoso, **reflejo Fresnel del cielo y las nubes**, **marea viva subiendo y bajando por la playa** con espuma de resaca y destellos horizontales de sol.
+- `shaders/seaMaterial.js` — Mar espejo estilo *Summer Afternoon* (`560×560m`) que llama a la misma `evalSummerSkyAndClouds` para reflejar **1-a-1 las nubes crema-durazno en cintas horizontales onduladas** sobre agua azul cielo, con marea viva entrando/saliendo de la playa, líneas finas limpias de oleaje en la orilla y pequeños destellos nítidos de sol.
 - `shaders/rockMaterial.js` — 3 bandas cel-shaded para rocas.
 - `shaders/bushMaterial.js` — Follaje Voronoi + viento + fade por líneas horizontales.
 - `shaders/grassMaterial.js` — Matitas instanciadas con onda de viento y recepción de sombras.

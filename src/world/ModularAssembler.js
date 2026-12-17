@@ -8,13 +8,20 @@ import {
   buildWallWindow,
   buildWallWindowShutter,
   buildWallDoor,
+  buildWallTimberFrame,
+  buildWallArchedDoor,
+  buildWallArchedWindow,
+  buildWallWoodPlanks,
   buildCornerPost,
   buildFoundationCell,
   buildRoofGable,
   buildRoofFlatTerrace,
+  buildRoofPyramid,
+  buildZincShedRoof,
   buildRoofDormer,
   buildPorchBay,
   buildChimney,
+  buildExternalChimney,
   buildBalcony,
   buildExteriorStairs,
 } from './ModularKit.js';
@@ -24,15 +31,15 @@ import {
  * 1. Grilla estricta (U = 2.0m, H = 2.6m) con mapa de ocupación 3D: nunca se duplican muros interiores.
  * 2. Sellado automático de esquinas: todo vértice exterior recibe un pilar esquinero con solapamiento.
  * 3. Cimentación continua en pendiente: cada celda de planta baja se proyecta -1.0m bajo y = 0.
- * 4. Techos herméticos por bloque: faldones incrustados y hastiales rellenos cubren el 100% del último piso.
- * 5. Anexos con encastre (EMBED): porches, balcones, buhardillas y chimeneas penetran el muro/techo huésped.
+ * 4. Techos herméticos por bloque: dos aguas, piramidal a 4 aguas, zinc acanalado o terraza plana.
+ * 5. Anexos con encastre (EMBED): porches, balcones, buhardillas, chimeneas y escaleras penetran el muro/techo huésped.
  */
 export const ASSEMBLY_RULES = [
   'Grilla exacta (U=2.0m, H=2.6m) con mapa de ocupación 3D: elimina muros interiores redundantes y garantiza cierre perimetral.',
   'Sellado automático de esquinas y uniones en L/T mediante pilares esquineros con solapamiento de 4 cm.',
   'Cimentación automática hundida (-1.0 m) en toda la planta baja para evitar casas flotando en colinas.',
-  'Techos herméticos (dos aguas con hastial macizo o terraza plana con parapeto) incrustados en la viga superior.',
-  'Anexos acoplados por socket (porche, balcón, buhardilla, chimenea, escalera) con encastre profundo anti-rendijas.',
+  'Techos herméticos por bloque (dos aguas, piramidal a 4 aguas, zinc acanalado o terraza plana) incrustados en la viga superior.',
+  'Anexos acoplados por socket (porche, balcón, buhardilla, chimenea, chimenea exterior, escalera) con encastre anti-rendijas.',
 ];
 
 function placeGeo(geo, x, y, z, rotY = 0) {
@@ -44,14 +51,6 @@ function placeGeo(geo, x, y, z, rotY = 0) {
 /**
  * Ensambla un edificio 100% hermético a partir de un plano modular (blueprint)
  * aplicando automáticamente las 5 reglas de ensamblaje.
- *
- * @param {object} blueprint
- * @param {Array<{x:number, z:number, cols:number, rows:number, floors:number, roof?:'gable'|'flat', roofAxis?:'z'|'x'}>} blueprint.blocks
- * @param {object} [blueprint.palette]
- * @param {Array<object>} [blueprint.openings]  // { cx, cz, floor, side:'N'|'S'|'E'|'W', type:'door'|'window'|'shutter', flowerbox?:boolean }
- * @param {Array<object>} [blueprint.attachments] // { type:'porch'|'balcony'|'dormer'|'chimney'|'stairs', ... }
- * @param {number} [seed]
- * @returns {THREE.BufferGeometry}
  */
 export function assembleModularBuilding(blueprint, seed = 1042) {
   const rand = mulberry32(seed);
@@ -62,7 +61,7 @@ export function assembleModularBuilding(blueprint, seed = 1042) {
   // -----------------------------------------------------------------------
   // REGLA 1: Construir mapa de ocupación 3D (celdas cx, cz, floor)
   // -----------------------------------------------------------------------
-  const occupied = new Set();
+  const occupied = new Map(); // "cx,cz,f" -> blockRef
   const keyOf = (cx, cz, f) => `${cx},${cz},${f}`;
   const isOcc = (cx, cz, f) => occupied.has(keyOf(cx, cz, f));
 
@@ -77,7 +76,7 @@ export function assembleModularBuilding(blueprint, seed = 1042) {
         for (let iz = 0; iz < blk.rows; iz++) {
           const cx = blk.x + ix;
           const cz = blk.z + iz;
-          occupied.add(keyOf(cx, cz, f));
+          occupied.set(keyOf(cx, cz, f), blk);
           minX = Math.min(minX, cx);
           maxX = Math.max(maxX, cx);
           minZ = Math.min(minZ, cz);
@@ -87,19 +86,16 @@ export function assembleModularBuilding(blueprint, seed = 1042) {
     }
   }
 
-  // Centrar el edificio en (0, 0) horizontalmente
   const centerX = ((minX + maxX + 1) * 0.5) * U;
   const centerZ = ((minZ + maxZ + 1) * 0.5) * U;
   const cellCenterX = (cx) => (cx + 0.5) * U - centerX;
   const cellCenterZ = (cz) => (cz + 0.5) * U - centerZ;
 
-  // Índice rápido de aberturas personalizadas (puertas, ventanas, postigos)
   const openingMap = new Map();
   for (const op of (blueprint.openings || [])) {
     openingMap.set(`${op.cx},${op.cz},${op.floor},${op.side}`, op);
   }
 
-  // Direcciones cardinales: la pieza de muro local mira hacia +Z
   const SIDES = [
     { id: 'S', dx: 0, dz: 1, offX: 0, offZ: U * 0.5, rotY: 0 },
     { id: 'N', dx: 0, dz: -1, offX: 0, offZ: -U * 0.5, rotY: Math.PI },
@@ -110,7 +106,7 @@ export function assembleModularBuilding(blueprint, seed = 1042) {
   // -----------------------------------------------------------------------
   // REGLA 1 + 3: Cimentación en planta baja y muros exteriores herméticos
   // -----------------------------------------------------------------------
-  const cornerVerts = new Map(); // "vx,vz,f" -> { vx, vz, f }
+  const cornerVerts = new Map();
 
   for (let f = 0; f <= maxFloor; f++) {
     const floorY = f * H;
@@ -118,34 +114,43 @@ export function assembleModularBuilding(blueprint, seed = 1042) {
 
     for (let cx = minX; cx <= maxX; cx++) {
       for (let cz = minZ; cz <= maxZ; cz++) {
-        if (!isOcc(cx, cz, f)) continue;
+        const blk = occupied.get(keyOf(cx, cz, f));
+        if (!blk) continue;
 
         const wx = cellCenterX(cx);
         const wz = cellCenterZ(cz);
 
-        // Regla 3: Cimentación continua en cada celda de planta baja
         if (f === 0) {
           parts.push(placeGeo(buildFoundationCell(pal, 1, 1), wx, 0, wz));
         }
 
-        // Muro exterior solo si la celda vecina está vacía
         for (const side of SIDES) {
           if (isOcc(cx + side.dx, cz + side.dz, f)) continue;
 
           const custom = openingMap.get(`${cx},${cz},${f},${side.id}`);
+          const wallType = custom?.type || blk.defaultWall || 'solid';
           let wallGeo;
-          if (custom?.type === 'door') {
+
+          if (wallType === 'door') {
             wallGeo = buildWallDoor(pal, { hasPlinth });
-          } else if (custom?.type === 'shutter') {
+          } else if (wallType === 'arched_door') {
+            wallGeo = buildWallArchedDoor(pal, { hasPlinth });
+          } else if (wallType === 'arched_window') {
+            wallGeo = buildWallArchedWindow(pal, { hasPlinth });
+          } else if (wallType === 'timber') {
+            wallGeo = buildWallTimberFrame(pal, { hasPlinth });
+          } else if (wallType === 'planks') {
+            wallGeo = buildWallWoodPlanks(pal, { hasPlinth });
+          } else if (wallType === 'shutter') {
             wallGeo = buildWallWindowShutter(pal, {
               hasPlinth,
-              flowerbox: custom.flowerbox !== false,
-              blindDrop: 0.22 + rand() * 0.28,
+              flowerbox: custom?.flowerbox !== false,
+              blindDrop: 0.24 + rand() * 0.28,
             });
-          } else if (custom?.type === 'window') {
+          } else if (wallType === 'window') {
             wallGeo = buildWallWindow(pal, {
               hasPlinth,
-              blindDrop: 0.20 + rand() * 0.36,
+              blindDrop: 0.22 + rand() * 0.34,
             });
           } else {
             wallGeo = buildWallSolid(pal, { hasPlinth });
@@ -153,7 +158,6 @@ export function assembleModularBuilding(blueprint, seed = 1042) {
 
           parts.push(placeGeo(wallGeo, wx + side.offX, floorY, wz + side.offZ, side.rotY));
 
-          // Registrar los 2 vértices extremos de este muro para sellado de esquinas (Regla 2)
           if (side.id === 'S') {
             cornerVerts.set(`${cx},${cz + 1},${f}`, { vx: cx, vz: cz + 1, f });
             cornerVerts.set(`${cx + 1},${cz + 1},${f}`, { vx: cx + 1, vz: cz + 1, f });
@@ -176,13 +180,11 @@ export function assembleModularBuilding(blueprint, seed = 1042) {
   // REGLA 2: Sellado automático de esquinas (pilares en vértices de esquina/L/T)
   // -----------------------------------------------------------------------
   for (const { vx, vz, f } of cornerVerts.values()) {
-    // Contar cuántas de las 4 celdas alrededor del vértice están ocupadas en este piso
     const c00 = isOcc(vx - 1, vz - 1, f) ? 1 : 0;
     const c10 = isOcc(vx, vz - 1, f) ? 1 : 0;
     const c01 = isOcc(vx - 1, vz, f) ? 1 : 0;
     const c11 = isOcc(vx, vz, f) ? 1 : 0;
     const count = c00 + c10 + c01 + c11;
-    // Esquina exterior (1 celda), esquina interior en L (3 celdas), o diagonal (2 opuestas)
     const isCorner = count === 1 || count === 3 || (count === 2 && c00 === c11);
     if (!isCorner) continue;
 
@@ -201,6 +203,13 @@ export function assembleModularBuilding(blueprint, seed = 1042) {
 
     if (blk.roof === 'flat') {
       parts.push(placeGeo(buildRoofFlatTerrace(blk.cols, blk.rows, pal), bx, roofY, bz));
+    } else if (blk.roof === 'pyramid') {
+      const rp = buildRoofPyramid(blk.cols, blk.rows, pal, { peakHeight: blk.peakHeight ?? 1.75 });
+      parts.push(placeGeo(rp, bx, roofY, bz));
+    } else if (blk.roof === 'zinc') {
+      const rot = blk.roofRotY ?? 0;
+      const rz = buildZincShedRoof(blk.cols, blk.rows, pal);
+      parts.push(placeGeo(rz, bx, roofY, bz, rot));
     } else {
       const axis = blk.roofAxis || 'z';
       if (axis === 'x') {
@@ -247,6 +256,14 @@ export function assembleModularBuilding(blueprint, seed = 1042) {
         roofY,
         az + (att.offsetZ ?? 0),
       ));
+    } else if (att.type === 'ext_chimney') {
+      parts.push(placeGeo(
+        buildExternalChimney(pal, att.floors ?? 2),
+        ax + sideInfo.offX,
+        0,
+        az + sideInfo.offZ,
+        sideInfo.rotY,
+      ));
     } else if (att.type === 'stairs') {
       parts.push(placeGeo(
         buildExteriorStairs(pal),
@@ -269,25 +286,25 @@ export function assembleModularBuilding(blueprint, seed = 1042) {
 // =========================================================================
 
 /**
- * 1) Cabaña costera modular (2×2 celdas, 1 piso + porche + buhardilla + chimenea).
+ * 1) Cabaña costera modular (2×2 celdas, puerta en arco, tapaventanas de madera, porche, buhardilla y chimenea).
  */
 export function assembleModularCottage(seed = 1042) {
   return assembleModularBuilding({
     palette: {
       wall: 0xefe6d2,
       roof: 0xc96c4c,
-      shutter: 0x4c7e64,
+      shutter: 0x956c4c, // Tapaventanas color madera cálida
     },
     blocks: [
       { x: 0, z: 0, cols: 2, rows: 2, floors: 1, roof: 'gable', roofAxis: 'z' },
     ],
     openings: [
-      { cx: 0, cz: 1, floor: 0, side: 'S', type: 'door' },
+      { cx: 0, cz: 1, floor: 0, side: 'S', type: 'arched_door' },
       { cx: 1, cz: 1, floor: 0, side: 'S', type: 'shutter', flowerbox: true },
       { cx: 1, cz: 0, floor: 0, side: 'E', type: 'shutter', flowerbox: true },
-      { cx: 1, cz: 1, floor: 0, side: 'E', type: 'window' },
+      { cx: 1, cz: 1, floor: 0, side: 'E', type: 'timber' },
       { cx: 0, cz: 0, floor: 0, side: 'W', type: 'window' },
-      { cx: 0, cz: 0, floor: 0, side: 'N', type: 'window' },
+      { cx: 0, cz: 0, floor: 0, side: 'N', type: 'timber' },
     ],
     attachments: [
       { type: 'porch', cx: 0, cz: 1, floor: 0, side: 'S', spanCols: 1 },
@@ -298,33 +315,29 @@ export function assembleModularCottage(seed = 1042) {
 }
 
 /**
- * 2) Posada en L modular (2 bloques conectados en esquina interior + 2 pisos + balcón + porche).
+ * 2) Posada en L modular (2 bloques conectados + 2 pisos + balcón + porche doble + tapaventanas madera).
  */
 export function assembleModularLInn(seed = 2042) {
   return assembleModularBuilding({
     palette: {
       wall: 0xe9dec8,
-      roof: 0x5c7180, // Tejado azul pizarra costero
-      shutter: 0x487660,
+      roof: 0x5c7180,
+      shutter: 0x8f6647, // Madera cálida
     },
     blocks: [
-      // Cuerpo principal 2×2 de 2 pisos
       { x: 0, z: 0, cols: 2, rows: 2, floors: 2, roof: 'gable', roofAxis: 'z' },
-      // Ala lateral en L de 2×1 de 1 piso
       { x: 2, z: 1, cols: 2, rows: 1, floors: 1, roof: 'gable', roofAxis: 'x' },
     ],
     openings: [
-      // Planta baja
-      { cx: 0, cz: 1, floor: 0, side: 'S', type: 'door' },
+      { cx: 0, cz: 1, floor: 0, side: 'S', type: 'arched_door' },
       { cx: 1, cz: 1, floor: 0, side: 'S', type: 'shutter', flowerbox: true },
       { cx: 2, cz: 1, floor: 0, side: 'S', type: 'shutter', flowerbox: true },
       { cx: 3, cz: 1, floor: 0, side: 'S', type: 'window' },
       { cx: 3, cz: 1, floor: 0, side: 'E', type: 'shutter', flowerbox: true },
-      { cx: 0, cz: 0, floor: 0, side: 'W', type: 'window' },
-      // Segundo piso
+      { cx: 0, cz: 0, floor: 0, side: 'W', type: 'timber' },
       { cx: 0, cz: 1, floor: 1, side: 'S', type: 'door' },
       { cx: 1, cz: 1, floor: 1, side: 'S', type: 'shutter', flowerbox: true },
-      { cx: 1, cz: 0, floor: 1, side: 'E', type: 'window' },
+      { cx: 1, cz: 0, floor: 1, side: 'E', type: 'arched_window' },
       { cx: 0, cz: 0, floor: 1, side: 'W', type: 'shutter', flowerbox: false },
     ],
     attachments: [
@@ -336,62 +349,82 @@ export function assembleModularLInn(seed = 2042) {
 }
 
 /**
- * 3) Torre mediterránea con terraza plana y ala lateral (100% con el kit).
+ * 3) Villa Costera con Mirador y Cobertizo (reemplaza la antigua Torre terraza):
+ * - Cabaña principal 2×2 de estuco y vigas de madera con puerta en arco, porche y techo terracota.
+ * - Torre mirador esbelta 1×1 de 2 pisos con ventanas en arco, techo piramidal a 4 aguas y chimenea exterior.
+ * - Cobertizo lateral 1×1 de tablones de madera con techo inclinado de zinc acanalado.
  */
-export function assembleModularTerraceTower(seed = 3042) {
+export function assembleModularLookoutVilla(seed = 3042) {
   return assembleModularBuilding({
     palette: {
-      wall: 0xf1e8d6,
-      roof: 0xd08c4e, // Terracota ocre soleado
-      shutter: 0x3f7568,
+      wall: 0xf0e7d4,
+      roof: 0xc96b4b,
+      shutter: 0x946a49, // Tapaventanas de madera cálida
     },
     blocks: [
-      // Torre 2×2 de 2 pisos con terraza plana
-      { x: 0, z: 0, cols: 2, rows: 2, floors: 2, roof: 'flat' },
-      // Anexo bajo 1×2 con techo a dos aguas
-      { x: 2, z: 0, cols: 1, rows: 2, floors: 1, roof: 'gable', roofAxis: 'z' },
+      // Cabaña principal acogedora 2×2
+      { x: 0, z: 0, cols: 2, rows: 2, floors: 1, roof: 'gable', roofAxis: 'z' },
+      // Torre mirador esbelta 1×1 de 2 pisos con techo piramidal a 4 aguas
+      { x: 2, z: 0, cols: 1, rows: 1, floors: 2, roof: 'pyramid', peakHeight: 1.75 },
+      // Anexo cobertizo rústico 1×1 de tablones + zinc acanalado pegado al frente de la torre
+      { x: 2, z: 1, cols: 1, rows: 1, floors: 1, roof: 'zinc', roofRotY: 0, defaultWall: 'planks' },
     ],
     openings: [
-      { cx: 0, cz: 1, floor: 0, side: 'S', type: 'door' },
+      // Cabaña principal
+      { cx: 0, cz: 1, floor: 0, side: 'S', type: 'arched_door' },
       { cx: 1, cz: 1, floor: 0, side: 'S', type: 'shutter', flowerbox: true },
-      { cx: 2, cz: 1, floor: 0, side: 'S', type: 'window' },
-      { cx: 0, cz: 1, floor: 1, side: 'S', type: 'shutter', flowerbox: true },
-      { cx: 1, cz: 1, floor: 1, side: 'S', type: 'window' },
-      { cx: 1, cz: 0, floor: 1, side: 'E', type: 'shutter', flowerbox: false },
-      { cx: 0, cz: 0, floor: 1, side: 'W', type: 'window' },
+      { cx: 0, cz: 0, floor: 0, side: 'W', type: 'shutter', flowerbox: true },
+      { cx: 0, cz: 1, floor: 0, side: 'W', type: 'timber' },
+      { cx: 0, cz: 0, floor: 0, side: 'N', type: 'window' },
+      { cx: 1, cz: 0, floor: 0, side: 'N', type: 'timber' },
+      // Torre mirador (piso 1 y piso 2 con ventanas en arco)
+      { cx: 2, cz: 0, floor: 0, side: 'E', type: 'timber' },
+      { cx: 2, cz: 0, floor: 1, side: 'S', type: 'arched_window' },
+      { cx: 2, cz: 0, floor: 1, side: 'E', type: 'arched_window' },
+      { cx: 2, cz: 0, floor: 1, side: 'N', type: 'timber' },
+      { cx: 2, cz: 0, floor: 1, side: 'W', type: 'arched_window' },
+      // Cobertizo anexo (puerta rústica al frente)
+      { cx: 2, cz: 1, floor: 0, side: 'S', type: 'door' },
     ],
     attachments: [
-      { type: 'balcony', cx: 0, cz: 1, floor: 1, side: 'S' },
-      { type: 'stairs', cx: 2, cz: 1, floor: 0, side: 'E' },
-      { type: 'chimney', cx: 0, cz: 0, floor: 2, yOffset: 0.20, offsetX: -0.45, offsetZ: -0.45, height: 1.55 },
+      { type: 'porch', cx: 0, cz: 1, floor: 0, side: 'S', spanCols: 1 },
+      { type: 'ext_chimney', cx: 0, cz: 0, floor: 0, side: 'W', floors: 1 },
+      { type: 'dormer', cx: 1, cz: 1, floor: 1, side: 'S', yOffset: 0.36 },
     ],
   }, seed);
 }
 
 /**
- * Muestra todas las piezas individuales del Kit Modular ordenadas sobre el pedestal
- * para inspeccionarlas en el catálogo 3D.
+ * Muestra las 18 piezas individuales del Kit Modular ordenadas en 3 filas limpias
+ * sobre el pedestal para inspeccionarlas en el catálogo 3D.
  */
 export function buildModularPiecesShowcase() {
   const pal = DEFAULT_KIT_PALETTE;
   const items = [
-    // Fila delantera: Muros y pilares
-    { geo: buildWallSolid(pal), pos: [-6.6, 0, 3.8] },
-    { geo: buildWallWindow(pal), pos: [-3.9, 0, 3.8] },
-    { geo: buildWallWindowShutter(pal, { flowerbox: true }), pos: [-1.2, 0, 3.8] },
-    { geo: buildWallDoor(pal), pos: [1.5, 0, 3.8] },
-    { geo: buildCornerPost(pal), pos: [3.7, 0, 3.8] },
-    { geo: buildExteriorStairs(pal), pos: [6.0, 0, 3.4] },
+    // Fila 1 (delantera): Muros, puertas y ventanas (8 piezas)
+    { geo: buildWallSolid(pal), pos: [-8.8, 0, 5.2] },
+    { geo: buildWallTimberFrame(pal), pos: [-6.3, 0, 5.2] },
+    { geo: buildWallWoodPlanks(pal), pos: [-3.8, 0, 5.2] },
+    { geo: buildWallWindow(pal), pos: [-1.3, 0, 5.2] },
+    { geo: buildWallWindowShutter(pal, { flowerbox: true }), pos: [1.3, 0, 5.2] },
+    { geo: buildWallArchedWindow(pal, { hasPlinth: true }), pos: [3.8, 0, 5.2] },
+    { geo: buildWallDoor(pal), pos: [6.3, 0, 5.2] },
+    { geo: buildWallArchedDoor(pal), pos: [8.8, 0, 5.2] },
 
-    // Fila media: Anexos acoplables
-    { geo: buildPorchBay(pal, 1), pos: [-5.5, 0, -0.4] },
-    { geo: buildBalcony(pal), pos: [-1.8, 1.1, -0.4] },
-    { geo: buildRoofDormer(pal), pos: [1.6, 0.2, -0.4] },
-    { geo: buildChimney(pal, 1.85), pos: [4.8, 0.45, -0.4] },
+    // Fila 2 (media): Pilares y anexos acoplables (7 piezas)
+    { geo: buildCornerPost(pal), pos: [-7.5, 0, 0.2] },
+    { geo: buildPorchBay(pal, 1), pos: [-4.8, 0, 0.2] },
+    { geo: buildBalcony(pal), pos: [-1.6, 1.1, 0.2] },
+    { geo: buildRoofDormer(pal), pos: [1.2, 0.2, 0.2] },
+    { geo: buildChimney(pal, 1.85), pos: [3.6, 0.45, 0.2] },
+    { geo: buildExternalChimney(pal, 1), pos: [5.6, 0.8, 0.2] },
+    { geo: buildExteriorStairs(pal), pos: [8.0, 0, -0.2] },
 
-    // Fila trasera: Techos herméticos (dos aguas y terraza plana)
-    { geo: buildRoofGable(2, 2, pal), pos: [-3.4, 0.2, -5.2] },
-    { geo: buildRoofFlatTerrace(2, 2, pal), pos: [3.4, 0.2, -5.2] },
+    // Fila 3 (trasera): 4 tipos de techos herméticos
+    { geo: buildRoofGable(2, 2, pal), pos: [-6.6, 0.2, -5.6] },
+    { geo: buildRoofPyramid(1, 1, pal), pos: [-1.4, 0.2, -5.6] },
+    { geo: buildZincShedRoof(1, 1, pal), pos: [2.4, 0.4, -5.6] },
+    { geo: buildRoofFlatTerrace(2, 2, pal), pos: [6.8, 0.2, -5.6] },
   ];
 
   const placed = items.map((it) => placeGeo(it.geo, it.pos[0], it.pos[1], it.pos[2]));

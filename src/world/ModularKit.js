@@ -22,11 +22,13 @@ export const DEFAULT_KIT_PALETTE = {
   plinth: 0xaca393,    // Zócalo de piedra
   wood: 0x7b583e,      // Madera cálida de vigas y puertas
   woodDark: 0x583d2b,  // Madera oscura de detalle
+  plank: 0x9b7556,     // Tablones de madera rústica (cobertizos/anexos)
   roof: 0xc86b4b,      // Teja terracota veraniega
   roofTrim: 0x6b4b35,  // Remate de alero
+  zinc: 0x7d8c98,      // Zinc acanalado estilo cobertizo
   glass: 0xbde1ff,     // Cristal celeste luminoso
   frame: 0xf4efe4,     // Marco blanco cálido
-  shutter: 0x4b7b63,   // Persiana verde salvia Ghibli
+  shutter: 0x956c4c,   // Postigos/tapaventanas color madera cálida
   blind: 0xe0d5bf,     // Cortina enrollable lino
   foliage: 0x2f6e49,   // Hojas de jardinera
   flower: 0xe68872,    // Flores cálidas
@@ -590,3 +592,293 @@ export function buildExteriorStairs(palette = DEFAULT_KIT_PALETTE) {
 
   return mergeParts(parts);
 }
+
+// =========================================================================
+// 4. PIEZAS AMPLIADAS REUTILIZADAS DE LAS CASITAS SUMMER AFTERNOON
+// =========================================================================
+
+/**
+ * Muro con entramado de vigas de madera a la vista (timber framing estilo cabaña costera).
+ */
+export function buildWallTimberFrame(palette = DEFAULT_KIT_PALETTE, { hasPlinth = true } = {}) {
+  const pal = { ...DEFAULT_KIT_PALETTE, ...palette };
+  const { U, H, T, OVERLAP } = KIT_SPEC;
+  const zFace = T * 0.5;
+  const parts = [];
+
+  parts.push(box(U + OVERLAP, H + OVERLAP, T, 0, H * 0.5, 0, pal.wall));
+  parts.push(box(U + OVERLAP, 0.14, T + 0.04, 0, H - 0.07, 0, pal.wood));
+  if (hasPlinth) {
+    parts.push(box(U + OVERLAP, 0.30, T + 0.04, 0, 0.15, 0, pal.plinth));
+  }
+
+  // Viga horizontal intermedia + poste central
+  const midY = H * 0.52;
+  parts.push(box(U + OVERLAP, 0.11, 0.06, 0, midY, zFace + 0.02, pal.wood));
+  parts.push(box(0.11, H - 0.25, 0.06, 0, H * 0.52, zFace + 0.02, pal.wood));
+
+  // Dos riostras diagonales en V invertida en la mitad superior
+  for (const side of [-1, 1]) {
+    const brace = new THREE.BoxGeometry(0.095, 1.15, 0.055);
+    brace.rotateZ(side * 0.62);
+    brace.translate(side * 0.48, H * 0.75, zFace + 0.02);
+    parts.push(colorizeGeometry(brace, pal.wood));
+    brace.dispose();
+  }
+
+  return mergeParts(parts);
+}
+
+/**
+ * Muro con puerta de madera en arco (reutilizado de la cabaña costera).
+ */
+export function buildWallArchedDoor(palette = DEFAULT_KIT_PALETTE, { hasPlinth = true } = {}) {
+  const pal = { ...DEFAULT_KIT_PALETTE, ...palette };
+  const { U, H, T, OVERLAP } = KIT_SPEC;
+  const zFace = T * 0.5;
+  const parts = [];
+
+  parts.push(box(U + OVERLAP, H + OVERLAP, T, 0, H * 0.5, 0, pal.wall));
+  parts.push(box(U + OVERLAP, 0.14, T + 0.04, 0, H - 0.07, 0, pal.wood));
+  if (hasPlinth) {
+    parts.push(box(U + OVERLAP, 0.30, T + 0.04, 0, 0.15, 0, pal.plinth));
+  }
+
+  const dw = 0.94;
+  const rectH = 1.48;
+  const archR = dw * 0.5;
+
+  // Silueta en arco de la puerta (ExtrudeGeometry limpia)
+  const doorShape = new THREE.Shape();
+  doorShape.moveTo(-archR, 0);
+  doorShape.lineTo(archR, 0);
+  doorShape.lineTo(archR, rectH);
+  doorShape.absarc(0, rectH, archR, 0, Math.PI, false);
+  doorShape.closePath();
+
+  const doorGeo = new THREE.ExtrudeGeometry(doorShape, { depth: 0.065, bevelEnabled: false, curveSegments: 12 });
+  doorGeo.translate(0, 0.14, zFace + 0.01);
+  parts.push(colorizeGeometry(doorGeo, pal.wood));
+  doorGeo.dispose();
+
+  // Marco en arco sobresaliente
+  const outerR = archR + 0.095;
+  const frameShape = new THREE.Shape();
+  frameShape.moveTo(-outerR, 0);
+  frameShape.lineTo(outerR, 0);
+  frameShape.lineTo(outerR, rectH);
+  frameShape.absarc(0, rectH, outerR, 0, Math.PI, false);
+  frameShape.closePath();
+
+  const hole = new THREE.Path();
+  hole.moveTo(-archR, 0.01);
+  hole.lineTo(archR, 0.01);
+  hole.lineTo(archR, rectH);
+  hole.absarc(0, rectH, archR, 0, Math.PI, false);
+  hole.closePath();
+  frameShape.holes.push(hole);
+
+  const frameGeo = new THREE.ExtrudeGeometry(frameShape, { depth: 0.10, bevelEnabled: false, curveSegments: 12 });
+  frameGeo.translate(0, 0.14, zFace + 0.01);
+  parts.push(colorizeGeometry(frameGeo, pal.woodDark));
+  frameGeo.dispose();
+
+  // Tablones verticales, travesaño y manilla
+  for (const px of [-0.22, 0, 0.22]) {
+    parts.push(box(0.022, rectH + 0.18, 0.02, px, 0.14 + (rectH + 0.18) * 0.5, zFace + 0.075, pal.woodDark));
+  }
+  parts.push(box(dw * 0.90, 0.045, 0.03, 0, 1.18, zFace + 0.078, pal.woodDark));
+  parts.push(box(0.055, 0.14, 0.06, 0.30, 1.02, zFace + 0.09, 0xd8b876));
+
+  // Peldaño de piedra
+  parts.push(box(dw + 0.38, 0.18, 0.40, 0, 0.09, zFace + 0.18, pal.plinth));
+
+  return mergeParts(parts);
+}
+
+/**
+ * Muro con ventana en arco de cristal celeste (#BDE1FF), parteluz en cruz y repisa.
+ */
+export function buildWallArchedWindow(palette = DEFAULT_KIT_PALETTE, { hasPlinth = false } = {}) {
+  const pal = { ...DEFAULT_KIT_PALETTE, ...palette };
+  const { U, H, T, OVERLAP } = KIT_SPEC;
+  const zFace = T * 0.5;
+  const parts = [];
+
+  parts.push(box(U + OVERLAP, H + OVERLAP, T, 0, H * 0.5, 0, pal.wall));
+  parts.push(box(U + OVERLAP, 0.14, T + 0.04, 0, H - 0.07, 0, pal.wood));
+  if (hasPlinth) {
+    parts.push(box(U + OVERLAP, 0.30, T + 0.04, 0, 0.15, 0, pal.plinth));
+  }
+
+  const ww = 0.78;
+  const r = ww * 0.5;
+  const rectH = 0.62;
+  const baseY = H * 0.32;
+
+  const glassShape = new THREE.Shape();
+  glassShape.moveTo(-r, 0);
+  glassShape.lineTo(r, 0);
+  glassShape.lineTo(r, rectH);
+  glassShape.absarc(0, rectH, r, 0, Math.PI, false);
+  glassShape.closePath();
+
+  const glassGeo = new THREE.ExtrudeGeometry(glassShape, { depth: 0.04, bevelEnabled: false, curveSegments: 12 });
+  glassGeo.translate(0, baseY, zFace + 0.01);
+  parts.push(colorizeGeometry(glassGeo, pal.glass));
+  glassGeo.dispose();
+
+  const outerR = r + 0.07;
+  const fShape = new THREE.Shape();
+  fShape.moveTo(-outerR, 0);
+  fShape.lineTo(outerR, 0);
+  fShape.lineTo(outerR, rectH);
+  fShape.absarc(0, rectH, outerR, 0, Math.PI, false);
+  fShape.closePath();
+  const hole = new THREE.Path();
+  hole.moveTo(-r, 0.01);
+  hole.lineTo(r, 0.01);
+  hole.lineTo(r, rectH);
+  hole.absarc(0, rectH, r, 0, Math.PI, false);
+  hole.closePath();
+  fShape.holes.push(hole);
+
+  const fGeo = new THREE.ExtrudeGeometry(fShape, { depth: 0.09, bevelEnabled: false, curveSegments: 12 });
+  fGeo.translate(0, baseY, zFace + 0.01);
+  parts.push(colorizeGeometry(fGeo, pal.frame));
+  fGeo.dispose();
+
+  // Parteluces y repisa inferior
+  parts.push(box(0.036, rectH + r, 0.04, 0, baseY + (rectH + r) * 0.5, zFace + 0.05, pal.frame));
+  parts.push(box(ww, 0.036, 0.04, 0, baseY + rectH, zFace + 0.05, pal.frame));
+  parts.push(box(ww + 0.22, 0.075, 0.16, 0, baseY - 0.02, zFace + 0.06, pal.wood));
+
+  return mergeParts(parts);
+}
+
+/**
+ * Muro rústico de tablones verticales de madera (reutilizado del cobertizo detallado).
+ */
+export function buildWallWoodPlanks(palette = DEFAULT_KIT_PALETTE, { hasPlinth = true } = {}) {
+  const pal = { ...DEFAULT_KIT_PALETTE, ...palette };
+  const { U, H, T, OVERLAP } = KIT_SPEC;
+  const zFace = T * 0.5;
+  const parts = [];
+
+  parts.push(box(U + OVERLAP, H + OVERLAP, T, 0, H * 0.5, 0, pal.woodDark));
+  const plankCount = 9;
+  const pw = (U + OVERLAP) / plankCount;
+  for (let i = 0; i < plankCount; i++) {
+    const px = -(U + OVERLAP) * 0.5 + (i + 0.5) * pw;
+    const col = i % 2 === 0 ? pal.plank : pal.wood;
+    parts.push(box(pw - 0.018, H - 0.14, 0.04, px, H * 0.5, zFace + 0.015, col));
+  }
+  parts.push(box(U + OVERLAP, 0.12, T + 0.06, 0, H - 0.06, 0, pal.woodDark));
+  if (hasPlinth) {
+    parts.push(box(U + OVERLAP, 0.24, T + 0.05, 0, 0.12, 0, pal.plinth));
+  }
+  return mergeParts(parts);
+}
+
+/**
+ * Techo piramidal / a cuatro aguas para torres mirador Ghibli (con alero amplio y remate).
+ */
+export function buildRoofPyramid(spanCols = 1, depthRows = 1, palette = DEFAULT_KIT_PALETTE, {
+  peakHeight = 1.65,
+} = {}) {
+  const pal = { ...DEFAULT_KIT_PALETTE, ...palette };
+  const { U, T, EAVE, OVERLAP } = KIT_SPEC;
+  const parts = [];
+
+  const w = spanCols * U + T + EAVE * 2.0;
+  const d = depthRows * U + T + EAVE * 2.0;
+
+  // Base de alero de madera embebida en la viga superior
+  parts.push(box(w - 0.12, 0.14 + OVERLAP, d - 0.12, 0, 0.05, 0, pal.roofTrim));
+
+  // Pirámide de 4 caras (ConeGeometry de 4 lados rotada 45°)
+  const pyr = new THREE.ConeGeometry(Math.SQRT1_2, peakHeight, 4, 1);
+  pyr.rotateY(Math.PI * 0.25);
+  pyr.scale(w, 1, d);
+  pyr.translate(0, peakHeight * 0.5 + 0.08, 0);
+  parts.push(colorizeGeometry(pyr, pal.roof));
+  pyr.dispose();
+
+  // Remate ornamental en la cúspide
+  parts.push(box(0.22, 0.24, 0.22, 0, peakHeight + 0.14, 0, pal.roofTrim));
+
+  return mergeParts(parts);
+}
+
+/**
+ * Chimenea exterior de cuerpo entero adosada al muro (reutilizada de la casa estrecha).
+ */
+export function buildExternalChimney(palette = DEFAULT_KIT_PALETTE, floors = 2) {
+  const pal = { ...DEFAULT_KIT_PALETTE, ...palette };
+  const { H, EMBED } = KIT_SPEC;
+  const totalH = floors * H + 1.35;
+  const parts = [
+    // Base ancha de piedra hundida en el suelo y embebida en el muro
+    box(0.84, H * 0.72 + 0.80, 0.58 + EMBED, 0, (H * 0.72 - 0.80) * 0.5, (0.58 - EMBED) * 0.5, pal.plinth),
+    // Cuerpo superior ligeramente más angosto
+    box(0.62, totalH - H * 0.65, 0.46 + EMBED, 0, H * 0.65 + (totalH - H * 0.65) * 0.5, (0.46 - EMBED) * 0.5, pal.wall),
+    // Collarín y sombrero
+    box(0.74, 0.13, 0.58, 0, totalH + 0.04, 0.23, pal.plinth),
+    box(0.42, 0.12, 0.34, 0, totalH + 0.12, 0.23, 0x2e2a26),
+    box(0.72, 0.07, 0.56, 0, totalH + 0.34, 0.23, pal.roof),
+    box(0.05, 0.22, 0.05, -0.24, totalH + 0.22, 0.06, pal.woodDark),
+    box(0.05, 0.22, 0.05,  0.24, totalH + 0.22, 0.06, pal.woodDark),
+    box(0.05, 0.22, 0.05, -0.24, totalH + 0.22, 0.40, pal.woodDark),
+    box(0.05, 0.22, 0.05,  0.24, totalH + 0.22, 0.40, pal.woodDark),
+  ];
+  return mergeParts(parts);
+}
+
+/**
+ * Techo inclinado delgado de zinc acanalado sinusoidal real (reutilizado del cobertizo).
+ */
+export function buildZincShedRoof(spanCols = 1, depthRows = 1, palette = DEFAULT_KIT_PALETTE) {
+  const pal = { ...DEFAULT_KIT_PALETTE, ...palette };
+  const { U, T, EAVE } = KIT_SPEC;
+  const parts = [];
+
+  const w = spanCols * U + T + EAVE * 1.4;
+  const d = depthRows * U + T + EAVE * 1.6;
+  const pitch = 0.24;
+
+  // Perfil sinusoidal delgado en X extruido a lo largo de Z
+  const waveCount = Math.max(8, Math.round(w * 5));
+  const amp = 0.032;
+  const thick = 0.035;
+  const shape = new THREE.Shape();
+  const steps = waveCount * 4;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const x = -w * 0.5 + t * w;
+    const y = Math.sin(t * waveCount * Math.PI * 2) * amp;
+    if (i === 0) shape.moveTo(x, y + thick);
+    else shape.lineTo(x, y + thick);
+  }
+  for (let i = steps; i >= 0; i--) {
+    const t = i / steps;
+    const x = -w * 0.5 + t * w;
+    const y = Math.sin(t * waveCount * Math.PI * 2) * amp;
+    shape.lineTo(x, y);
+  }
+  shape.closePath();
+
+  const sheet = new THREE.ExtrudeGeometry(shape, { depth: d, bevelEnabled: false });
+  sheet.translate(0, 0, -d * 0.5);
+  sheet.rotateX(pitch);
+  sheet.translate(0, 0.24, 0.04);
+  parts.push(colorizeGeometry(sheet, pal.zinc));
+  sheet.dispose();
+
+  // Travesaños de madera bajo la plancha
+  for (const lz of [-d * 0.34, d * 0.34]) {
+    parts.push(box(w - 0.16, 0.10, 0.10, 0, 0.16 - lz * Math.sin(pitch), lz, pal.woodDark));
+  }
+
+  return mergeParts(parts);
+}
+

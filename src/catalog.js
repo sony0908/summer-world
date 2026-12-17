@@ -38,7 +38,7 @@ import {
   buildModularPiecesShowcase,
   assembleModularCottage,
   assembleModularLInn,
-  assembleModularTerraceTower,
+  assembleModularLookoutVilla,
 } from './world/ModularAssembler.js';
 
 // =========================================================================
@@ -407,11 +407,11 @@ const TREE_VARIANTS = [
 const MODULAR_VARIANTS = [
   {
     id: 'pieces',
-    label: 'Todas las piezas (12)',
+    label: 'Todas las piezas (19)',
     module: 'ModularKit.js',
-    desc: 'Las 12 piezas armables en grilla estricta (U=2.0m, H=2.6m, solapamiento 4cm): muros lisos, ventanas con persianas/postigos/jardinera, puerta, pilar esquinero, porche, balcón, buhardilla, chimenea, escalera y techos herméticos.',
-    camPos: [15.5, 10.5, 17.5],
-    targetY: 1.6,
+    desc: 'Las 19 piezas armables en grilla estricta (U=2.0m, H=2.6m, solapamiento 4cm): muros lisos, entramado de madera, tablones rústicos, ventanas con persianas/tapaventanas madera/arco, puertas rectas y en arco, pilares, porches, balcón, buhardilla, chimeneas, escalera y 4 tipos de techos.',
+    camPos: [18.5, 11.8, 20.5],
+    targetY: 1.8,
     build(seed) {
       return makePropMesh(buildModularPiecesShowcase(), seed, 24);
     },
@@ -420,7 +420,7 @@ const MODULAR_VARIANTS = [
     id: 'cottage',
     label: 'Ensamblaje: Cabaña 2×2',
     module: 'ModularAssembler.js',
-    desc: 'Cabaña ensamblada 100% con el kit modular: pilares esquineros automáticos, cimentación hundida, techo a dos aguas con hastiales sellados, porche, buhardilla y chimenea incrustados sin rendijas.',
+    desc: 'Cabaña armada con el kit modular: puerta en arco, tapaventanas de madera con lamas, entramado de vigas, porche, buhardilla y chimenea incrustados sin rendijas.',
     camPos: [9.4, 5.4, 10.6],
     targetY: 2.3,
     build(seed) {
@@ -431,7 +431,7 @@ const MODULAR_VARIANTS = [
     id: 'l_inn',
     label: 'Ensamblaje: Posada en L',
     module: 'ModularAssembler.js',
-    desc: 'Posada modular de 2 pisos en L armada por mapa de ocupación 3D: elimina muros interiores redundantes, sella la esquina interior en L automáticamente y acopla porche doble + balcón + chimenea.',
+    desc: 'Posada modular de 2 pisos en L con puerta y ventana en arco, tapaventanas de madera, esquina interior sellada automáticamente, porche doble, balcón y chimenea.',
     camPos: [12.5, 7.2, 13.8],
     targetY: 3.1,
     build(seed) {
@@ -439,14 +439,14 @@ const MODULAR_VARIANTS = [
     },
   },
   {
-    id: 'terrace_tower',
-    label: 'Ensamblaje: Torre terraza',
+    id: 'lookout_villa',
+    label: 'Ensamblaje: Villa mirador',
     module: 'ModularAssembler.js',
-    desc: 'Torre mediterránea modular de 2 pisos con techo plano y parapeto + ala lateral a dos aguas + balcón y escalera exterior anclados por socket sin espacios vacíos.',
-    camPos: [11.8, 7.0, 12.8],
-    targetY: 3.1,
+    desc: 'Villa costera Ghibli armada con el kit: cabaña principal 2×2 con porche y chimenea exterior + torre mirador esbelta con techo piramidal y ventanas en arco + cobertizo anexo de tablones y zinc acanalado.',
+    camPos: [12.2, 6.8, 13.4],
+    targetY: 2.9,
     build(seed) {
-      return makePropMesh(assembleModularTerraceTower(seed), seed, 24);
+      return makePropMesh(assembleModularLookoutVilla(seed), seed, 24);
     },
   },
 ];
@@ -461,7 +461,7 @@ const CATALOG_ITEMS = [
   {
     id: 'modular',
     name: 'Kit Modular',
-    tag: '12 piezas + reglas',
+    tag: '19 piezas + reglas',
     module: 'ModularKit + Assembler',
     desc: 'Paquete de piezas 3D armables con 5 reglas de ensamblaje hermético (grilla exacta, solapamiento de 4 cm, sellado de esquinas, cimentación en pendiente y encastre de anexos).',
     showPedestal: true,

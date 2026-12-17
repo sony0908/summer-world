@@ -34,6 +34,12 @@ import {
 import { buildPalmTreeGeometry } from './world/PalmBuilder.js';
 import { createBirdFlock } from './world/BirdBuilder.js';
 import { buildStreetLampGeometry, buildWoodenBenchGeometry } from './world/PropBuilder.js';
+import {
+  buildModularPiecesShowcase,
+  assembleModularCottage,
+  assembleModularLInn,
+  assembleModularTerraceTower,
+} from './world/ModularAssembler.js';
 
 // =========================================================================
 // 1. RENDERIZADOR, CÁMARA Y ORBIT CONTROLS
@@ -68,6 +74,7 @@ let currentSeed = 1042;
 let currentAssetId = 'houses';
 let currentHouseVariant = 'village';
 let currentTreeVariant = 'all';
+let currentModularVariant = 'pieces';
 
 function getCatalogPreset(idx) {
   const base = LIGHTING_PRESETS[idx];
@@ -395,12 +402,86 @@ const TREE_VARIANTS = [
 ];
 
 // =========================================================================
+// 5B. SUB-VARIANTES DEL APARTADO "KIT MODULAR"
+// =========================================================================
+const MODULAR_VARIANTS = [
+  {
+    id: 'pieces',
+    label: 'Todas las piezas (12)',
+    module: 'ModularKit.js',
+    desc: 'Las 12 piezas armables en grilla estricta (U=2.0m, H=2.6m, solapamiento 4cm): muros lisos, ventanas con persianas/postigos/jardinera, puerta, pilar esquinero, porche, balcón, buhardilla, chimenea, escalera y techos herméticos.',
+    camPos: [15.5, 10.5, 17.5],
+    targetY: 1.6,
+    build(seed) {
+      return makePropMesh(buildModularPiecesShowcase(), seed, 24);
+    },
+  },
+  {
+    id: 'cottage',
+    label: 'Ensamblaje: Cabaña 2×2',
+    module: 'ModularAssembler.js',
+    desc: 'Cabaña ensamblada 100% con el kit modular: pilares esquineros automáticos, cimentación hundida, techo a dos aguas con hastiales sellados, porche, buhardilla y chimenea incrustados sin rendijas.',
+    camPos: [9.4, 5.4, 10.6],
+    targetY: 2.3,
+    build(seed) {
+      return makePropMesh(assembleModularCottage(seed), seed, 24);
+    },
+  },
+  {
+    id: 'l_inn',
+    label: 'Ensamblaje: Posada en L',
+    module: 'ModularAssembler.js',
+    desc: 'Posada modular de 2 pisos en L armada por mapa de ocupación 3D: elimina muros interiores redundantes, sella la esquina interior en L automáticamente y acopla porche doble + balcón + chimenea.',
+    camPos: [12.5, 7.2, 13.8],
+    targetY: 3.1,
+    build(seed) {
+      return makePropMesh(assembleModularLInn(seed), seed, 24);
+    },
+  },
+  {
+    id: 'terrace_tower',
+    label: 'Ensamblaje: Torre terraza',
+    module: 'ModularAssembler.js',
+    desc: 'Torre mediterránea modular de 2 pisos con techo plano y parapeto + ala lateral a dos aguas + balcón y escalera exterior anclados por socket sin espacios vacíos.',
+    camPos: [11.8, 7.0, 12.8],
+    targetY: 3.1,
+    build(seed) {
+      return makePropMesh(assembleModularTerraceTower(seed), seed, 24);
+    },
+  },
+];
+
+// =========================================================================
 // 6. APARTADOS PRINCIPALES DEL CATÁLOGO
 // =========================================================================
 const FLAT_ELEVATION = 3.0;
 const flatHeight = () => FLAT_ELEVATION;
 
 const CATALOG_ITEMS = [
+  {
+    id: 'modular',
+    name: 'Kit Modular',
+    tag: '12 piezas + reglas',
+    module: 'ModularKit + Assembler',
+    desc: 'Paquete de piezas 3D armables con 5 reglas de ensamblaje hermético (grilla exacta, solapamiento de 4 cm, sellado de esquinas, cimentación en pendiente y encastre de anexos).',
+    showPedestal: true,
+    variants: MODULAR_VARIANTS,
+    getVariantId: () => currentModularVariant,
+    setVariantId: (v) => { currentModularVariant = v; },
+    build(seed) {
+      const v = MODULAR_VARIANTS.find((x) => x.id === currentModularVariant) || MODULAR_VARIANTS[0];
+      return {
+        object: v.build(seed),
+        overrideMeta: {
+          name: `Kit Modular · ${v.label}`,
+          module: v.module,
+          desc: v.desc,
+          camPos: v.camPos,
+          targetY: v.targetY,
+        },
+      };
+    },
+  },
   {
     id: 'houses',
     name: 'Casas',

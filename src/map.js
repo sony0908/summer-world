@@ -230,9 +230,174 @@ async function loadRealPlace(name, lat, lon, radius = 260) {
     const s = world.stats;
     placeStatusEl.textContent =
       `${s.buildings} casas · ${s.roads} calles · ${s.pines + s.trees} árboles · ${elev.centerElevationM} msnm`;
+    renderMinimapBase(world.mapLayout);
   } catch (err) {
     console.error('Error construyendo mapa real:', err);
     placeStatusEl.textContent = `Error al generar: ${err.message || err}`;
+  }
+}
+
+// =========================================================================
+// 4B. MINIMAPA EN VIVO (ESQUINA SUPERIOR IZQUIERDA)
+// =========================================================================
+const minimapCard = document.getElementById('minimap-card');
+const minimapCanvas = document.getElementById('minimap-canvas');
+const minimapCtx = minimapCanvas ? minimapCanvas.getContext('2d') : null;
+const mmNearEl = document.getElementById('mm-near');
+const mmToggleBtn = document.getElementById('btn-toggle-minimap');
+const minimapBaseCanvas = document.createElement('canvas');
+minimapBaseCanvas.width = 296;
+minimapBaseCanvas.height = 296;
+const minimapBaseCtx = minimapBaseCanvas.getContext('2d');
+let minimapReady = false;
+
+if (minimapCard) {
+  ['pointerdown', 'mousedown', 'touchstart'].forEach((ev) => {
+    minimapCard.addEventListener(ev, (e) => e.stopPropagation());
+  });
+}
+if (mmToggleBtn && minimapCard) {
+  mmToggleBtn.addEventListener('click', () => {
+    const collapsed = minimapCard.classList.toggle('collapsed');
+    mmToggleBtn.textContent = collapsed ? '+' : '−';
+  });
+}
+
+function renderMinimapBase(layout) {
+  if (!layout || !minimapBaseCtx) return;
+  const ctx = minimapBaseCtx;
+  const W = minimapBaseCanvas.width;
+  const H = minimapBaseCanvas.height;
+  const size = layout.worldSize || MAP_WORLD_SIZE;
+  const toX = (x) => ((x / size) + 0.5) * W;
+  const toY = (z) => ((z / size) + 0.5) * H;
+  const pxPerM = W / size;
+
+  // Fondo verde prado gouache + marco sutil de bosque exterior
+  ctx.fillStyle = '#5e8f66';
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#7bb07e';
+  ctx.fillRect(W * 0.14, H * 0.12, W * 0.72, H * 0.76);
+
+  // Áreas verdes / cancha abierta
+  for (const cl of layout.openClearings || []) {
+    ctx.fillStyle = '#8ec48a';
+    ctx.fillRect(toX(cl.cx - cl.rx), toY(cl.cz - cl.rz), cl.rx * 2 * pxPerM, cl.rz * 2 * pxPerM);
+    ctx.strokeStyle = 'rgba(250, 244, 230, 0.55)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(toX(cl.cx - cl.rx) + 3, toY(cl.cz - cl.rz) + 3, cl.rx * 2 * pxPerM - 6, cl.rz * 2 * pxPerM - 6);
+  }
+
+  // Río / estero
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (const w of layout.waterways || []) {
+    if (w.pts.length < 2) continue;
+    ctx.beginPath();
+    ctx.moveTo(toX(w.pts[0].x), toY(w.pts[0].z));
+    for (let i = 1; i < w.pts.length; i++) ctx.lineTo(toX(w.pts[i].x), toY(w.pts[i].z));
+    ctx.strokeStyle = '#4e96c7';
+    ctx.lineWidth = Math.max(4, w.width * pxPerM);
+    ctx.stroke();
+  }
+
+  // Calles y caminos
+  for (const r of layout.roads || []) {
+    if (r.pts.length < 2) continue;
+    ctx.beginPath();
+    ctx.moveTo(toX(r.pts[0].x), toY(r.pts[0].z));
+    for (let i = 1; i < r.pts.length; i++) ctx.lineTo(toX(r.pts[i].x), toY(r.pts[i].z));
+    ctx.strokeStyle = '#b9aa92';
+    ctx.lineWidth = Math.max(4.5, r.width * pxPerM + 2);
+    ctx.stroke();
+    ctx.strokeStyle = '#efe5d1';
+    ctx.lineWidth = Math.max(3, r.width * pxPerM);
+    ctx.stroke();
+  }
+
+  // Casas y edificios colocados
+  for (const b of layout.buildings || []) {
+    ctx.save();
+    ctx.translate(toX(b.cx), toY(b.cz));
+    ctx.rotate(-b.angle);
+    const bw = Math.max(4, b.width * pxPerM);
+    const bd = Math.max(4, b.depth * pxPerM);
+    const isLandmark = b.kind === 'school' || b.kind === 'market' || Boolean(b.name);
+    ctx.fillStyle = isLandmark ? '#b95439' : '#c97b59';
+    ctx.strokeStyle = '#5a3a2a';
+    ctx.lineWidth = 1.2;
+    ctx.fillRect(-bw * 0.5, -bd * 0.5, bw, bd);
+    ctx.strokeRect(-bw * 0.5, -bd * 0.5, bw, bd);
+    ctx.restore();
+  }
+
+  // Brújula discreta "N" arriba
+  ctx.fillStyle = 'rgba(250, 244, 230, 0.88)';
+  ctx.beginPath();
+  ctx.arc(W - 18, 18, 11, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#3f3930';
+  ctx.font = 'bold 13px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('N', W - 18, 18.5);
+
+  minimapReady = true;
+}
+
+function drawMinimapFrame(px, pz, yaw) {
+  if (!minimapReady || !minimapCtx || minimapCard?.classList.contains('collapsed')) return;
+  const W = minimapCanvas.width;
+  const H = minimapCanvas.height;
+  const layout = world.mapLayout;
+  const size = layout?.worldSize || MAP_WORLD_SIZE;
+  const mx = ((px / size) + 0.5) * W;
+  const my = ((pz / size) + 0.5) * H;
+
+  minimapCtx.clearRect(0, 0, W, H);
+  minimapCtx.drawImage(minimapBaseCanvas, 0, 0);
+
+  // Dirección en pantalla del minimapa (forward = (sin(yaw), cos(yaw)) en (X, Z))
+  const heading = Math.atan2(Math.cos(yaw), Math.sin(yaw));
+
+  // Cono de visión suave
+  minimapCtx.save();
+  minimapCtx.translate(mx, my);
+  minimapCtx.rotate(heading);
+  minimapCtx.beginPath();
+  minimapCtx.moveTo(0, 0);
+  minimapCtx.arc(0, 0, 26, -0.45, 0.45);
+  minimapCtx.closePath();
+  minimapCtx.fillStyle = 'rgba(47, 125, 91, 0.34)';
+  minimapCtx.fill();
+
+  // Flecha del jugador
+  minimapCtx.beginPath();
+  minimapCtx.moveTo(10, 0);
+  minimapCtx.lineTo(-6, -6);
+  minimapCtx.lineTo(-3, 0);
+  minimapCtx.lineTo(-6, 6);
+  minimapCtx.closePath();
+  minimapCtx.fillStyle = '#1f6e4d';
+  minimapCtx.strokeStyle = '#fffdf7';
+  minimapCtx.lineWidth = 2.4;
+  minimapCtx.stroke();
+  minimapCtx.fill();
+  minimapCtx.restore();
+
+  // Mostrar hito cercano en el encabezado del minimapa
+  if (mmNearEl && layout?.buildings) {
+    let bestName = '';
+    let bestD = 42;
+    for (const b of layout.buildings) {
+      if (!b.name) continue;
+      const d = Math.hypot(b.cx - px, b.cz - pz);
+      if (d < bestD) {
+        bestD = d;
+        bestName = b.name;
+      }
+    }
+    mmNearEl.textContent = bestName || 'Villa San Pedro';
   }
 }
 
@@ -323,6 +488,7 @@ function animate() {
 
   controller.update(dt, world.colliderBVH, world.getHeight);
   world.update(elapsed);
+  drawMinimapFrame(controller.position.x, controller.position.z, controller.yaw);
 
   const flash = lightningSystem.update(dt, camera.position, currentWeather >= 0.85);
   skyDome.material.uniforms.uLightning.value = flash;

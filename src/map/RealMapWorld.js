@@ -341,6 +341,7 @@ export class RealMapWorld {
     const isInClearing = (x, z, pad = 0) =>
       openClearings.some((cl) => Math.abs(x - cl.cx) < cl.rx + pad && Math.abs(z - cl.cz) < cl.rz + pad);
 
+    const placedBuildingsList = [];
     let placedBuildings = 0;
     for (let i = 0; i < buildings.length && placedBuildings < 95; i++) {
       const b = buildings[i];
@@ -399,6 +400,7 @@ export class RealMapWorld {
       colliderPieces.push(colBox);
 
       occupied.push({ x: b.cx, z: b.cz, r: Math.max(b.width, b.depth) * 0.55 + 1.8 });
+      placedBuildingsList.push(b);
       placedBuildings++;
     }
 
@@ -595,6 +597,13 @@ export class RealMapWorld {
       roads: roads.length,
       trees: treeCount,
       pines: pineCount,
+    };
+    this.mapLayout = {
+      roads,
+      waterways: osm.waterways || [],
+      buildings: placedBuildingsList,
+      openClearings,
+      worldSize: MAP_WORLD_SIZE,
     };
   }
 

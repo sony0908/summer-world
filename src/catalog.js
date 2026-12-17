@@ -35,6 +35,8 @@ import { buildPalmTreeGeometry } from './world/PalmBuilder.js';
 import { createBirdFlock } from './world/BirdBuilder.js';
 import { buildStreetLampGeometry, buildWoodenBenchGeometry } from './world/PropBuilder.js';
 import {
+  DEFAULT_BUILDER_CONFIG,
+  assembleCustomModularCombo,
   buildModularPiecesShowcase,
   assembleModularCottage,
   assembleModularLInn,
@@ -457,7 +459,24 @@ const MODULAR_VARIANTS = [
 const FLAT_ELEVATION = 3.0;
 const flatHeight = () => FLAT_ELEVATION;
 
+const builderConfig = { ...DEFAULT_BUILDER_CONFIG };
+
 const CATALOG_ITEMS = [
+  {
+    id: 'modular_builder',
+    name: 'Combinador modular',
+    tag: 'Interactivo',
+    module: 'ModularAssembler.js',
+    desc: 'Combina libremente planta, pisos, tejado acanalado o de tejas con margen de madera, puertas en arco/rectas, tapaventanas de madera, muros y anexos sin rendijas.',
+    showPedestal: true,
+    camPos: [12.4, 6.8, 13.6],
+    targetY: 2.8,
+    build(seed) {
+      return {
+        object: makePropMesh(assembleCustomModularCombo(builderConfig, seed), seed, 24),
+      };
+    },
+  },
   {
     id: 'modular',
     name: 'Kit Modular',
@@ -711,6 +730,8 @@ function showAsset(id, resetCamera = true) {
   const meta = built.overrideMeta || item;
   pedestal.visible = item.showPedestal;
   renderSubVariants(item);
+  const builderEl = document.getElementById('modular-builder');
+  if (builderEl) builderEl.classList.toggle('visible', item.id === 'modular_builder');
 
   if (resetCamera) {
     camera.position.set(...meta.camPos);
@@ -727,6 +748,80 @@ function showAsset(id, resetCamera = true) {
     btn.classList.toggle('active', btn.dataset.id === item.id);
   });
 }
+
+// =========================================================================
+// 7B. CONTROLES INTERACTIVOS DEL COMBINADOR MODULAR
+// =========================================================================
+function syncBuilderUI() {
+  document.getElementById('mb-layout').value = builderConfig.layout;
+  document.getElementById('mb-floors').value = String(builderConfig.floors);
+  document.getElementById('mb-roof-style').value = builderConfig.roofStyle;
+  document.getElementById('mb-roof-shape').value = builderConfig.roofShape;
+  document.getElementById('mb-roof-color').value = `0x${builderConfig.roofColor.toString(16)}`;
+  document.getElementById('mb-door').value = builderConfig.doorType;
+  document.getElementById('mb-window').value = builderConfig.windowType;
+  document.getElementById('mb-sidewall').value = builderConfig.sideWall;
+  document.getElementById('mb-porch').checked = builderConfig.hasPorch;
+  document.getElementById('mb-balcony').checked = builderConfig.hasBalcony;
+  document.getElementById('mb-dormer').checked = builderConfig.hasDormer;
+  document.getElementById('mb-chimney').checked = builderConfig.hasChimney;
+  document.getElementById('mb-ext-chimney').checked = builderConfig.hasExtChimney;
+  document.getElementById('mb-shed').checked = builderConfig.hasShed;
+}
+
+function readBuilderUIAndRebuild() {
+  builderConfig.layout = document.getElementById('mb-layout').value;
+  builderConfig.floors = Number(document.getElementById('mb-floors').value);
+  builderConfig.roofStyle = document.getElementById('mb-roof-style').value;
+  builderConfig.roofShape = document.getElementById('mb-roof-shape').value;
+  builderConfig.roofColor = Number(document.getElementById('mb-roof-color').value);
+  builderConfig.doorType = document.getElementById('mb-door').value;
+  builderConfig.windowType = document.getElementById('mb-window').value;
+  builderConfig.sideWall = document.getElementById('mb-sidewall').value;
+  builderConfig.hasPorch = document.getElementById('mb-porch').checked;
+  builderConfig.hasBalcony = document.getElementById('mb-balcony').checked;
+  builderConfig.hasDormer = document.getElementById('mb-dormer').checked;
+  builderConfig.hasChimney = document.getElementById('mb-chimney').checked;
+  builderConfig.hasExtChimney = document.getElementById('mb-ext-chimney').checked;
+  builderConfig.hasShed = document.getElementById('mb-shed').checked;
+  if (currentAssetId === 'modular_builder') {
+    showAsset('modular_builder', false);
+  }
+}
+
+[
+  'mb-layout', 'mb-floors', 'mb-roof-style', 'mb-roof-shape',
+  'mb-roof-color', 'mb-door', 'mb-window', 'mb-sidewall',
+  'mb-porch', 'mb-balcony', 'mb-dormer', 'mb-chimney',
+  'mb-ext-chimney', 'mb-shed',
+].forEach((id) => {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener('change', readBuilderUIAndRebuild);
+});
+
+const randComboBtn = document.getElementById('btn-rand-combo');
+if (randComboBtn) {
+  randComboBtn.addEventListener('click', () => {
+    const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+    builderConfig.layout = pick(['cottage_2x2', 'long_3x2', 'l_shape', 'villa_tower']);
+    builderConfig.floors = pick([1, 2]);
+    builderConfig.roofStyle = pick(['corrugated', 'tiles']);
+    builderConfig.roofShape = pick(['gable', 'gable', 'pyramid']);
+    builderConfig.roofColor = pick([0xc96b4b, 0x5c7180, 0x7d8c98, 0xd0924b]);
+    builderConfig.doorType = pick(['arched_door', 'door']);
+    builderConfig.windowType = pick(['shutter', 'window', 'arched_window']);
+    builderConfig.sideWall = pick(['timber', 'solid', 'planks']);
+    builderConfig.hasPorch = Math.random() > 0.25;
+    builderConfig.hasBalcony = builderConfig.floors === 2 && Math.random() > 0.35;
+    builderConfig.hasDormer = builderConfig.roofShape === 'gable' && Math.random() > 0.35;
+    builderConfig.hasChimney = Math.random() > 0.3;
+    builderConfig.hasExtChimney = !builderConfig.hasChimney && Math.random() > 0.4;
+    builderConfig.hasShed = Math.random() > 0.45;
+    syncBuilderUI();
+    showAsset('modular_builder', false);
+  });
+}
+syncBuilderUI();
 
 const listEl = document.getElementById('catalog-list');
 for (const item of CATALOG_ITEMS) {

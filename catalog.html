@@ -62,6 +62,98 @@
 
   <div id="sub-variants" aria-label="Variantes del apartado"></div>
 
+  <aside id="modular-builder" aria-label="Constructor de combinaciones modulares">
+    <div class="builder-head">
+      <strong>Combinador Modular</strong>
+      <button id="btn-rand-combo" class="mini-btn" type="button">Aleatorizar</button>
+    </div>
+
+    <div class="builder-group">
+      <label>Planta / Forma</label>
+      <select id="mb-layout">
+        <option value="cottage_2x2">Cabaña 2×2</option>
+        <option value="long_3x2">Casa alargada 3×2</option>
+        <option value="l_shape">Posada en L</option>
+        <option value="villa_tower">Villa con mirador</option>
+      </select>
+    </div>
+
+    <div class="builder-row">
+      <div class="builder-group">
+        <label>Pisos</label>
+        <select id="mb-floors">
+          <option value="1">1 piso</option>
+          <option value="2">2 pisos</option>
+        </select>
+      </div>
+      <div class="builder-group">
+        <label>Tejado</label>
+        <select id="mb-roof-style">
+          <option value="corrugated">Acanalado (cobertizo)</option>
+          <option value="tiles">Tejas</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="builder-row">
+      <div class="builder-group">
+        <label>Forma techo</label>
+        <select id="mb-roof-shape">
+          <option value="gable">Dos aguas</option>
+          <option value="pyramid">Piramidal 4 aguas</option>
+        </select>
+      </div>
+      <div class="builder-group">
+        <label>Color techo</label>
+        <select id="mb-roof-color">
+          <option value="0xc96b4b">Terracota</option>
+          <option value="0x5c7180">Azul pizarra</option>
+          <option value="0x7d8c98">Zinc gris</option>
+          <option value="0xd0924b">Ocre soleado</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="builder-row">
+      <div class="builder-group">
+        <label>Puerta</label>
+        <select id="mb-door">
+          <option value="arched_door">En arco</option>
+          <option value="door">Recta</option>
+        </select>
+      </div>
+      <div class="builder-group">
+        <label>Ventanas</label>
+        <select id="mb-window">
+          <option value="shutter">Tapaventanas madera</option>
+          <option value="window">Persianas</option>
+          <option value="arched_window">En arco</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="builder-group">
+      <label>Muros laterales</label>
+      <select id="mb-sidewall">
+        <option value="timber">Entramado de madera</option>
+        <option value="solid">Estuco liso</option>
+        <option value="planks">Tablones rústicos</option>
+      </select>
+    </div>
+
+    <div class="builder-group">
+      <label>Anexos acoplados</label>
+      <div class="builder-checks">
+        <label class="chk"><input type="checkbox" id="mb-porch" checked /> Porche</label>
+        <label class="chk"><input type="checkbox" id="mb-balcony" /> Balcón (2° piso)</label>
+        <label class="chk"><input type="checkbox" id="mb-dormer" checked /> Buhardilla</label>
+        <label class="chk"><input type="checkbox" id="mb-chimney" checked /> Chimenea</label>
+        <label class="chk"><input type="checkbox" id="mb-ext-chimney" /> Chimenea ext.</label>
+        <label class="chk"><input type="checkbox" id="mb-shed" /> Cobertizo zinc</label>
+      </div>
+    </div>
+  </aside>
+
   <section id="info-card">
     <div class="info-head">
       <h2 id="asset-name">Casa costera</h2>

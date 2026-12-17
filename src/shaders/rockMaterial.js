@@ -17,6 +17,7 @@ export function createRockMaterial(preset) {
         uSunColor: { value: preset.sunColor.clone() },
         uShadowTint: { value: preset.shadowTint.clone() },
         uFogColor: { value: preset.fogColor.clone() },
+        uSnowAmount: { value: 0 },
       },
     ]),
     vertexShader: /* glsl */ `
@@ -54,6 +55,7 @@ export function createRockMaterial(preset) {
       uniform vec3 uSunColor;
       uniform vec3 uShadowTint;
       uniform vec3 uFogColor;
+      uniform float uSnowAmount;
 
       float calcRoundedDirectionalShadow() {
         float shadow = 1.0;
@@ -93,6 +95,22 @@ export function createRockMaterial(preset) {
 
         vec3 baseShade = mix(darkCol, midCol, midBand);
         vec3 color = mix(baseShade, litCol, litBand);
+
+        // Manto limpio de nieve cel-shaded sobre las caras superiores de las rocas
+        if (uSnowAmount > 0.001) {
+          float gentleEdge = sin(vWorldPos.x * 1.4 + vWorldPos.z * 1.2) * 0.035;
+          float snowSignal = N.y + gentleEdge;
+          float sw = max(fwidth(snowSignal), 0.014);
+          float snowThresh = mix(0.98, 0.52, uSnowAmount);
+          float snowCap = smoothstep(snowThresh - sw, snowThresh + sw, snowSignal) * uSnowAmount;
+
+          vec3 snowLit = vec3(0.95, 0.97, 1.00) * mix(vec3(1.0), uSunColor, 0.30);
+          vec3 snowMid = vec3(0.84, 0.90, 0.96);
+          vec3 snowDark = vec3(0.69, 0.79, 0.90);
+          vec3 snowCol = mix(snowDark, snowMid, midBand);
+          snowCol = mix(snowCol, snowLit, litBand);
+          color = mix(color, snowCol, snowCap);
+        }
 
         float dist = length(vWorldPos - cameraPosition);
         float fog = smoothstep(46.0, 126.0, dist);

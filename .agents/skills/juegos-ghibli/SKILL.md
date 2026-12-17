@@ -78,7 +78,7 @@ Cuando se cree un juego nuevo, copiar o importar directamente los módulos neces
 - `shaders/skyCloudGLSL.js` + `shaders/skyShader.js` — Función GLSL compartida (`evalSummerSkyAndClouds`) 100% sin costuras en 360° (ruido 3D quíntico limpio de 2 octavas sobre `dir.xz`, sin micro-ruido sucio), morfología *dual-phase*, **sombras prolijas en bandas cel-shaded limpias usadas únicamente para definir volumen 3D** y control dinámico de clima `uWeather` (`0.0` despejado → `0.35` pocas nubes → `1.0` lluvia).
 - `shaders/terrainMaterial.js` — Suelo pasto liso + motas soleadas + playa con arena húmeda sincronizada con la marea (`uTime`) + modo nieve cel-shaded (`uSnowAmount`) + sombras redondeadas.
 - `shaders/seaMaterial.js` — Mar espejo estilo *Summer Afternoon* (`560×560m`) que llama a la misma `evalSummerSkyAndClouds` para reflejar **1-a-1 las nubes y el clima (`uWeather`)** en cintas horizontales onduladas, con marea viva entrando/saliendo de la playa, líneas finas limpias de oleaje y destellos nítidos de sol.
-- `shaders/rockMaterial.js` — 3 bandas cel-shaded para rocas.
+- `shaders/rockMaterial.js` — 3 bandas cel-shaded para rocas + manto superior de nieve limpia (`uSnowAmount`).
 - `shaders/bushMaterial.js` — Follaje Voronoi + viento + fade por líneas horizontales + capas de nieve superiores cel-shaded (`uSnowAmount`).
 - `shaders/grassMaterial.js` — Matitas instanciadas con onda de viento, recepción de sombras y escarcha invernal (`uSnowAmount`).
 - `shaders/treeMaterial.js` — `createTreeCanopyMaterial`, `createPineCanopyMaterial` (verde bosque oscuro), `createTreeTrunkMaterial`, con capas de nieve cel-shaded en copas (`uSnowAmount`).

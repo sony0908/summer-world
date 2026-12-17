@@ -971,6 +971,7 @@ const snowBtn = document.getElementById('btn-snow');
 function toggleSnowMode() {
   isSnowy = !isSnowy;
   const v = isSnowy ? 1 : 0;
+  rockMat.uniforms.uSnowAmount.value = v;
   treeCanopyMat.uniforms.uSnowAmount.value = v;
   pineCanopyMat.uniforms.uSnowAmount.value = v;
   bushMat.uniforms.uSnowAmount.value = v;

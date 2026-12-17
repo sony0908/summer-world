@@ -8,6 +8,7 @@ import { createLightningSystem } from './world/LightningSystem.js';
 import { createLowMistSystem } from './world/LowMistSystem.js';
 import { FirstPersonController } from './player/FirstPersonController.js';
 import { PRESET_PLACES, fetchElevationSampler, fetchOSMFeatures } from './map/GeoDataLoader.js';
+import { getVillaSanPedroData } from './map/VillaSanPedroMap.js';
 import { RealMapWorld, MAP_WORLD_SIZE } from './map/RealMapWorld.js';
 
 // =========================================================================
@@ -192,18 +193,34 @@ const inpLon = document.getElementById('inp-lon');
 
 async function loadRealPlace(name, lat, lon, radius = 260) {
   placeNameEl.textContent = name;
-  placeStatusEl.textContent = 'Escaneando relieve satelital y OpenStreetMap…';
+  placeStatusEl.textContent = 'Escaneando relieve satelital y plano del pueblo…';
   inpLat.value = lat.toFixed(4);
   inpLon.value = lon.toFixed(4);
 
   try {
-    const [elev, osm] = await Promise.all([
-      fetchElevationSampler(lat, lon, MAP_WORLD_SIZE),
-      fetchOSMFeatures(lat, lon, radius),
-    ]);
+    const isVillaSanPedro = Math.abs(lat - (-39.2689)) < 0.004 && Math.abs(lon - (-71.7853)) < 0.004;
+
+    const elev = await fetchElevationSampler(lat, lon, MAP_WORLD_SIZE);
+    const osm = isVillaSanPedro
+      ? getVillaSanPedroData()
+      : await fetchOSMFeatures(lat, lon, radius);
+
+    // En Villa San Pedro suavizamos suavemente la terraza urbana manteniendo las colinas y ribera reales
+    let heightFn = elev.getHeight;
+    if (isVillaSanPedro) {
+      const baseH = elev.getHeight(0, 10);
+      heightFn = (x, z) => {
+        const raw = elev.getHeight(x, z);
+        const dx = Math.max(0, Math.abs(x - 10) - 96);
+        const dz = Math.max(0, Math.abs(z + 4) - 96);
+        const edgeDist = Math.hypot(dx, dz);
+        const outerFactor = Math.min(1, edgeDist / 48);
+        return baseH + (raw - baseH) * (0.14 + 0.86 * outerFactor * outerFactor);
+      };
+    }
 
     const seed = Math.abs(Math.round(lat * 10000 + lon * 10000)) || 3926;
-    world.buildFromGeoData({ getHeight: elev.getHeight, osm, seed });
+    world.buildFromGeoData({ getHeight: heightFn, osm, seed });
     world.setSnowAmount(isSnowy ? 1 : 0);
     world.setFogDensity(currentFog);
     world.setWindStrength(currentWind);

@@ -306,6 +306,7 @@ export class RealMapWorld {
     }
 
     // 3) Convertir cada edificio real en una casa Ghibli limpia orientada a su calle
+    //    con validación estricta de 5 puntos (centro + 4 esquinas) para CERO casas sobre caminos
     const houseBuilders1F = [
       buildLowPorchHouseGeometry,
       buildCoastalHouseGeometry,
@@ -318,17 +319,45 @@ export class RealMapWorld {
       buildCoastalHouseGeometry,
     ];
 
+    const isFootprintOnRoad = (cx, cz, w, d, angle) => {
+      if (isOnRoadOrWater(cx, cz, 1.4)) return true;
+      const hw = w * 0.46;
+      const hd = d * 0.46;
+      const c = Math.cos(angle);
+      const s = Math.sin(angle);
+      const corners = [
+        [-hw, -hd], [hw, -hd], [-hw, hd], [hw, hd],
+        [0, -hd], [0, hd], [-hw, 0], [hw, 0],
+      ];
+      for (const [lx, lz] of corners) {
+        const wx = cx + lx * c - lz * s;
+        const wz = cz + lx * s + lz * c;
+        if (isOnRoadOrWater(wx, wz, 1.0)) return true;
+      }
+      return false;
+    };
+
+    const openClearings = osm.openClearings || [];
+    const isInClearing = (x, z, pad = 0) =>
+      openClearings.some((cl) => Math.abs(x - cl.cx) < cl.rx + pad && Math.abs(z - cl.cz) < cl.rz + pad);
+
     let placedBuildings = 0;
     for (let i = 0; i < buildings.length && placedBuildings < 95; i++) {
       const b = buildings[i];
-      if (Math.hypot(b.cx, b.cz) > 145) continue;
+      if (Math.hypot(b.cx, b.cz) > 152) continue;
+      if (isFootprintOnRoad(b.cx, b.cz, b.width, b.depth, b.angle)) continue;
+      if (isInClearing(b.cx, b.cz, 1.0)) continue;
 
-      const isSmall = b.width * b.depth < 24;
-      const builderFn = isSmall
-        ? buildWoodenShedGeometry
-        : (b.levels >= 2
-          ? houseBuilders2F[i % houseBuilders2F.length]
-          : houseBuilders1F[i % houseBuilders1F.length]);
+      const isSmall = b.kind === 'shed' || (b.width * b.depth < 24);
+      const builderFn = b.kind === 'school'
+        ? buildDormerHouseGeometry
+        : b.kind === 'market'
+          ? buildLShapedHouseGeometry
+          : isSmall
+            ? buildWoodenShedGeometry
+            : (b.levels >= 2
+              ? houseBuilders2F[i % houseBuilders2F.length]
+              : houseBuilders1F[i % houseBuilders1F.length]);
 
       const geo = builderFn(seed + i * 17 + 3);
       geo.computeBoundingBox();
@@ -337,9 +366,10 @@ export class RealMapWorld {
       const baseD = Math.max(1, bb.max.z - bb.min.z);
 
       // Ajustar escala respetando proporciones limpias del estilo Ghibli
-      const sx = THREE.MathUtils.clamp(b.width / baseW, 0.72, 1.55);
-      const sz = THREE.MathUtils.clamp(b.depth / baseD, 0.72, 1.55);
-      const sy = THREE.MathUtils.clamp((sx + sz) * 0.5, 0.85, 1.28);
+      const maxScale = b.kind === 'school' ? 2.4 : 1.55;
+      const sx = THREE.MathUtils.clamp(b.width / baseW, 0.72, maxScale);
+      const sz = THREE.MathUtils.clamp(b.depth / baseD, 0.72, maxScale);
+      const sy = THREE.MathUtils.clamp((sx + sz) * 0.5, 0.85, b.kind === 'school' ? 1.42 : 1.24);
 
       // Asentar sobre la esquina más baja del terreno para que nunca flote en pendientes
       const hw = b.width * 0.42;
@@ -368,22 +398,23 @@ export class RealMapWorld {
       colBox.translate(b.cx, minY - 0.18, b.cz);
       colliderPieces.push(colBox);
 
-      occupied.push({ x: b.cx, z: b.cz, r: Math.max(b.width, b.depth) * 0.62 + 2.2 });
+      occupied.push({ x: b.cx, z: b.cz, r: Math.max(b.width, b.depth) * 0.55 + 1.8 });
       placedBuildings++;
     }
 
-    // 4) Faroles y bancas a lo largo de las calles principales
+    // 4) Faroles y bancas a lo largo de las calles principales y alrededor de la cancha/plaza
     let propsPlaced = 0;
     for (const road of roads) {
-      for (let i = 0; i < road.pts.length - 1 && propsPlaced < 18; i++) {
+      for (let i = 0; i < road.pts.length - 1 && propsPlaced < 20; i++) {
         const a = road.pts[i];
         const b = road.pts[i + 1];
-        if (Math.hypot(a.x, a.z) > 105) continue;
+        if (Math.hypot(a.x, a.z) > 115) continue;
         const angle = Math.atan2(b.z - a.z, b.x - a.x);
         const nx = -Math.sin(angle);
         const nz = Math.cos(angle);
-        const px = a.x + nx * (road.width * 0.5 + 1.1);
-        const pz = a.z + nz * (road.width * 0.5 + 1.1);
+        const px = a.x + nx * (road.width * 0.5 + 1.3);
+        const pz = a.z + nz * (road.width * 0.5 + 1.3);
+        if (isOnRoadOrWater(px, pz, 0.9)) continue;
         if (occupied.some((o) => Math.hypot(o.x - px, o.z - pz) < o.r)) continue;
 
         const py = getHeight(px, pz);
@@ -398,43 +429,51 @@ export class RealMapWorld {
         if (propsPlaced % 3 === 0) {
           const bx = px + Math.cos(angle) * 2.2;
           const bz = pz + Math.sin(angle) * 2.2;
-          const benchGeo = buildWoodenBenchGeometry();
-          const bench = new THREE.Mesh(benchGeo, this.propMaterial);
-          bench.position.set(bx, getHeight(bx, bz) - 0.04, bz);
-          bench.rotation.y = -angle;
-          bench.castShadow = true;
-          bench.receiveShadow = true;
-          bench.add(createSketchLines(benchGeo, { seed: seed + propsPlaced * 11, thresholdAngle: 28 }));
-          this.group.add(bench);
+          if (!isOnRoadOrWater(bx, bz, 1.0)) {
+            const benchGeo = buildWoodenBenchGeometry();
+            const bench = new THREE.Mesh(benchGeo, this.propMaterial);
+            bench.position.set(bx, getHeight(bx, bz) - 0.04, bz);
+            bench.rotation.y = -angle;
+            bench.castShadow = true;
+            bench.receiveShadow = true;
+            bench.add(createSketchLines(benchGeo, { seed: seed + propsPlaced * 11, thresholdAngle: 28 }));
+            this.group.add(bench);
+          }
         }
 
-        occupied.push({ x: px, z: pz, r: 2.5 });
+        occupied.push({ x: px, z: pz, r: 2.2 });
         propsPlaced++;
       }
     }
 
-    // 5) Bosque sureño de Pucón: pinos cónicos oscuros + árboles frondosos (evitando calles y casas)
+    // 5) Bosque sureño de Pucón: cinturón denso en el perímetro + árboles de patio en el interior
     const pineCanopies = [];
     const pineTrunks = [];
     const treeCanopies = [];
     const treeTrunks = [];
     const treeFootprints = [...occupied];
+    const isInsideCore = osm.isInsideVillageCore || (() => false);
 
     let pineCount = 0;
     let treeCount = 0;
-    const totalAttempts = 210;
+    const totalAttempts = 420;
 
-    for (let i = 0; i < totalAttempts && (pineCount + treeCount) < 88; i++) {
-      const ang = rand() * Math.PI * 2;
-      const rad = 10 + Math.sqrt(rand()) * 138;
-      const x = Math.cos(ang) * rad;
-      const z = Math.sin(ang) * rad;
-      if (isOnRoadOrWater(x, z, 3.2)) continue;
-      if (treeFootprints.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + 3.8)) continue;
+    for (let i = 0; i < totalAttempts && (pineCount + treeCount) < 135; i++) {
+      const x = (rand() - 0.5) * (MAP_WORLD_SIZE - 36);
+      const z = (rand() - 0.5) * (MAP_WORLD_SIZE - 36);
+      const inside = isInsideCore(x, z);
+
+      // En el interior del pueblo solo dejamos árboles dispersos en patios; afuera bosque denso
+      if (inside && rand() > 0.24) continue;
+      if (isInClearing(x, z, 2.0)) continue;
+      if (isOnRoadOrWater(x, z, inside ? 3.5 : 3.0)) continue;
+
+      const minSep = inside ? 3.2 : 2.6;
+      if (treeFootprints.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + minSep)) continue;
 
       const y = getHeight(x, z);
-      const isPine = rand() < 0.58; // Pucón: mayoría de pinos y bosque siempreverde
-      const scale = 0.85 + rand() * 0.45;
+      const isPine = inside ? rand() < 0.35 : rand() < 0.62; // Más pinos en el bosque exterior, más caducifolios en patios
+      const scale = inside ? (0.72 + rand() * 0.34) : (0.90 + rand() * 0.48);
 
       if (isPine) {
         const p = buildConicalPine(seed + i * 29);
@@ -455,7 +494,7 @@ export class RealMapWorld {
         treeTrunks.push(t.trunkGeometry);
         treeCount++;
       }
-      treeFootprints.push({ x, z, r: 2.6 * scale });
+      treeFootprints.push({ x, z, r: 2.5 * scale });
     }
 
     const safeMerge = (geos) => {
@@ -493,8 +532,8 @@ export class RealMapWorld {
       }
     }
 
-    // 6) Arbustos Voronoi y pasto instanciado (respetando calles)
-    const bushHeight = (x, z) => (isOnRoadOrWater(x, z, 2.0) ? -5.0 : getHeight(x, z));
+    // 6) Arbustos Voronoi y pasto instanciado (respetando calles y cancha)
+    const bushHeight = (x, z) => (isOnRoadOrWater(x, z, 2.2) || isInClearing(x, z, 0) ? -5.0 : getHeight(x, z));
     const { geometry: bushGeo, footprints: bushFootprints } = buildBushes(
       seed + 5,
       noise,
@@ -507,10 +546,11 @@ export class RealMapWorld {
       this.group.add(bushMesh);
     }
 
+    const grassHeight = (x, z) => (isOnRoadOrWater(x, z, 1.4) ? -5.0 : getHeight(x, z));
     const grassMesh = buildGrassMesh(
       seed + 9,
       noise,
-      bushHeight,
+      grassHeight,
       this.grassMaterial,
       treeFootprints,
       bushFootprints
@@ -530,17 +570,22 @@ export class RealMapWorld {
     this.colliderBVH = new MeshBVH(this.colliderGeometry);
     this.colliderGeometry.boundsTree = this.colliderBVH;
 
-    // 8) Punto de aparición: sobre la calle más cercana al centro de Villa San Pedro
+    // 8) Punto de aparición: usar spawn definido del pueblo o calle más cercana al centro
     let spawnX = 0;
     let spawnZ = 0;
-    let bestDist = Infinity;
-    for (const r of roads) {
-      for (const p of r.pts) {
-        const d = Math.hypot(p.x, p.z);
-        if (d < bestDist && d < 65) {
-          bestDist = d;
-          spawnX = p.x;
-          spawnZ = p.z;
+    if (osm.spawn) {
+      spawnX = osm.spawn.x;
+      spawnZ = osm.spawn.z;
+    } else {
+      let bestDist = Infinity;
+      for (const r of roads) {
+        for (const p of r.pts) {
+          const d = Math.hypot(p.x, p.z);
+          if (d < bestDist && d < 65) {
+            bestDist = d;
+            spawnX = p.x;
+            spawnZ = p.z;
+          }
         }
       }
     }

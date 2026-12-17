@@ -75,9 +75,9 @@ Cuando se cree un juego nuevo, copiar o importar directamente los módulos neces
 ### Núcleo y Shaders (`src/core/`, `src/shaders/`)
 - `core/noise.js` — `mulberry32`, `SeededNoise` (ruido 2D/3D determinista por semilla).
 - `core/palette.js` — `SURFACE_COLORS` y `LIGHTING_PRESETS`.
-- `shaders/skyCloudGLSL.js` + `shaders/skyShader.js` — Función GLSL compartida (`evalSummerSkyAndClouds`) con generación procedural continua **no repetitiva en 360°** (`cos/sin` cilíndrico + `uSeed`), morfología orgánica **dual-phase** (las formas evolucionan suavemente y se reinician sin saltos) y **volumen interno 2.5D** con 3 muestras direccionales hacia el sol (sombras propias celeste-lavanda entre lóbulos coliflor y crestas crema-durazno luminosas).
+- `shaders/skyCloudGLSL.js` + `shaders/skyShader.js` — Función GLSL compartida (`evalSummerSkyAndClouds`) con generación procedural continua **100% sin costuras en 360°** (ruido 3D sobre `dir.xz` normalizado sin `atan()`, semilla `uSeed`), morfología **dual-phase**, **volumen interno 2.5D** con 3 muestras hacia el sol y control dinámico de clima `uWeather` (`0.0` despejado → `0.35` pocas nubes → `0.7` nublado → `1.0` tormenta cubierta de lluvia).
 - `shaders/terrainMaterial.js` — Suelo pasto liso + motas soleadas + playa con arena húmeda sincronizada con la marea (`uTime`) + sombras redondeadas.
-- `shaders/seaMaterial.js` — Mar espejo estilo *Summer Afternoon* (`560×560m`) que llama a la misma `evalSummerSkyAndClouds` para reflejar **1-a-1 las nubes crema-durazno en cintas horizontales onduladas** sobre agua azul cielo, con marea viva entrando/saliendo de la playa, líneas finas limpias de oleaje en la orilla y pequeños destellos nítidos de sol.
+- `shaders/seaMaterial.js` — Mar espejo estilo *Summer Afternoon* (`560×560m`) que llama a la misma `evalSummerSkyAndClouds` para reflejar **1-a-1 las nubes y el clima (`uWeather`)** en cintas horizontales onduladas, con marea viva entrando/saliendo de la playa, líneas finas limpias de oleaje y destellos nítidos de sol.
 - `shaders/rockMaterial.js` — 3 bandas cel-shaded para rocas.
 - `shaders/bushMaterial.js` — Follaje Voronoi + viento + fade por líneas horizontales.
 - `shaders/grassMaterial.js` — Matitas instanciadas con onda de viento y recepción de sombras.

@@ -4,6 +4,7 @@ import { LIGHTING_PRESETS } from './core/palette.js';
 import { createSkyDome, applySkyPreset } from './shaders/skyShader.js';
 import { createPaperPostProcess } from './shaders/paperFilter.js';
 import { WorldManager } from './world/WorldManager.js';
+import { createRainSystem } from './world/RainSystem.js';
 import { FirstPersonController } from './player/FirstPersonController.js';
 
 // =========================================================================
@@ -57,8 +58,41 @@ scene.add(sunLight.target);
 const skyDome = createSkyDome(initialPreset, { clouds: true });
 scene.add(skyDome);
 
+const rainSystem = createRainSystem(currentSeed);
+scene.add(rainSystem.mesh);
+
 const world = new WorldManager(scene, initialPreset);
 const controller = new FirstPersonController(camera, renderer.domElement);
+
+let currentWeather = 0.35;
+
+function getWeatherLabel(v) {
+  if (v <= 0.05) return 'Despejado';
+  if (v < 0.38) return 'Pocas nubes';
+  if (v < 0.64) return 'Parcialmente nublado';
+  if (v < 0.80) return 'Nublado';
+  return 'Lluvia';
+}
+
+function setWeather(val) {
+  currentWeather = Math.max(0, Math.min(1, Number(val)));
+  skyDome.material.uniforms.uWeather.value = currentWeather;
+  world.seaMaterial.uniforms.uWeather.value = currentWeather;
+  const lbl = document.getElementById('weather-label');
+  if (lbl) lbl.textContent = getWeatherLabel(currentWeather);
+}
+
+const weatherBar = document.getElementById('weather-bar');
+const weatherSlider = document.getElementById('weather-slider');
+if (weatherBar) {
+  ['pointerdown', 'mousedown', 'touchstart'].forEach((ev) => {
+    weatherBar.addEventListener(ev, (e) => e.stopPropagation());
+  });
+}
+if (weatherSlider) {
+  weatherSlider.addEventListener('input', (e) => setWeather(e.target.value));
+}
+setWeather(currentWeather);
 
 function regenerateWorld(seed) {
   currentSeed = seed;
@@ -128,6 +162,7 @@ function animate() {
 
   controller.update(dt, world.colliderBVH, world.getHeight);
   world.update(elapsed);
+  rainSystem.update(elapsed, camera.position, currentWeather);
 
   // Mantener cielo y nubes 2D pintadas centrados en la cámara con deriva suave
   skyDome.position.copy(camera.position);

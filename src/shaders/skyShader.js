@@ -17,6 +17,7 @@ export function createSkyDome(preset, { clouds = true } = {}) {
     uniforms: {
       uTime: { value: 0 },
       uSeed: { value: 1.042 },
+      uWeather: { value: 0.35 },
       uSunDir: { value: preset.sunDir.clone() },
       uSkyTop: { value: preset.skyTop.clone() },
       uSkyMid: { value: preset.skyMid.clone() },
@@ -39,6 +40,7 @@ export function createSkyDome(preset, { clouds = true } = {}) {
 
       uniform float uTime;
       uniform float uSeed;
+      uniform float uWeather;
       uniform vec3 uSunDir;
       uniform vec3 uSkyTop;
       uniform vec3 uSkyMid;
@@ -56,6 +58,7 @@ export function createSkyDome(preset, { clouds = true } = {}) {
           dir,
           uTime,
           uSeed,
+          uWeather,
           uSunDir,
           uSkyTop,
           uSkyMid,
@@ -67,10 +70,11 @@ export function createSkyDome(preset, { clouds = true } = {}) {
           0.0
         );
 
-        // Disco solar limpio
+        // Disco solar limpio (se oculta suavemente cuando entra la tormenta/lluvia)
+        float sunVis = 1.0 - smoothstep(0.65, 0.92, uWeather);
         float sunDot = max(dot(dir, uSunDir), 0.0);
         float sunDisc = smoothstep(0.9968, 0.9986, sunDot);
-        sky = mix(sky, vec3(1.0, 0.98, 0.92), sunDisc * 0.92);
+        sky = mix(sky, vec3(1.0, 0.98, 0.92), sunDisc * 0.92 * sunVis);
 
         gl_FragColor = vec4(sky, 1.0);
       }

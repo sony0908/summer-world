@@ -77,6 +77,19 @@
 
   <div id="hint">WASD moverse &middot; Arrastrar para mirar &middot; Espacio saltar &middot; R nueva semilla</div>
 
+  <div id="weather-bar" aria-label="Control de nubes y clima">
+    <div class="weather-head">
+      <span class="weather-title">Clima</span>
+      <span id="weather-label">Pocas nubes</span>
+    </div>
+    <input id="weather-slider" type="range" min="0" max="1" step="0.01" value="0.35" aria-label="Cantidad de nubes y lluvia" />
+    <div class="weather-ticks">
+      <span>Despejado</span>
+      <span>Nublado</span>
+      <span>Lluvia</span>
+    </div>
+  </div>
+
   <div id="touch-controls">
     <div></div><button class="touch-btn" data-key="KeyW">▲</button><div></div>
     <button class="touch-btn" data-key="KeyA">◀</button>

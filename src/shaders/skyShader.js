@@ -3,8 +3,11 @@ import * as THREE from 'three';
 /**
  * Domo de cielo veraniego estilo Summer Afternoon / Ghibli:
  * - Gradiente azul cielo luminoso y limpio
- * - Nubes cúmulo 2D pintadas y suavemente difuminadas naciendo desde el horizonte marino
- *   (bordes suaves tipo acuarela/gouache, tonos crema-durazno cálido y bruma pastel en la base)
+ * - 3 capas de profundidad de nubes 2D pintadas sobre el horizonte con paralaje sutil:
+ *   1) Capa lejana difusa en bruma (profundidad atmosférica)
+ *   2) Capa media de grandes torres cúmulo con bordes "lost-and-found" (crestas soleadas
+ *      más definidas y base/sombra ampliamente difuminadas tipo acuarela)
+ *   3) Capa frontal luminosa con volúmenes superpuestos más nítidos y cálidos
  * - Hash entero (uvec2) seguro para evitar artefactos en GPUs móviles.
  */
 export function createSkyDome(preset, { clouds = true } = {}) {
@@ -78,29 +81,31 @@ export function createSkyDome(preset, { clouds = true } = {}) {
         return v;
       }
 
-      // Envolvente suave de una gran torre cúmulo 2D pintada sobre el horizonte
-      float cumulusBank(float az, float elev, float centerAz, float width, float maxH, float seedOff) {
-        // Distancia angular envuelta en [-PI, PI]
+      // Devuelve vec2(alpha, crestFactor) de un banco cúmulo 2D con bordes selectivamente definidos
+      // (crestas superiores soleadas más nítidas, costados y bases suavemente difuminados).
+      vec2 cumulusBank(float az, float elev, float centerAz, float width, float maxH, float seedOff, float crispness) {
         float da = mod(az - centerAz + 3.14159265, 6.2831853) - 3.14159265;
         float nx = da / width;
-        if (abs(nx) > 1.65) return 0.0;
+        if (abs(nx) > 1.75) return vec2(0.0);
 
-        // Perfil ancho en la base + torre abultada suave en el centro (estilo Summer Afternoon)
-        float baseSpan = exp(-nx * nx * 1.45);
-        float towerA = exp(-pow((nx - 0.12) * 2.3, 2.0));
-        float towerB = exp(-pow((nx + 0.34) * 2.6, 2.0)) * 0.72;
-        float towerC = exp(-pow((nx - 0.48) * 2.8, 2.0)) * 0.55;
-        float silhouette = max(baseSpan * 0.48, max(towerA, max(towerB, towerC)));
+        float baseSpan = exp(-nx * nx * 1.40);
+        float towerA = exp(-pow((nx - 0.10) * 2.25, 2.0));
+        float towerB = exp(-pow((nx + 0.36) * 2.55, 2.0)) * 0.74;
+        float towerC = exp(-pow((nx - 0.48) * 2.75, 2.0)) * 0.56;
+        float silhouette = max(baseSpan * 0.46, max(towerA, max(towerB, towerC)));
 
-        // Ondulación pictórica suave (algodón difuminado, sin bordes duros)
-        vec2 np = vec2(da * 4.2 + seedOff, elev * 10.5);
-        float billow = (fbm(np) - 0.46) * 0.14;
-        float fineSoft = (vnoise(np * 2.3 + 5.0) - 0.5) * 0.04;
+        vec2 np = vec2(da * 4.4 + seedOff, elev * 11.0);
+        float billow = (fbm(np) - 0.45) * 0.14;
+        float fine = (vnoise(np * 2.6 + 7.0) - 0.5) * 0.042;
+        float topH = silhouette * maxH + (billow + fine) * silhouette;
 
-        float topH = silhouette * maxH + billow * silhouette + fineSoft * silhouette;
-        // Borde superior ampliamente difuminado (acuarela)
-        float alpha = 1.0 - smoothstep(topH - 0.048, topH + 0.022, elev);
-        return clamp(alpha, 0.0, 1.0);
+        // "Lost-and-found edges": los bordes más altos y salientes son más definidos;
+        // los valles y lados quedan suavemente difuminados.
+        float crestMask = smoothstep(0.35, 0.85, silhouette) * smoothstep(0.35, 0.78, fbm(np * 1.2 + 3.0));
+        float softness = mix(0.046, 0.008, crestMask * crispness);
+        float alpha = 1.0 - smoothstep(topH - softness, topH + softness * 0.45, elev);
+        float rimLit = smoothstep(topH - 0.055, topH - 0.004, elev) * alpha;
+        return vec2(clamp(alpha, 0.0, 1.0), clamp(rimLit, 0.0, 1.0));
       }
 
       void main() {
@@ -117,37 +122,61 @@ export function createSkyDome(preset, { clouds = true } = {}) {
         float sunDisc = smoothstep(0.9968, 0.9986, sunDot);
         sky = mix(sky, vec3(1.0, 0.98, 0.92), sunDisc * 0.92);
 
-        // 2) Nubes 2D pintadas y muy difuminadas sobre el horizonte marino
-        if (uShowClouds > 0.5 && dir.y > -0.04 && dir.y < 0.42) {
-          float az = atan(dir.x, dir.z) + uTime * 0.0022;
+        // 2) 3 capas de nubes 2D pintadas con profundidad y bordes selectivamente definidos
+        if (uShowClouds > 0.5 && dir.y > -0.04 && dir.y < 0.48) {
           float elev = max(0.0, dir.y);
+          float sunWarmth = pow(max(dot(dir, uSunDir) * 0.5 + 0.5, 0.0), 1.25);
+          vec3 softMist = mix(uCloudShadow, uSkyHorizon, 0.50);
+          vec3 warmPeach = mix(uCloudMid, uCloudLit, 0.54);
 
-          // 4 grandes bancos de cúmulos veraniegos repartidos por el horizonte
-          float c1 = cumulusBank(az, elev, -2.55, 0.52, 0.25, 1.3);
-          float c2 = cumulusBank(az, elev, -0.85, 0.46, 0.21, 7.9);
-          float c3 = cumulusBank(az, elev,  0.95, 0.56, 0.24, 14.2);
-          float c4 = cumulusBank(az, elev,  2.35, 0.42, 0.18, 22.6);
-          float cloudMask = clamp(max(max(c1, c2), max(c3, c4)), 0.0, 1.0);
+          // --- CAPA 1 (Fondo lejano): grandes masas muy difusas y brumosas ---
+          float azFar = atan(dir.x, dir.z) + uTime * 0.0009;
+          vec2 f1 = cumulusBank(azFar, elev, -1.75, 0.68, 0.29, 3.1, 0.20);
+          vec2 f2 = cumulusBank(azFar, elev,  0.15, 0.72, 0.26, 11.4, 0.20);
+          vec2 f3 = cumulusBank(azFar, elev,  1.85, 0.64, 0.28, 19.7, 0.20);
+          float farAlpha = clamp(max(f1.x, max(f2.x, f3.x)), 0.0, 1.0);
+          if (farAlpha > 0.002) {
+            float farFade = smoothstep(0.0, 0.11, elev);
+            vec3 farCol = mix(uSkyHorizon, mix(softMist, warmPeach, 0.42 + 0.35 * sunWarmth), 0.65);
+            farCol = mix(uSkyHorizon, farCol, farFade);
+            sky = mix(sky, farCol, farAlpha * 0.56);
+          }
 
-          if (cloudMask > 0.002) {
-            // Sombreado pictórico ultra suave (sin cortes duros cel-shaded)
-            float nShade = fbm(vec2(az * 5.0 + 2.0, elev * 13.0));
-            float sunWarmth = pow(max(dot(dir, uSunDir) * 0.5 + 0.5, 0.0), 1.3);
-            float heightGlow = smoothstep(0.02, 0.20, elev);
-
-            // Crema cálido + durazno pastel en la zona soleada, periwinkle-niebla muy suave en sombra
-            vec3 softMist = mix(uCloudShadow, uSkyHorizon, 0.48);
-            vec3 warmPeach = mix(uCloudMid, uCloudLit, 0.52);
-            vec3 cloudCol = mix(softMist, warmPeach, smoothstep(0.22, 0.78, sunWarmth * 0.65 + nShade * 0.45));
-            cloudCol = mix(cloudCol, uCloudLit, smoothstep(0.45, 0.92, heightGlow * 0.7 + nShade * 0.35) * 0.68);
-
-            // Difuminar la base suavemente en la bruma del horizonte (efecto acuarela lejana)
+          // --- CAPA 2 (Plano medio protagónico): cúmulos altos con crestas definidas ---
+          float azMid = atan(dir.x, dir.z) + uTime * 0.0020;
+          vec2 m1 = cumulusBank(azMid, elev, -2.55, 0.52, 0.25, 1.3, 0.82);
+          vec2 m2 = cumulusBank(azMid, elev, -0.85, 0.46, 0.22, 7.9, 0.82);
+          vec2 m3 = cumulusBank(azMid, elev,  0.95, 0.56, 0.25, 14.2, 0.82);
+          vec2 m4 = cumulusBank(azMid, elev,  2.35, 0.42, 0.19, 22.6, 0.82);
+          float midAlpha = clamp(max(max(m1.x, m2.x), max(m3.x, m4.x)), 0.0, 1.0);
+          float midRim = max(max(m1.y, m2.y), max(m3.y, m4.y));
+          if (midAlpha > 0.002) {
+            float nShade = fbm(vec2(azMid * 5.2 + 2.0, elev * 13.5));
+            float heightGlow = smoothstep(0.02, 0.21, elev);
+            vec3 midCol = mix(softMist, warmPeach, smoothstep(0.20, 0.78, sunWarmth * 0.62 + nShade * 0.46));
+            midCol = mix(midCol, uCloudLit, clamp(smoothstep(0.45, 0.90, heightGlow * 0.68 + nShade * 0.35) * 0.65 + midRim * 0.48, 0.0, 1.0));
             float horizonFade = smoothstep(0.0, 0.085, elev);
-            cloudCol = mix(mix(uSkyHorizon, warmPeach, 0.38), cloudCol, horizonFade);
+            midCol = mix(mix(uSkyHorizon, warmPeach, 0.35), midCol, horizonFade);
+            sky = mix(sky, midCol, midAlpha * mix(0.68, 0.92, horizonFade));
+          }
 
-            // Mezcla aérea suave con el cielo (nunca recortada como un sticker duro)
-            float aerialOpacity = cloudMask * mix(0.68, 0.90, horizonFade);
-            sky = mix(sky, cloudCol, aerialOpacity);
+          // --- CAPA 3 (Primer plano luminoso): puffs más cercanos, crema brillante y bordes nítidos ---
+          float azNear = atan(dir.x, dir.z) + uTime * 0.0036;
+          vec2 n1 = cumulusBank(azNear, elev, -2.18, 0.32, 0.15, 5.4, 0.95);
+          vec2 n2 = cumulusBank(azNear, elev, -0.42, 0.30, 0.14, 12.8, 0.95);
+          vec2 n3 = cumulusBank(azNear, elev,  1.32, 0.34, 0.16, 18.9, 0.95);
+          vec2 n4 = cumulusBank(azNear, elev,  2.72, 0.28, 0.13, 27.1, 0.95);
+          float nearAlpha = clamp(max(max(n1.x, n2.x), max(n3.x, n4.x)), 0.0, 1.0);
+          float nearRim = max(max(n1.y, n2.y), max(n3.y, n4.y));
+          if (nearAlpha > 0.002) {
+            float nTex = fbm(vec2(azNear * 7.0 + 9.0, elev * 16.0));
+            // Sombra muy suave en la panza inferior para separarse visualmente de la capa media
+            vec3 nearShadow = mix(uCloudShadow, uCloudMid, 0.45);
+            vec3 nearCol = mix(nearShadow, uCloudLit, smoothstep(0.18, 0.74, elev * 5.2 + nTex * 0.38 + sunWarmth * 0.28));
+            nearCol = mix(nearCol, vec3(1.0, 0.98, 0.92), nearRim * 0.42);
+            float baseFade = smoothstep(0.0, 0.06, elev);
+            nearCol = mix(mix(uSkyHorizon, uCloudMid, 0.40), nearCol, baseFade);
+            sky = mix(sky, nearCol, nearAlpha * mix(0.72, 0.95, baseFade));
           }
         }
 

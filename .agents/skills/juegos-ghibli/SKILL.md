@@ -75,9 +75,9 @@ Cuando se cree un juego nuevo, copiar o importar directamente los módulos neces
 ### Núcleo y Shaders (`src/core/`, `src/shaders/`)
 - `core/noise.js` — `mulberry32`, `SeededNoise` (ruido 2D/3D determinista por semilla).
 - `core/palette.js` — `SURFACE_COLORS` y `LIGHTING_PRESETS`.
-- `shaders/skyShader.js` — Domo de cielo (`SphereGeometry`) con nubes cúmulo 2D pintadas y muy difuminadas naciendo del horizonte marino (bordes tipo acuarela crema-durazno y bruma pastel, hash entero `uvec2` sin glitches móviles).
-- `shaders/terrainMaterial.js` — Suelo pasto liso + motas soleadas + playa seca/húmeda + sombras redondeadas.
-- `shaders/seaMaterial.js` — Mar estilizado luminoso estilo *Summer Afternoon* (`560×560m`) con `aWaterDepth`, aguamarina claro→celeste pastel luminoso, reflejo cálido del horizonte, trazos horizontales brillantes de sol y espuma blanca delicada en la orilla.
+- `shaders/skyShader.js` — Domo de cielo (`SphereGeometry`) con **3 capas de profundidad** de nubes cúmulo 2D pintadas con paralaje y bordes *lost-and-found* (crestas soleadas más definidas + bases y sombras difuminadas en bruma, hash entero `uvec2` sin glitches móviles).
+- `shaders/terrainMaterial.js` — Suelo pasto liso + motas soleadas + playa con arena húmeda sincronizada con la marea (`uTime`) + sombras redondeadas.
+- `shaders/seaMaterial.js` — Mar estilizado luminoso estilo *Summer Afternoon* (`560×560m`) con `aWaterDepth`, aguamarina claro→celeste pastel luminoso, **reflejo Fresnel del cielo y las nubes**, **marea viva subiendo y bajando por la playa** con espuma de resaca y destellos horizontales de sol.
 - `shaders/rockMaterial.js` — 3 bandas cel-shaded para rocas.
 - `shaders/bushMaterial.js` — Follaje Voronoi + viento + fade por líneas horizontales.
 - `shaders/grassMaterial.js` — Matitas instanciadas con onda de viento y recepción de sombras.

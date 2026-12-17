@@ -133,6 +133,7 @@ export class WorldManager {
   }
 
   update(elapsedTime) {
+    this.terrainMaterial.uniforms.uTime.value = elapsedTime;
     this.seaMaterial.uniforms.uTime.value = elapsedTime;
     this.bushMaterial.uniforms.uTime.value = elapsedTime;
     this.grassMaterial.uniforms.uTime.value = elapsedTime;

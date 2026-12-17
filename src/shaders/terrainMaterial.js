@@ -11,6 +11,7 @@ export function createTerrainMaterial(preset) {
     uniforms: THREE.UniformsUtils.merge([
       THREE.UniformsLib.lights,
       {
+        uTime: { value: 0 },
         uSunDir: { value: preset.sunDir.clone() },
         uSunColor: { value: preset.sunColor.clone() },
         uShadowTint: { value: preset.shadowTint.clone() },
@@ -48,6 +49,7 @@ export function createTerrainMaterial(preset) {
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
 
+      uniform float uTime;
       uniform vec3 uSunDir;
       uniform vec3 uSunColor;
       uniform vec3 uShadowTint;
@@ -125,9 +127,10 @@ export function createTerrainMaterial(preset) {
         float beachSand = 1.0 - smoothstep(1.15, 1.48, vWorldPos.y + beachWave);
         float sandMask = max(slopeSand, beachSand);
 
-        // Arena húmeda ligeramente más oscura justo al borde del mar
-        vec3 wetSand = uSandClean * vec3(0.84, 0.80, 0.76);
-        vec3 beachCol = mix(wetSand, uSandClean, smoothstep(0.05, 0.42, vWorldPos.y));
+        // Arena húmeda sincronizada con el avance y retroceso de la marea en la playa
+        float tideHigh = max(0.0, sin(uTime * 0.58) * 0.16 + sin(uTime * 0.27 + 1.1) * 0.06);
+        vec3 wetSand = uSandClean * vec3(0.82, 0.78, 0.74);
+        vec3 beachCol = mix(wetSand, uSandClean, smoothstep(0.06 + tideHigh * 0.4, 0.44 + tideHigh * 0.8, vWorldPos.y));
         vec3 baseCol = mix(grassCol, beachCol, sandMask);
 
         float ndotl = dot(N, uSunDir);

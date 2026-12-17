@@ -25,9 +25,17 @@ export class FirstPersonController {
     this.bobAmp = 0;
 
     this.keys = new Set();
-    this.isDragging = false;
+    this.lookPointerId = null;
     this.lastX = 0;
     this.lastY = 0;
+
+    // Estado del joystick táctil analógico (pulgar izquierdo independiente de la cámara)
+    this.joyPointerId = null;
+    this.joyOriginX = 0;
+    this.joyOriginY = 0;
+    this.joyX = 0; // -1..1 derecha
+    this.joyY = 0; // -1..1 adelante
+    this.joyMag = 0; // 0..1 magnitud analógica
 
     // Vectores temporales reutilizables (cero allocs por frame)
     this._tempBox = new THREE.Box3();
@@ -57,11 +65,18 @@ export class FirstPersonController {
       this.keys.add(e.code);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
-    window.addEventListener('blur', () => this.keys.clear());
+    window.addEventListener('blur', () => {
+      this.keys.clear();
+      this.joyPointerId = null;
+      this.joyX = 0;
+      this.joyY = 0;
+      this.joyMag = 0;
+    });
 
     const el = this.domElement;
     el.addEventListener('pointerdown', (e) => {
-      this.isDragging = true;
+      if (this.lookPointerId !== null) return;
+      this.lookPointerId = e.pointerId;
       this.lastX = e.clientX;
       this.lastY = e.clientY;
       el.setPointerCapture(e.pointerId);
@@ -73,27 +88,113 @@ export class FirstPersonController {
         this.pitch = Math.max(-1.25, Math.min(1.25, this.pitch - e.movementY * 0.0024));
         return;
       }
-      if (!this.isDragging) return;
+      if (e.pointerId !== this.lookPointerId) return;
       const dx = e.clientX - this.lastX;
       const dy = e.clientY - this.lastY;
       this.lastX = e.clientX;
       this.lastY = e.clientY;
-      this.yaw -= dx * 0.0042;
-      this.pitch = Math.max(-1.25, Math.min(1.25, this.pitch - dy * 0.0042));
+      const sens = e.pointerType === 'touch' ? 0.0052 : 0.0042;
+      this.yaw -= dx * sens;
+      this.pitch = Math.max(-1.25, Math.min(1.25, this.pitch - dy * sens));
     });
 
-    el.addEventListener('pointerup', () => { this.isDragging = false; });
-    el.addEventListener('pointercancel', () => { this.isDragging = false; });
+    const endLook = (e) => {
+      if (e.pointerId === this.lookPointerId) {
+        this.lookPointerId = null;
+      }
+    };
+    el.addEventListener('pointerup', endLook);
+    el.addEventListener('pointercancel', endLook);
 
-    document.querySelectorAll('.touch-btn').forEach((btn) => {
-      const code = btn.dataset.key;
-      btn.addEventListener('pointerdown', (e) => {
+    // Joystick virtual flotante ergonómico (pulgar izquierdo, multi-touch independiente)
+    const moveZone = document.getElementById('touch-move-zone');
+    const joyBase = document.getElementById('touch-joystick');
+    const joyKnob = document.getElementById('touch-knob');
+    const maxRadius = 46;
+
+    if (moveZone && joyBase && joyKnob) {
+      const resetJoyVisual = () => {
+        this.joyPointerId = null;
+        this.joyX = 0;
+        this.joyY = 0;
+        this.joyMag = 0;
+        joyBase.classList.remove('active', 'sprinting');
+        joyBase.style.left = '';
+        joyBase.style.top = '';
+        joyBase.style.bottom = '';
+        joyKnob.style.transform = 'translate3d(0, 0, 0)';
+      };
+
+      moveZone.addEventListener('pointerdown', (e) => {
+        if (this.joyPointerId !== null) return;
         e.preventDefault();
-        this.keys.add(code);
+        e.stopPropagation();
+        this.joyPointerId = e.pointerId;
+        moveZone.setPointerCapture(e.pointerId);
+
+        // Centrar la base del joystick justo bajo el pulgar (limitado dentro de la pantalla)
+        const pad = 64;
+        this.joyOriginX = Math.max(pad, Math.min(window.innerWidth * 0.44, e.clientX));
+        this.joyOriginY = Math.max(window.innerHeight * 0.48, Math.min(window.innerHeight - pad, e.clientY));
+        joyBase.style.left = `${this.joyOriginX - 59}px`;
+        joyBase.style.top = `${this.joyOriginY - 59}px`;
+        joyBase.style.bottom = 'auto';
+        joyBase.classList.add('active');
+        joyKnob.style.transform = 'translate3d(0, 0, 0)';
       });
-      btn.addEventListener('pointerup', () => this.keys.delete(code));
-      btn.addEventListener('pointerleave', () => this.keys.delete(code));
-    });
+
+      moveZone.addEventListener('pointermove', (e) => {
+        if (e.pointerId !== this.joyPointerId) return;
+        e.preventDefault();
+        const dx = e.clientX - this.joyOriginX;
+        const dy = e.clientY - this.joyOriginY;
+        const dist = Math.hypot(dx, dy);
+        const clamped = Math.min(dist, maxRadius);
+        const angle = Math.atan2(dy, dx);
+        const kx = Math.cos(angle) * clamped;
+        const ky = Math.sin(angle) * clamped;
+
+        joyKnob.style.transform = `translate3d(${kx.toFixed(1)}px, ${ky.toFixed(1)}px, 0)`;
+
+        const norm = clamped / maxRadius;
+        if (norm < 0.10) {
+          this.joyX = 0;
+          this.joyY = 0;
+          this.joyMag = 0;
+          joyBase.classList.remove('sprinting');
+        } else {
+          this.joyX = kx / maxRadius;
+          this.joyY = -ky / maxRadius; // Arriba en pantalla = avanzar (+forward)
+          this.joyMag = norm;
+          joyBase.classList.toggle('sprinting', norm > 0.86);
+        }
+      });
+
+      const endJoy = (e) => {
+        if (e.pointerId !== this.joyPointerId) return;
+        resetJoyVisual();
+      };
+      moveZone.addEventListener('pointerup', endJoy);
+      moveZone.addEventListener('pointercancel', endJoy);
+    }
+
+    // Botón ergonómico de salto (pulgar derecho)
+    const jumpBtn = document.getElementById('touch-jump');
+    if (jumpBtn) {
+      jumpBtn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.keys.add('Space');
+        jumpBtn.classList.add('pressed');
+      });
+      const endJump = () => {
+        this.keys.delete('Space');
+        jumpBtn.classList.remove('pressed');
+      };
+      jumpBtn.addEventListener('pointerup', endJump);
+      jumpBtn.addEventListener('pointercancel', endJump);
+      jumpBtn.addEventListener('pointerleave', endJump);
+    }
   }
 
   togglePointerLock() {
@@ -119,9 +220,17 @@ export class FirstPersonController {
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveR += 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveR -= 1;
 
-    const moving = moveF !== 0 || moveR !== 0;
-    const sprinting = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-    const speed = sprinting ? 12.2 : 6.8;
+    // Combinar con joystick táctil analógico (suave en 360° + auto-sprint al borde)
+    let analogScale = 1.0;
+    if (moveF === 0 && moveR === 0 && this.joyMag > 0.01) {
+      moveF = this.joyY;
+      moveR = this.joyX;
+      analogScale = Math.min(1.0, this.joyMag);
+    }
+
+    const moving = Math.hypot(moveF, moveR) > 0.01;
+    const sprinting = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.joyMag > 0.86;
+    const speed = (sprinting ? 12.2 : 6.8) * analogScale;
 
     let moveX = 0;
     let moveZ = 0;

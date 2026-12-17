@@ -125,11 +125,18 @@
     </div>
   </div>
 
-  <div id="touch-controls">
-    <div></div><button class="touch-btn" data-key="KeyW">▲</button><div></div>
-    <button class="touch-btn" data-key="KeyA">◀</button>
-    <button class="touch-btn" data-key="KeyS">▼</button>
-    <button class="touch-btn" data-key="KeyD">▶</button>
+  <div id="touch-controls" aria-label="Controles táctiles">
+    <div id="touch-move-zone">
+      <div id="touch-joystick">
+        <div id="touch-knob"></div>
+      </div>
+    </div>
+    <button id="touch-jump" type="button" aria-label="Saltar">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 19V5"/>
+        <path d="m5 12 7-7 7 7"/>
+      </svg>
+    </button>
   </div>
 
   <script type="module" src="/src/main.js"></script>

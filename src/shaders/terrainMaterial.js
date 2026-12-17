@@ -30,8 +30,11 @@ export function createTerrainMaterial(preset) {
       #include <common>
       #include <shadowmap_pars_vertex>
 
+      attribute float aDepression;
+
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
+      varying float vDepression;
 
       void main() {
         vec3 transformedNormal = normalize(normalMatrix * normal);
@@ -40,6 +43,7 @@ export function createTerrainMaterial(preset) {
 
         vWorldPos = worldPosition.xyz;
         vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        vDepression = aDepression;
 
         gl_Position = projectionMatrix * mvPosition;
         #include <shadowmap_vertex>
@@ -52,6 +56,7 @@ export function createTerrainMaterial(preset) {
 
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
+      varying float vDepression;
 
       uniform float uTime;
       uniform float uSnowAmount;
@@ -166,16 +171,23 @@ export function createTerrainMaterial(preset) {
         vec3 shadedCol = baseCol * curShadowTint;
         vec3 color = mix(shadedCol, litCol, lightFactor);
 
-        // Pozas de lluvia de distintos tamaños (grandes, medianas y charquitos) con aros de gotas
+        // Pozas de lluvia SOLO en áreas verdaderamente planas (< 9°) y depresiones/valles (cero cuestas)
         if (rainOnly > 0.01) {
-          float flatMask = (1.0 - smoothstep(0.055, 0.125, slope)) * smoothstep(1.25, 1.85, vWorldPos.y);
-          if (flatMask > 0.01) {
-            float pBig = vnoise(vWorldPos.xz * 0.13 + vec2(4.2, 9.1));
-            float pMed = vnoise(vWorldPos.xz * 0.31 + vec2(17.5, 3.4));
-            float pSml = vnoise(vWorldPos.xz * 0.68 + vec2(8.3, 22.6));
-            float puddleField = max(pBig * 0.92, max(pMed * 0.86, pSml * 0.78));
+          // 1 - cos(5°) = 0.0038, 1 - cos(9.5°) = 0.0137 -> elimina completamente cualquier ladera/cuesta
+          float strictFlat = 1.0 - smoothstep(0.0035, 0.0135, slope);
+          float ultraFlat  = 1.0 - smoothstep(0.0015, 0.0075, slope);
+          float aboveBeach = smoothstep(1.30, 1.95, vWorldPos.y);
+          // Concavidad real del terreno: favorece depresiones y descarta cimas convexas
+          float basinMask = smoothstep(-0.015, 0.22, vDepression);
+          float flatMask = strictFlat * aboveBeach * max(basinMask, ultraFlat * 0.65);
 
-            float thresh = mix(0.84, 0.62, rainOnly);
+          if (flatMask > 0.01) {
+            float pBig = vnoise(vWorldPos.xz * 0.12 + vec2(4.2, 9.1)) * (0.55 + 0.55 * basinMask);
+            float pMed = vnoise(vWorldPos.xz * 0.29 + vec2(17.5, 3.4)) * (0.72 + 0.34 * basinMask);
+            float pSml = vnoise(vWorldPos.xz * 0.64 + vec2(8.3, 22.6)) * ultraFlat;
+            float puddleField = max(pBig, max(pMed * 0.90, pSml * 0.84));
+
+            float thresh = mix(0.84, 0.60, rainOnly);
             float rimMask = smoothstep(thresh - 0.045, thresh, puddleField) * flatMask;
             float waterMask = smoothstep(thresh, thresh + 0.018, puddleField) * flatMask;
 

@@ -76,7 +76,7 @@ Cuando se cree un juego nuevo, copiar o importar directamente los módulos neces
 - `core/noise.js` — `mulberry32`, `SeededNoise` (ruido 2D/3D determinista por semilla).
 - `core/palette.js` — `SURFACE_COLORS` y `LIGHTING_PRESETS` (4 momentos: *Tarde de verano*, *Atardecer dorado*, *Mediodía luminoso* y *Noche de luna* con `isNight: true`).
 - `shaders/skyCloudGLSL.js` + `shaders/skyShader.js` — Función GLSL compartida (`evalSummerSkyAndClouds`) 100% sin costuras en 360° (ruido 3D quíntico limpio de 2 octavas sobre `dir.xz`, sin micro-ruido sucio), morfología *dual-phase*, **sombras prolijas en bandas cel-shaded limpias usadas únicamente para definir volumen 3D**, control dinámico de clima `uWeather` (`0.0` despejado → `1.0` tormenta), cielo nocturno con estrellas titilantes y luna llena con halo (`uNightAmount`), velo de neblina (`uFogDensity`) y destellos de relámpago (`uLightning`).
-- `shaders/terrainMaterial.js` — Suelo pasto liso + motas soleadas + playa con arena húmeda sincronizada con la marea (`uTime`) + modo nieve cel-shaded (`uSnowAmount`) + pozas de lluvia multi-escala con reflejo y aros de gotas (`uRainWetness`) + neblina densa (`uFogDensity`) + destello de rayo (`uLightning`) + sombras redondeadas.
+- `shaders/terrainMaterial.js` — Suelo pasto liso + motas soleadas + playa con arena húmeda sincronizada con la marea (`uTime`) + modo nieve cel-shaded (`uSnowAmount`) + pozas de lluvia multi-escala restringidas físicamente a áreas planas (`< 9°`) y depresiones (`aDepression`) con reflejo y aros de gotas (`uRainWetness`) + neblina densa (`uFogDensity`) + destello de rayo (`uLightning`) + sombras redondeadas.
 - `shaders/seaMaterial.js` — Mar espejo estilo *Summer Afternoon* (`560×560m`) que llama a la misma `evalSummerSkyAndClouds` para reflejar **1-a-1 las nubes y el clima (`uWeather`)** en cintas horizontales onduladas, con marea viva entrando/saliendo de la playa, oleaje dinámico según viento (`uWindStrength`), modo noche (`uNightAmount`), neblina densa (`uFogDensity`) y reflejo de relámpagos (`uLightning`).
 - `shaders/rockMaterial.js` — 3 bandas cel-shaded para rocas + manto superior de nieve limpia (`uSnowAmount`) + `uFogDensity` + `uLightning`.
 - `shaders/bushMaterial.js` — Follaje Voronoi + viento variable (`uWindStrength`) + fade por líneas horizontales + capas de nieve superiores cel-shaded (`uSnowAmount`) + `uFogDensity` + `uLightning`.
@@ -86,8 +86,8 @@ Cuando se cree un juego nuevo, copiar o importar directamente los módulos neces
 - `shaders/sketchEdges.js` — `createSketchLines` para contornos dibujados a mano no uniformes.
 - `shaders/paperFilter.js` — Filtro de papel acuarela y desaturación activable.
 
-### Modelos 3D Procedurales (`src/world/`)
-- **Terreno costero y atmósfera:** `TerrainBuilder.js` (`SEA_LEVEL`, islas/penínsulas con colinas suaves y caletas de arena) + `WorldManager` (`setSnowAmount`, `setRainWetness`, `setFogDensity`, `setWindStrength`, `setLightningFlash`; atajos `L` día/noche, `N` nieve, `T` tormenta eléctrica y panel desplegable de clima).
+### Modelos 3D Procedurales (`src/world/` y `src/player/`)
+- **Terreno costero y atmósfera:** `TerrainBuilder.js` (`SEA_LEVEL`, atributo de concavidad `aDepression`, islas/penínsulas con colinas suaves y caletas de arena) + `WorldManager` (`setSnowAmount`, `setRainWetness`, `setFogDensity`, `setWindStrength`, `setLightningFlash`) + `FirstPersonController.js` (colisiones BVH, teclado/ratón en PC y control móvil ergonómico multi-touch con joystick virtual flotante 360° + auto-sprint + giro de cámara simultáneo + botón de salto).
 - **Rocas (5 arquetipos):** `RockBuilder.js` (`buildRocksGeometry`).
 - **Arbustos Voronoi de alta densidad (1,280 tris):** `BushBuilder.js` (`buildBushes`).
 - **Pasto instanciado (~2,200 matas en 1 draw call):** `GrassBuilder.js` (`buildGrassMesh`).

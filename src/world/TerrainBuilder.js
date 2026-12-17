@@ -56,9 +56,13 @@ export function buildTerrainGeometry(getHeight) {
 
   const positions = new Float32Array(vertCount * 3);
   const normals = new Float32Array(vertCount * 3);
+  const depressions = new Float32Array(vertCount);
   const eps = 0.5;
+  const r1 = 2.8;
+  const r2 = 5.8;
 
   let ptr = 0;
+  let vIdx = 0;
   for (let gz = 0; gz <= gridRes; gz++) {
     const z = -half + (gz / gridRes) * size;
     for (let gx = 0; gx <= gridRes; gx++) {
@@ -73,6 +77,21 @@ export function buildTerrainGeometry(getHeight) {
       const ny = 2.0 * eps;
       const nz = hD - hU;
       const len = Math.hypot(nx, ny, nz) || 1;
+
+      // Concavidad local: positivo en hondonadas/valles, ~0 en planicies, negativo en cimas
+      const avg1 = (
+        getHeight(x - r1, z) +
+        getHeight(x + r1, z) +
+        getHeight(x, z - r1) +
+        getHeight(x, z + r1)
+      ) * 0.25;
+      const avg2 = (
+        getHeight(x - r2, z - r2) +
+        getHeight(x + r2, z - r2) +
+        getHeight(x - r2, z + r2) +
+        getHeight(x + r2, z + r2)
+      ) * 0.25;
+      depressions[vIdx++] = (avg1 * 0.6 + avg2 * 0.4) - y;
 
       positions[ptr] = x;
       positions[ptr + 1] = y;
@@ -105,6 +124,7 @@ export function buildTerrainGeometry(getHeight) {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geometry.setAttribute('aDepression', new THREE.BufferAttribute(depressions, 1));
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));
   geometry.computeBoundingSphere();
   return geometry;

@@ -287,25 +287,94 @@ html, body, #app {
 }
 
 #touch-controls {
-  position: fixed;
-  left: 18px;
-  bottom: 20px;
   display: none;
-  gap: 6px;
-  z-index: 20;
+  pointer-events: none;
+  position: fixed;
+  inset: 0;
+  z-index: 22;
 }
-@media (pointer: coarse) {
-  #touch-controls { display: grid; grid-template-columns: repeat(3, 46px); }
+@media (pointer: coarse), (hover: none) {
+  #touch-controls { display: block; }
   #hint { display: none; }
 }
-.touch-btn {
-  width: 46px;
-  height: 46px;
-  border: none;
-  border-radius: 10px;
-  background: rgba(250, 244, 230, 0.86);
+
+#touch-move-zone {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  width: 46vw;
+  max-width: 260px;
+  height: 48vh;
+  max-height: 280px;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+#touch-joystick {
+  position: fixed;
+  left: 26px;
+  bottom: 26px;
+  width: 118px;
+  height: 118px;
+  border-radius: 50%;
+  background: rgba(250, 244, 230, 0.34);
+  border: 2px solid rgba(250, 244, 230, 0.72);
+  box-shadow: 0 6px 18px rgba(24, 42, 60, 0.22), inset 0 0 12px rgba(255, 252, 242, 0.24);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+  opacity: 0.78;
+}
+#touch-joystick.active {
+  opacity: 1;
+  background: rgba(250, 244, 230, 0.44);
+}
+#touch-joystick.sprinting {
+  border-color: #3fa678;
+  box-shadow: 0 6px 20px rgba(47, 125, 91, 0.35), inset 0 0 14px rgba(63, 166, 120, 0.25);
+}
+
+#touch-knob {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: rgba(250, 244, 230, 0.92);
+  border: 2px solid rgba(91, 83, 71, 0.28);
+  box-shadow: 0 4px 12px rgba(24, 42, 60, 0.28);
+  transform: translate3d(0, 0, 0);
+  will-change: transform;
+}
+#touch-joystick.sprinting #touch-knob {
+  background: #2f7d5b;
+  border-color: #faf4e6;
+}
+
+#touch-jump {
+  position: fixed;
+  right: 22px;
+  bottom: 72px;
+  width: 62px;
+  height: 62px;
+  border-radius: 50%;
+  border: 2px solid rgba(250, 244, 230, 0.85);
+  background: rgba(250, 244, 230, 0.82);
   color: #4d463c;
-  font-weight: 700;
-  font-size: 15px;
-  box-shadow: 0 3px 8px rgba(24, 42, 60, 0.2);
+  box-shadow: 0 6px 16px rgba(24, 42, 60, 0.24), inset 0 -2px 0 rgba(168, 152, 126, 0.35);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+#touch-jump:active,
+#touch-jump.pressed {
+  transform: scale(0.92);
+  background: #2f7d5b;
+  color: #fffaf0;
 }

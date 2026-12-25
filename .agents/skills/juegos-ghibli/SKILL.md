@@ -26,9 +26,10 @@ Todo objeto, escenario o juego bajo este estilo **debe** cumplir estas 6 reglas:
 4. **Líneas dibujadas a mano SOLO en rígidos, NUNCA en follaje ni nubes:**
    - **SÍ aplicar `createSketchLines` (`src/shaders/sketchEdges.js`)** en arquitectura, casas, muebles, vehículos, props y objetos escaneados rígidos: aristas estructurales (`thresholdAngle: 24°–32°`) subdivididas con ligero pulso orgánico (`wobble`) y tramos discontinuos (`keepChance ~0.78`) para sensación ilustrada a mano. Parentear siempre `mesh.add(lines)`.
    - **NUNCA** poner líneas de tinta negra sobre árboles, pinos, palmeras, arbustos, pasto o nubes.
-5. **Geometría hermética y asentada (cero partes flotantes ni rendijas):**
+5. **Geometría hermética y Regla de Oro en laderas (las paredes NUNCA se entierran ni flotan):**
    - Todo volumen arquitectónico debe ser cerrado (sin grietas en esquinas ni uniones de techo/muro).
-   - Al colocar cualquier modelo sobre terreno inclinado, hundir la base a la cota mínima de sus esquinas para evitar fugas de luz (*peter-panning*).
+   - **Regla de oro para casas en terreno inclinado:** nunca enterrar las paredes ni las puertas en la colina. Apoyar siempre el piso de la casa sobre la **cota máxima (`maxY + 0.14m`)** de su huella (`sampleFootprintHeights`) y nivelar hacia abajo con una **base de mampostería de piedra (`HillsideFoundationBuilder.js`)** enterrada profundamente en la pendiente + **balcón/pasadizo de madera con pilares, barandas y escalera automática** hasta tocar el suelo real.
+   - Para rocas y troncos, hundir la base a la cota mínima para evitar fugas de luz (*peter-panning*).
 6. **Acabado opcional de papel acuarela (`paperFilter.js`):**
    - Post-proceso MSAA `4x` activable (`P`) con grano sutil de papel prensado en frío y leve desaturación cálida.
 

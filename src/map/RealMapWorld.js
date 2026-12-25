@@ -27,6 +27,10 @@ import {
   buildNarrowChimneyHouseGeometry,
 } from '../world/HouseBuilder.js';
 import { buildStreetLampGeometry, buildWoodenBenchGeometry } from '../world/PropBuilder.js';
+import {
+  sampleFootprintHeights,
+  buildHillsideFoundationGeometry,
+} from '../world/HillsideFoundationBuilder.js';
 
 export const MAP_WORLD_SIZE = 340;
 
@@ -373,31 +377,45 @@ export class RealMapWorld {
       const sz = THREE.MathUtils.clamp(b.depth / baseD, 0.72, maxScale);
       const sy = THREE.MathUtils.clamp((sx + sz) * 0.5, 0.85, b.kind === 'school' ? 1.42 : 1.24);
 
-      // Asentar sobre la esquina más baja del terreno para que nunca flote en pendientes
-      const hw = b.width * 0.42;
-      const hd = b.depth * 0.42;
-      const minY = Math.min(
-        getHeight(b.cx, b.cz),
-        getHeight(b.cx - hw, b.cz - hd),
-        getHeight(b.cx + hw, b.cz - hd),
-        getHeight(b.cx - hw, b.cz + hd),
-        getHeight(b.cx + hw, b.cz + hd)
-      );
+      // Regla de oro: apoyar la casa sobre el punto más alto del terreno (0 paredes enterradas)
+      // y nivelar con base de piedra + balcón/pasadizo de madera en pendientes
+      const info = sampleFootprintHeights(b.cx, b.cz, baseW * sx, baseD * sz, b.angle, getHeight, 0.14);
+
+      const houseGroup = new THREE.Group();
+      houseGroup.position.set(b.cx, info.floorY, b.cz);
+      houseGroup.rotation.y = b.angle;
 
       const mesh = new THREE.Mesh(geo, this.propMaterial);
-      mesh.position.set(b.cx, minY - 0.18, b.cz);
-      mesh.rotation.y = b.angle;
       mesh.scale.set(sx, sy, sz);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       mesh.add(createSketchLines(geo, { seed: seed + i * 13, thresholdAngle: 26 }));
-      this.group.add(mesh);
+      houseGroup.add(mesh);
 
-      // Caja de colisión simple para la casa en el BVH
-      const colBox = new THREE.BoxGeometry(b.width * 0.88, (bb.max.y - bb.min.y) * sy, b.depth * 0.88);
-      colBox.translate(0, ((bb.max.y - bb.min.y) * sy) * 0.5, 0);
+      const foundGeo = buildHillsideFoundationGeometry({
+        width: baseW * sx,
+        depth: baseD * sz,
+        foundationDepth: info.foundationDepth,
+        slopeDrop: info.slopeDrop,
+        doorDrop: Math.max(0, info.floorY - info.doorGroundY),
+        sideHeights: info.sideHeights,
+        floorY: info.floorY,
+        seed: seed + i * 23,
+      });
+      const fMesh = new THREE.Mesh(foundGeo, this.propMaterial);
+      fMesh.castShadow = true;
+      fMesh.receiveShadow = true;
+      fMesh.add(createSketchLines(foundGeo, { seed: seed + i * 23, thresholdAngle: 28 }));
+      houseGroup.add(fMesh);
+
+      this.group.add(houseGroup);
+
+      // Caja de colisión simple para la casa + base de piedra en el BVH
+      const totalH = (bb.max.y - bb.min.y) * sy + info.foundationDepth;
+      const colBox = new THREE.BoxGeometry(b.width * 0.88, totalH, b.depth * 0.88);
+      colBox.translate(0, ((bb.max.y - bb.min.y) * sy - info.foundationDepth) * 0.5, 0);
       colBox.rotateY(b.angle);
-      colBox.translate(b.cx, minY - 0.18, b.cz);
+      colBox.translate(b.cx, info.floorY, b.cz);
       colliderPieces.push(colBox);
 
       occupied.push({ x: b.cx, z: b.cz, r: Math.max(b.width, b.depth) * 0.55 + 1.8 });

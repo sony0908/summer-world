@@ -23,6 +23,22 @@ import { buildSingleTreeArchetype } from '../world/TreeBuilder.js';
 import { buildPalmTreeGeometry } from '../world/PalmBuilder.js';
 import { buildStreetLampGeometry, buildWoodenBenchGeometry } from '../world/PropBuilder.js';
 import { createBirdFlock } from '../world/BirdBuilder.js';
+import {
+  sampleFootprintHeights,
+  buildHillsideFoundationGeometry,
+  buildWoodenWalkwayGeometry,
+} from '../world/HillsideFoundationBuilder.js';
+
+const HOUSE_ASSET_IDS = new Set([
+  'coastal_house',
+  'dormer_house',
+  'porch_house',
+  'l_house',
+  'tower_house',
+  'shed',
+  'snowy_townhouse',
+  'snowy_watermill',
+]);
 
 export const STUDIO_ASSET_CATALOG = [
   { id: 'coastal_house', label: 'Cabaña costera', group: 'Casas' },
@@ -33,6 +49,7 @@ export const STUDIO_ASSET_CATALOG = [
   { id: 'shed', label: 'Cobertizo', group: 'Casas' },
   { id: 'snowy_townhouse', label: 'Casa alpina nevada', group: 'Casas' },
   { id: 'snowy_watermill', label: 'Molino nevado', group: 'Casas' },
+  { id: 'wooden_walkway', label: 'Pasadizo de madera', group: 'Estructuras' },
   { id: 'pine', label: 'Pino oscuro', group: 'Naturaleza' },
   { id: 'tree', label: 'Árbol frondoso', group: 'Naturaleza' },
   { id: 'palm', label: 'Palmera costera', group: 'Naturaleza' },
@@ -240,13 +257,20 @@ export class ScenePropManager {
     this._onSelectChange(this.getSelected(), this.items);
   }
 
-  placeAsset(typeId, worldPos) {
+  placeAsset(typeId, worldPos, getHeight = null) {
     const seed = this.nextSeed++;
     const noise = new SeededNoise(seed);
     let root = null;
     let updater = null;
+    let baseW = 0;
+    let baseD = 0;
 
     const makeCelMesh = (geo, threshold = 26) => {
+      geo.computeBoundingBox();
+      if (geo.boundingBox) {
+        baseW = geo.boundingBox.max.x - geo.boundingBox.min.x;
+        baseD = geo.boundingBox.max.z - geo.boundingBox.min.z;
+      }
       const m = new THREE.Mesh(geo, this.propMaterial);
       m.castShadow = m.receiveShadow = true;
       m.add(createSketchLines(geo, { seed, thresholdAngle: threshold }));
@@ -262,6 +286,7 @@ export class ScenePropManager {
       case 'shed': root = makeCelMesh(buildWoodenShedGeometry(seed), 28); break;
       case 'snowy_townhouse': root = makeCelMesh(assembleSnowyTownhouse(seed)); break;
       case 'snowy_watermill': root = makeCelMesh(assembleSnowyWatermill(seed)); break;
+      case 'wooden_walkway': root = makeCelMesh(buildWoodenWalkwayGeometry(6.4, 1.7, 3.4), 28); break;
       case 'lamp': root = makeCelMesh(buildStreetLampGeometry(), 26); break;
       case 'bench': root = makeCelMesh(buildWoodenBenchGeometry({ snowy: this.isSnowy }), 26); break;
       case 'palm': {
@@ -308,21 +333,89 @@ export class ScenePropManager {
 
     const cat = STUDIO_ASSET_CATALOG.find((c) => c.id === typeId);
     const id = `obj_${Date.now()}_${Math.floor(Math.random() * 9999)}`;
-    root.position.set(worldPos.x, worldPos.y - 0.08, worldPos.z);
-    root.userData.studioItemId = id;
-    this.group.add(root);
+
+    // Si es casa, envolver en Group para acoplar su cimentación de piedra + balcón sin alterar su escala
+    let container = root;
+    const isHouse = HOUSE_ASSET_IDS.has(typeId);
+    if (isHouse) {
+      container = new THREE.Group();
+      container.add(root);
+    }
+
+    const initY = typeId === 'wooden_walkway' ? worldPos.y + 0.55 : worldPos.y - 0.08;
+    container.position.set(worldPos.x, initY, worldPos.z);
+    container.userData.studioItemId = id;
+    this.group.add(container);
 
     const entry = {
       id,
       type: typeId,
       label: cat ? cat.label : typeId,
-      object: root,
+      object: container,
+      isHouse,
+      baseW,
+      baseD,
+      seed,
+      foundationMesh: null,
       updater,
       customMats: [],
     };
+
+    if (isHouse && getHeight) {
+      this._rebuildHouseFoundation(entry, getHeight);
+    }
+
     this.items.push(entry);
     this.selectItem(id);
     return entry;
+  }
+
+  _rebuildHouseFoundation(entry, getHeight) {
+    if (!entry.isHouse || !getHeight) return;
+
+    if (entry.foundationMesh) {
+      entry.object.remove(entry.foundationMesh);
+      entry.foundationMesh.traverse((c) => {
+        if ((c.isMesh || c.isLineSegments) && c.geometry) c.geometry.dispose();
+        if (c.isLineSegments && c.material) c.material.dispose();
+      });
+      entry.foundationMesh = null;
+    }
+
+    const s = entry.object.scale.x || 1;
+    const worldW = entry.baseW * s;
+    const worldD = entry.baseD * s;
+    const info = sampleFootprintHeights(
+      entry.object.position.x,
+      entry.object.position.z,
+      worldW,
+      worldD,
+      entry.object.rotation.y,
+      getHeight,
+      0.14
+    );
+
+    // Regla de oro: la casa siempre se apoya sobre el punto más alto del terreno (0 paredes enterradas)
+    entry.object.position.y = info.floorY;
+
+    // Construir base de piedra + balcón/pasadizo de madera en coordenadas locales (dividido por escala s)
+    const foundGeo = buildHillsideFoundationGeometry({
+      width: entry.baseW,
+      depth: entry.baseD,
+      foundationDepth: info.foundationDepth / s,
+      slopeDrop: info.slopeDrop / s,
+      doorDrop: Math.max(0, (info.floorY - info.doorGroundY) / s),
+      sideHeights: info.sideHeights,
+      floorY: info.floorY,
+      seed: entry.seed + 77,
+    });
+
+    const fMesh = new THREE.Mesh(foundGeo, this.propMaterial);
+    fMesh.castShadow = true;
+    fMesh.receiveShadow = true;
+    fMesh.add(createSketchLines(foundGeo, { seed: entry.seed + 77, thresholdAngle: 28 }));
+    entry.object.add(fMesh);
+    entry.foundationMesh = fMesh;
   }
 
   async importGLBFile(file, worldPos) {
@@ -415,9 +508,13 @@ export class ScenePropManager {
     if (typeof dx === 'number' || typeof dz === 'number') {
       item.object.position.x += dx || 0;
       item.object.position.z += dz || 0;
-      if (getHeight) {
-        item.object.position.y = getHeight(item.object.position.x, item.object.position.z) - 0.08;
+      if (getHeight && !item.isHouse) {
+        const yOff = item.type === 'wooden_walkway' ? 0.55 : -0.08;
+        item.object.position.y = getHeight(item.object.position.x, item.object.position.z) + yOff;
       }
+    }
+    if (item.isHouse && getHeight) {
+      this._rebuildHouseFoundation(item, getHeight);
     }
     this._syncSelectionRing();
   }

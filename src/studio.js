@@ -409,8 +409,8 @@ btnPlaceClick.addEventListener('click', () => {
 document.getElementById('btn-place-center').addEventListener('click', () => {
   const t = controls.target;
   const pos = new THREE.Vector3(t.x, activeGetHeight(t.x, t.z), t.z);
-  propManager.placeAsset(selAsset.value, pos);
-  showToast('Objeto colocado en escena');
+  propManager.placeAsset(selAsset.value, pos, activeGetHeight);
+  showToast('Objeto colocado con nivelación automática');
 });
 
 document.getElementById('inp-glb').addEventListener('change', async (e) => {
@@ -466,12 +466,12 @@ propManager.onSelectChange((selected, allItems) => {
 slObjRot.addEventListener('input', (e) => {
   const deg = Number(e.target.value);
   valObjRot.textContent = `${deg}°`;
-  propManager.setSelectedTransform({ rotDeg: deg });
+  propManager.setSelectedTransform({ rotDeg: deg, getHeight: activeGetHeight });
 });
 slObjScale.addEventListener('input', (e) => {
   const sc = Number(e.target.value);
   valObjScale.textContent = `${sc.toFixed(2)}×`;
-  propManager.setSelectedTransform({ scale: sc });
+  propManager.setSelectedTransform({ scale: sc, getHeight: activeGetHeight });
 });
 document.querySelectorAll('.nudge-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -505,7 +505,7 @@ renderer.domElement.addEventListener('pointerup', (e) => {
     if (cleanSetGroup) targets.push(cleanSetGroup);
     const hits = raycaster.intersectObjects(targets, true);
     if (hits.length > 0) {
-      propManager.placeAsset(selAsset.value, hits[0].point);
+      propManager.placeAsset(selAsset.value, hits[0].point, activeGetHeight);
     }
     return;
   }

@@ -38,6 +38,8 @@ export class GoogleDriveSync {
     this.folders = {
       root: null,
       assets: null,
+      scenarios: null,
+      audio: null,
       videos: null,
       scenes: null,
     };
@@ -156,16 +158,25 @@ export class GoogleDriveSync {
   }
 
   async ensureStudioFolders() {
-    if (this.folders.root && this.folders.assets && this.folders.videos && this.folders.scenes) {
+    if (this.folders.root && this.folders.assets && this.folders.scenarios && this.folders.audio && this.folders.videos && this.folders.scenes) {
       return this.folders;
     }
     const rootId = await this._findOrCreateFolder('GhibliStudio');
-    const [assetsId, videosId, scenesId] = await Promise.all([
+    const [assetsId, scenariosId, audioId, videosId, scenesId] = await Promise.all([
       this._findOrCreateFolder('assets-3d', rootId),
+      this._findOrCreateFolder('scenarios', rootId),
+      this._findOrCreateFolder('audio', rootId),
       this._findOrCreateFolder('videos', rootId),
       this._findOrCreateFolder('scenes', rootId),
     ]);
-    this.folders = { root: rootId, assets: assetsId, videos: videosId, scenes: scenesId };
+    this.folders = {
+      root: rootId,
+      assets: assetsId,
+      scenarios: scenariosId,
+      audio: audioId,
+      videos: videosId,
+      scenes: scenesId,
+    };
     return this.folders;
   }
 

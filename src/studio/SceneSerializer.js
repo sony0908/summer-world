@@ -2,8 +2,17 @@ import * as THREE from 'three';
 import { STUDIO_ASSET_CATALOG } from './ScenePropManager.js';
 
 const MEMORY_STORAGE_KEY = 'ghibli_studio_director_memory_v1';
+const WISHLIST_STORAGE_KEY = 'ghibli_studio_asset_wishlist_v1';
 
 const LIGHTING_NAMES = ['Tarde', 'Atardecer', 'Mediodía', 'Noche'];
+
+export const STUDIO_GENRES = [
+  { id: 'ciencia_datos', label: '🔬 Ciencia / Datos curiosos', defaultTransition: 'cut' },
+  { id: 'historia_origen', label: '📜 Historia / Origen', defaultTransition: 'dissolve' },
+  { id: 'terror_misterio', label: '🕯 Terror / Misterio', defaultTransition: 'fade_black' },
+  { id: 'ciencia_ficcion', label: '🚀 Ciencia Ficción', defaultTransition: 'cut' },
+  { id: 'infantil_ghibli', label: '🌿 Infantil / Ghibli', defaultTransition: 'dissolve' },
+];
 
 function round2(n) {
   return Math.round((Number(n) || 0) * 100) / 100;
@@ -141,7 +150,7 @@ export async function applySceneRecipe(recipe, ctx) {
 
   if (recipe.location) {
     const loc = recipe.location === 'pucon' ? 'villa_san_pedro' : recipe.location;
-    if (['island', 'villa_san_pedro', 'clean'].includes(loc)) {
+    if (['island', 'villa_san_pedro', 'clean', 'diorama'].includes(loc)) {
       await loadLocation(loc);
     }
   }
@@ -240,15 +249,13 @@ export async function applySceneRecipe(recipe, ctx) {
 }
 
 // =========================================================================
-// MEMORIA DEL DIRECTOR IA (APRENDIZAJE DESDE EDICIONES MANUALES)
+// MEMORIA DEL DIRECTOR IA SEPARADA POR GÉNERO (v2)
 // =========================================================================
 
-export function createEmptyMemory() {
+function createEmptyGenreBucket() {
   return {
-    version: 1,
-    updatedAt: new Date().toISOString(),
-    preferences: [], // reglas aprendidas en texto natural
-    corrections: [], // últimos ejemplos (guion + qué cambió el usuario)
+    preferences: [],
+    corrections: [],
     stats: {
       preferredSpeedSum: 0,
       preferredSpeedCount: 0,
@@ -260,12 +267,45 @@ export function createEmptyMemory() {
   };
 }
 
+export function createEmptyMemory() {
+  const byGenre = {};
+  for (const g of STUDIO_GENRES) byGenre[g.id] = createEmptyGenreBucket();
+  return {
+    version: 2,
+    updatedAt: new Date().toISOString(),
+    byGenre,
+  };
+}
+
+export function getGenreMemory(memory, genre = 'infantil_ghibli') {
+  const gId = STUDIO_GENRES.some((g) => g.id === genre) ? genre : 'infantil_ghibli';
+  if (!memory.byGenre) memory.byGenre = {};
+  if (!memory.byGenre[gId]) memory.byGenre[gId] = createEmptyGenreBucket();
+  return memory.byGenre[gId];
+}
+
 export function loadDirectorMemory() {
   try {
     const raw = localStorage.getItem(MEMORY_STORAGE_KEY);
     if (!raw) return createEmptyMemory();
     const parsed = JSON.parse(raw);
-    return { ...createEmptyMemory(), ...parsed };
+    const base = createEmptyMemory();
+    if (parsed.version === 2 && parsed.byGenre) {
+      for (const key of Object.keys(parsed.byGenre)) {
+        base.byGenre[key] = { ...createEmptyGenreBucket(), ...parsed.byGenre[key] };
+      }
+      base.updatedAt = parsed.updatedAt || base.updatedAt;
+      return base;
+    }
+    // Migración automática desde memoria v1 → perfil infantil_ghibli
+    if (parsed.preferences || parsed.corrections) {
+      base.byGenre.infantil_ghibli = {
+        preferences: parsed.preferences || [],
+        corrections: parsed.corrections || [],
+        stats: { ...createEmptyGenreBucket().stats, ...(parsed.stats || {}) },
+      };
+    }
+    return base;
   } catch {
     return createEmptyMemory();
   }
@@ -343,35 +383,36 @@ export function computeDirectorDiff(aiSnap, userSnap, userNote = '') {
   return changes;
 }
 
-export function recordDirectorCorrection(memory, aiSnap, userSnap, userNote = '') {
+export function recordDirectorCorrection(memory, aiSnap, userSnap, userNote = '', genre = 'infantil_ghibli') {
   const changes = computeDirectorDiff(aiSnap, userSnap, userNote);
   if (changes.length === 0) {
     return { memory, changes: [] };
   }
 
+  const bucket = getGenreMemory(memory, genre);
   const uCam = userSnap.camera || {};
   if (typeof uCam.motionSpeed === 'number') {
-    memory.stats.preferredSpeedSum += uCam.motionSpeed;
-    memory.stats.preferredSpeedCount += 1;
+    bucket.stats.preferredSpeedSum += uCam.motionSpeed;
+    bucket.stats.preferredSpeedCount += 1;
   }
   if (typeof uCam.fov === 'number') {
-    memory.stats.preferredFovSum += uCam.fov;
-    memory.stats.preferredFovCount += 1;
+    bucket.stats.preferredFovSum += uCam.fov;
+    bucket.stats.preferredFovCount += 1;
   }
   if (typeof uCam.handheldAmount === 'number') {
-    memory.stats.preferredHandheldSum += uCam.handheldAmount;
-    memory.stats.preferredHandheldCount += 1;
+    bucket.stats.preferredHandheldSum += uCam.handheldAmount;
+    bucket.stats.preferredHandheldCount += 1;
   }
 
   if (userNote && userNote.trim()) {
     const clean = userNote.trim();
-    if (!memory.preferences.includes(clean)) {
-      memory.preferences.push(clean);
-      if (memory.preferences.length > 16) memory.preferences.shift();
+    if (!bucket.preferences.includes(clean)) {
+      bucket.preferences.push(clean);
+      if (bucket.preferences.length > 16) bucket.preferences.shift();
     }
   }
 
-  memory.corrections.push({
+  bucket.corrections.push({
     date: new Date().toISOString().slice(0, 10),
     scriptExcerpt: (userSnap.script || '').slice(0, 140),
     changes,
@@ -384,18 +425,19 @@ export function recordDirectorCorrection(memory, aiSnap, userSnap, userNote = ''
     },
     finalAtmosphere: userSnap.atmosphere,
   });
-  if (memory.corrections.length > 12) memory.corrections.shift();
+  if (bucket.corrections.length > 12) bucket.corrections.shift();
 
   saveDirectorMemory(memory);
   return { memory, changes };
 }
 
-export function buildMemoryPromptContext(memory) {
+export function buildMemoryPromptContext(memory, genre = 'infantil_ghibli') {
   if (!memory) return '';
+  const bucket = getGenreMemory(memory, genre);
   const lines = [];
-  const s = memory.stats || {};
+  const s = bucket.stats || {};
   if (s.preferredSpeedCount > 0) {
-    lines.push(`- Velocidad de cámara promedio preferida por el director: ${(s.preferredSpeedSum / s.preferredSpeedCount).toFixed(2)}x`);
+    lines.push(`- Velocidad de cámara promedio preferida para este género: ${(s.preferredSpeedSum / s.preferredSpeedCount).toFixed(2)}x`);
   }
   if (s.preferredFovCount > 0) {
     lines.push(`- Lente FOV promedio preferido: ${Math.round(s.preferredFovSum / s.preferredFovCount)}°`);
@@ -403,17 +445,160 @@ export function buildMemoryPromptContext(memory) {
   if (s.preferredHandheldCount > 0) {
     lines.push(`- Cámara en mano promedio preferida: ${Math.round((s.preferredHandheldSum / s.preferredHandheldCount) * 100)}%`);
   }
-  if (memory.preferences?.length) {
-    lines.push('- Reglas explícitas del director:');
-    for (const p of memory.preferences) lines.push(`  * ${p}`);
+  if (bucket.preferences?.length) {
+    lines.push('- Reglas explícitas del director para este género:');
+    for (const p of bucket.preferences) lines.push(`  * ${p}`);
   }
-  if (memory.corrections?.length) {
-    lines.push('- Últimas correcciones manuales que hizo el director sobre propuestas anteriores:');
-    for (const c of memory.corrections.slice(-5)) {
+  if (bucket.corrections?.length) {
+    lines.push('- Últimas correcciones manuales que hizo el director en este género:');
+    for (const c of bucket.corrections.slice(-5)) {
       lines.push(`  * [${c.date}] ${c.changes.join('; ')}`);
     }
   }
   return lines.join('\n');
+}
+
+// =========================================================================
+// REGISTRO PERSISTENTE DE ACTIVOS 3D COMPLEJOS (WISHLIST)
+// =========================================================================
+
+export function loadAssetWishlist() {
+  try {
+    const raw = localStorage.getItem(WISHLIST_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveAssetWishlist(list) {
+  try {
+    localStorage.setItem(WISHLIST_STORAGE_KEY, JSON.stringify(list));
+  } catch (err) {
+    console.warn('No se pudo guardar wishlist en localStorage:', err);
+  }
+  return list;
+}
+
+export function addWishlistAssets(existingList, missingAssets, { genre = '', projectTitle = '' } = {}) {
+  const list = Array.isArray(existingList) ? [...existingList] : [];
+  if (!Array.isArray(missingAssets) || missingAssets.length === 0) return list;
+
+  for (const item of missingAssets) {
+    if (!item || !item.name) continue;
+    const norm = item.name.trim().toLowerCase();
+    const exists = list.some((x) => x.name.trim().toLowerCase() === norm && x.status !== 'done');
+    if (exists) continue;
+    list.unshift({
+      id: `wish_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: item.name.trim(),
+      complexity: item.complexity || 'complex',
+      suggestion: item.suggestion || '',
+      shotIndex: item.shotIndex || null,
+      genre,
+      projectTitle,
+      status: 'pending',
+      createdAt: new Date().toISOString().slice(0, 10),
+    });
+  }
+  if (list.length > 50) list.length = 50;
+  return saveAssetWishlist(list);
+}
+
+/**
+ * Fallback local para el Paso 1 (Idea -> Guion Narrativo editable en bloques).
+ */
+export function generateLocalScriptFromIdea(idea, genre = 'ciencia_datos', durationSec = 45) {
+  const numShots = durationSec <= 30 ? 5 : durationSec >= 60 ? 9 : 7;
+  const perShot = Math.round((durationSec / numShots) * 10) / 10;
+  const cleanIdea = (idea || 'Una historia sorprendente').trim();
+  const blocks = [
+    `[Toma 1 · ${perShot}s] ¿Alguna vez te preguntaste el verdadero origen de ${cleanIdea}?`,
+    `[Toma 2 · ${perShot}s] Aunque parece algo cotidiano, detrás se esconde una historia inesperada.`,
+    `[Toma 3 · ${perShot}s] Todo comenzó en un escenario silencioso donde nadie imaginaba lo que pasaría.`,
+    `[Toma 4 · ${perShot}s] Un pequeño detalle cambió por completo la forma en que lo vemos hoy.`,
+    `[Toma 5 · ${perShot}s] Al observarlo de cerca, cada pieza encaja como un mecanismo perfecto.`,
+  ];
+  if (numShots >= 7) {
+    blocks.push(`[Toma 6 · ${perShot}s] Con el paso del tiempo, este fenómeno transformó todo a su alrededor.`);
+    blocks.push(`[Toma 7 · ${perShot}s] Y ahora, cada vez que mires este paisaje, recordarás por qué ocurrió.`);
+  }
+  if (numShots >= 9) {
+    blocks.push(`[Toma 8 · ${perShot}s] Lo más fascinante es que todavía hoy sigue ocurriendo frente a nosotros.`);
+    blocks.push(`[Toma 9 · ${perShot}s] ¿Qué otra historia te gustaría descubrir en el próximo episodio?`);
+  }
+  return {
+    title: cleanIdea.slice(0, 60),
+    genre,
+    durationSec,
+    scriptText: blocks.join('\n\n'),
+  };
+}
+
+/**
+ * Fallback local para el Paso 2 (Guion Narrativo -> Storyboard Multi-Toma 9:16).
+ */
+export function generateLocalStoryboardFromScript(scriptText, genre = 'ciencia_datos', memory = null) {
+  const lines = (scriptText || '')
+    .split(/\n+/)
+    .map((l) => l.replace(/^\[Toma\s*\d+[^\]]*\]\s*/i, '').trim())
+    .filter(Boolean);
+  const blocks = lines.length > 0 ? lines : [scriptText || 'Escena introductoria'];
+  const genreInfo = STUDIO_GENRES.find((g) => g.id === genre) || STUDIO_GENRES[0];
+  const baseRecipe = generateLocalRecipeFromScript(scriptText, memory);
+
+  const camTemplates = [
+    { pos: [14, 11, 18], target: [0, 3, -3], motion: 'aerial', dir: 1, fov: 50 },
+    { pos: [9, 5.5, 13], target: [0, 2.8, -3], motion: 'dolly', dir: -1, fov: 44 },
+    { pos: [-10, 6.2, 12], target: [1, 3.0, -3], motion: 'push', dir: 1, fov: 40 },
+    { pos: [6, 3.2, 10], target: [0, 3.8, -3], motion: 'crane', dir: 1, fov: 46 },
+    { pos: [-12, 8.5, 15], target: [0, 2.5, -3], motion: 'orbit', dir: 1, fov: 48 },
+    { pos: [11, 5.0, 14], target: [0, 3.0, -3], motion: 'pan', dir: -1, fov: 42 },
+  ];
+
+  const defaultLoc = genre === 'ciencia_datos' ? 'diorama' : baseRecipe.location;
+  const shots = blocks.slice(0, 10).map((narration, i) => {
+    const tpl = camTemplates[i % camTemplates.length];
+    return {
+      id: `shot_${i + 1}`,
+      index: i + 1,
+      narration,
+      durationSec: 5.0,
+      transition: i === 0 ? 'fade_black' : genreInfo.defaultTransition,
+      location: defaultLoc,
+      atmosphere: { ...baseRecipe.atmosphere },
+      camera: {
+        aspect: '9:16',
+        fov: tpl.fov,
+        position: tpl.pos,
+        target: tpl.target,
+        autoMotion: tpl.motion,
+        motionDir: tpl.dir,
+        motionSpeed: baseRecipe.camera.motionSpeed,
+        handheldAmount: genre === 'terror_misterio' ? 0.25 : baseRecipe.camera.handheldAmount,
+        segmentDuration: 4.5,
+        keyframes: [],
+      },
+      props: baseRecipe.props,
+    };
+  });
+
+  return {
+    version: 2,
+    title: blocks[0].slice(0, 56),
+    genre,
+    aspect: '9:16',
+    script: scriptText,
+    source: 'local',
+    shots,
+    missingAssets: (baseRecipe.missingAssets || []).map((m) => ({
+      ...m,
+      complexity: 'complex',
+      shotIndex: 1,
+    })),
+  };
 }
 
 // =========================================================================

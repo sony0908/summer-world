@@ -25,6 +25,7 @@
       <select id="sel-location" class="loc-select" aria-label="Elegir locación">
         <option value="island">🏝 Isla Costera</option>
         <option value="villa_san_pedro">🏘 Villa San Pedro, Pucón</option>
+        <option value="diorama">🎯 Escenario Diorama</option>
         <option value="clean_set">🎬 Set Limpio (Prado)</option>
       </select>
     </div>
@@ -226,32 +227,72 @@
     <!-- PESTAÑA 4: DIRECTOR IA Y GOOGLE DRIVE -->
     <section class="tab-pane" data-pane="ai">
       <div class="ctrl-group">
-        <label>Director IA (Guion → Escena 3D)</label>
-        <textarea id="ai-script" class="studio-textarea" rows="4" placeholder="Ej: Atardecer dorado en la isla, una cabaña rodeada de pinos y un farol encendido, travelling lento hacia la izquierda con ligera neblina..."></textarea>
-        <button id="btn-ai-generate" class="action-btn primary" type="button">✨ Generar escena desde guion</button>
+        <label>1. Idea y Género (Corto 9:16)</label>
+        <div class="btn-row">
+          <select id="ai-genre" class="full-select" style="flex:1.6;">
+            <option value="ciencia_datos">🔬 Ciencia / Datos</option>
+            <option value="historia_origen">📜 Historia / Origen</option>
+            <option value="terror_misterio">🕯 Terror / Misterio</option>
+            <option value="ciencia_ficcion">🚀 Ciencia Ficción</option>
+            <option value="infantil_ghibli">🌿 Infantil / Ghibli</option>
+          </select>
+          <select id="ai-duration" class="full-select" style="flex:0.7;">
+            <option value="30">30s</option>
+            <option value="45" selected>45s</option>
+            <option value="60">60s</option>
+          </select>
+        </div>
+        <textarea id="ai-idea" class="studio-textarea" rows="2" placeholder="Escribe tu idea: ej. Cómo se forman las auroras boreales, o una casa abandonada en el bosque..."></textarea>
+        <button id="btn-ai-script" class="action-btn" type="button">📝 1. Redactar guion narrativo</button>
+      </div>
+
+      <div class="ctrl-group">
+        <label>2. Guion editable → Storyboard 9:16</label>
+        <textarea id="ai-script" class="studio-textarea" rows="4" placeholder="Aquí aparece el guion en bloques para que lo edites (o pega tu propio guion directo)..."></textarea>
+        <button id="btn-ai-generate" class="action-btn primary" type="button">🎬 2. Crear Storyboard (9:16)</button>
+
+        <div id="ai-shots-box" class="hidden" style="display:flex;flex-direction:column;gap:4px;margin-top:4px;">
+          <div class="ctrl-head">
+            <span>Tomas del corto (<span id="ai-shots-count">0</span>)</span>
+            <span id="ai-shot-badge" class="status-badge">9:16</span>
+          </div>
+          <div id="ai-shots-list" class="kf-list"></div>
+          <div id="ai-shot-narration" class="narration-preview"></div>
+        </div>
+
         <div id="ai-missing-box" class="missing-box hidden">
-          <div class="missing-title">⚠ Recursos 3D faltantes detectados:</div>
+          <div class="missing-title">⚠ Recursos 3D faltantes (guardados en registro):</div>
           <ul id="ai-missing-list"></ul>
         </div>
       </div>
 
       <div class="ctrl-group">
         <div class="ctrl-head">
-          <span>Aprendizaje de tus ediciones</span>
+          <span>3. Aprendizaje del género</span>
           <strong id="ai-mem-count">0 lecciones</strong>
         </div>
-        <input id="ai-learn-note" class="studio-input" type="text" placeholder="Nota opcional (ej: prefiero planos más lentos)" />
+        <input id="ai-learn-note" class="studio-input" type="text" placeholder="Nota opcional (ej: en terror prefiero más niebla)" />
         <div class="btn-row">
           <button id="btn-ai-learn" class="action-btn" type="button">🧠 Aprender cambios</button>
-          <button id="btn-ai-clear-mem" class="mini-danger" type="button" title="Reiniciar memoria del director">Reset</button>
+          <button id="btn-ai-clear-mem" class="mini-danger" type="button" title="Reiniciar memoria de este género">Reset</button>
         </div>
-        <div id="ai-mem-summary" class="empty-note">Edita la escena generada (luz, cámara, objetos) y pulsa "Aprender cambios" para que la IA mejore según tu gusto.</div>
+        <div id="ai-mem-summary" class="empty-note">Edita la toma generada y pulsa "Aprender cambios" para entrenar tu estilo en este género.</div>
       </div>
 
       <div class="ctrl-group">
-        <label>Escenas (.json)</label>
+        <div class="ctrl-head">
+          <span>Registro de activos complejos (<span id="wishlist-count">0</span>)</span>
+          <button id="btn-clear-wishlist" class="mini-btn" type="button">Limpiar</button>
+        </div>
+        <div id="wishlist-list" class="kf-list">
+          <div class="empty-note">Cuando un guion pida un modelo difícil, quedará anotado aquí y en Drive (wishlist-assets.json).</div>
+        </div>
+      </div>
+
+      <div class="ctrl-group">
+        <label>Escenas / Proyectos (.json)</label>
         <div class="btn-row">
-          <button id="btn-save-scene" class="action-btn" type="button">💾 Guardar escena</button>
+          <button id="btn-save-scene" class="action-btn" type="button">💾 Guardar proyecto</button>
           <label class="action-btn file-inline-btn">
             📂 Cargar
             <input id="inp-load-scene" type="file" accept=".json" hidden />

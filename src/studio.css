@@ -498,6 +498,15 @@ input[type="range"] {
   margin-top: 2px;
 }
 .drive-library.hidden, .hidden { display: none !important; }
+.narration-preview {
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(47, 125, 91, 0.10);
+  border-left: 3px solid #2f7d5b;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #3d362d;
+}
 
 #transport-bar {
   position: fixed;

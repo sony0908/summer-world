@@ -1,0 +1,168 @@
+/**
+ * Vercel Serverless Function — Paso 2 del Cerebro Narrativo:
+ * Convierte un Guion Narrativo aprobado + Género + Memoria de ese género + Catálogo
+ * en un Storyboard Técnico Multi-Escena / Multi-Toma en formato vertical 9:16,
+ * incluyendo detección de recursos 3D faltantes clasificados por complejidad.
+ */
+
+export default async function handler(req, res) {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    res.status(501).json({ fallback: true, error: 'GEMINI_API_KEY no configurada en Vercel.' });
+    return;
+  }
+
+  try {
+    const body = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {});
+    const script = String(body.script || '').trim();
+    const title = String(body.title || 'Corto Ghibli').trim();
+    const genre = String(body.genre || 'ciencia_datos');
+    const catalog = Array.isArray(body.catalog) ? body.catalog : [];
+    const driveAssets = Array.isArray(body.driveAssets) ? body.driveAssets : [];
+    const memoryContext = String(body.memoryContext || '').trim();
+
+    if (!script) {
+      res.status(400).json({ error: 'El guion está vacío.' });
+      return;
+    }
+
+    const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+    const catalogList = catalog.map((c) => `${c.id} (${c.label})`).join(', ');
+    const driveList = driveAssets.length > 0 ? driveAssets.join(', ') : 'ninguno aún';
+
+    const prompt = `Eres un Director de Fotografía y Escenografía 3D especializado en cortos verticales (9:16) estilo Studio Ghibli.
+Convierte el guion aprobado en un STORYBOARD MULTI-TOMA completo y coherente en formato JSON estricto.
+
+GÉNERO DEL CORTO: ${genre}
+
+CATÁLOGO DE PROPS DISPONIBLES (usa ÚNICAMENTE estos ids exactos en "props"):
+${catalogList}
+
+MODELOS .GLB EXTRA EN GOOGLE DRIVE DEL USUARIO:
+${driveList}
+
+LOCACIONES DISPONIBLES ("location"):
+- "diorama" (Escenario Diorama Explicativo: plataforma flotante con prado limpio, ideal para ciencia, datos curiosos y explicaciones; zona útil x: -10..10, z: -10..10)
+- "island" (Isla Costera con colinas, mar, playa y bosque; tierra firme ideal x: -10..16, z: -12..12)
+- "villa_san_pedro" (Villa San Pedro en Pucón, pueblo real con calles y casas; zona central x: -14..14, z: -14..14)
+- "clean" (Set Limpio de prado plano infinito; zona útil x: -18..18, z: -18..18)
+
+ILUMINACIÓN ("lightingIndex"):
+- 0 = Tarde luminosa Ghibli
+- 1 = Atardecer / Ocaso dorado cálido
+- 2 = Mediodía brillante
+- 3 = Noche con luna y estrellas
+
+TRANSICIONES ("transition"):
+- "cut" (corte ágil, ideal para ciencia/datos/sci-fi)
+- "dissolve" (fundido cruzado suave, ideal para Ghibli/infantil/historia)
+- "fade_black" (fundido a negro dramático, ideal para terror/misterio o apertura)
+
+MOVIMIENTOS DE CÁMARA ("autoMotion"):
+- "none", "dolly" (travelling lateral), "orbit", "push" (acercar/alejar), "crane" (subir/bajar), "pan" (paneo), "aerial" (aéreo)
+- "motionDir": 1 (derecha/acercar/subir) o -1 (izquierda/alejar/bajar)
+- "motionSpeed": 0.2 a 3.0
+- "handheldAmount": 0.0 a 1.0
+
+REGLAS CINEMATOGRÁFICAS:
+1. Crea una toma ("shot") por cada bloque del guion (entre 4 y 10 tomas máximo).
+2. Varía ángulos, distancias y movimientos entre tomas consecutivas (plano general aéreo -> travelling lateral -> plano cercano -> grúa/contrapicado) para que el corto sea dinámico en 9:16.
+3. Mantén coherencia de props dentro de un mismo escenario (y coloca el sujeto principal cerca de camera.target para que SIEMPRE sea visible en encuadre vertical 9:16).
+4. Si el guion requiere objetos o personajes que NO están en el catálogo, NO inventes ids falsos en "props"; repórtalos en "missingAssets" indicando "complexity": "simple" (si se puede armar con formas geométricas simples) o "complex" (si requiere un .glb detallado / personaje animado) y en qué "shotIndex" se necesita.
+${memoryContext ? `\nPREFERENCIAS APRENDIDAS DEL DIRECTOR PARA ESTE GÉNERO (${genre}):\n${memoryContext}\n` : ''}
+
+Devuelve ÚNICAMENTE JSON válido con esta estructura:
+{
+  "title": "${title}",
+  "genre": "${genre}",
+  "aspect": "9:16",
+  "shots": [
+    {
+      "index": 1,
+      "narration": "Texto exacto de esta toma",
+      "durationSec": 5.0,
+      "transition": "fade_black",
+      "location": "diorama",
+      "atmosphere": {
+        "lightingIndex": 0,
+        "weather": 0.3,
+        "fog": 0.0,
+        "wind": 0.2,
+        "isSnowy": false,
+        "paperFilter": false
+      },
+      "camera": {
+        "aspect": "9:16",
+        "fov": 46,
+        "position": [11, 8, 15],
+        "target": [0, 3, -2],
+        "autoMotion": "dolly",
+        "motionDir": 1,
+        "motionSpeed": 0.7,
+        "handheldAmount": 0.0,
+        "segmentDuration": 4.5,
+        "keyframes": []
+      },
+      "props": [
+        { "type": "coastal_house", "x": 0, "z": -3, "rotDeg": 15, "scale": 1.0 }
+      ]
+    }
+  ],
+  "missingAssets": [
+    {
+      "name": "Nombre del activo faltante",
+      "complexity": "complex",
+      "shotIndex": 2,
+      "suggestion": "Descripción visual y cómo crearlo (ej. Mixamo / TRELLIS 2 / procedural)"
+    }
+  ]
+}
+
+GUION APROBADO:
+${script}`;
+
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const geminiRes = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.65,
+          responseMimeType: 'application/json',
+        },
+      }),
+    });
+
+    if (!geminiRes.ok) {
+      const errTxt = await geminiRes.text().catch(() => '');
+      res.status(502).json({ error: `Gemini error (${geminiRes.status}): ${errTxt.slice(0, 200)}` });
+      return;
+    }
+
+    const data = await geminiRes.json();
+    const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    const storyboard = JSON.parse(raw);
+    storyboard.version = 2;
+    storyboard.genre = genre;
+    storyboard.aspect = '9:16';
+    storyboard.script = script;
+    storyboard.source = 'gemini';
+    if (Array.isArray(storyboard.shots)) {
+      storyboard.shots = storyboard.shots.map((s, i) => ({
+        ...s,
+        id: s.id || `shot_${i + 1}`,
+        index: i + 1,
+      }));
+    }
+
+    res.status(200).json({ storyboard });
+  } catch (err) {
+    res.status(500).json({ error: err?.message || 'Error al dirigir el storyboard.' });
+  }
+}

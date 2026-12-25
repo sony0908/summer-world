@@ -5,6 +5,8 @@ import { LIGHTING_PRESETS } from './core/palette.js';
 import { createSkyDome, applySkyPreset } from './shaders/skyShader.js';
 import { createPaperPostProcess } from './shaders/paperFilter.js';
 import { createTerrainMaterial, applyTerrainPreset } from './shaders/terrainMaterial.js';
+import { createCelPropMaterial, applyCelPropPreset } from './shaders/celPropMaterial.js';
+import { createSketchLines } from './shaders/sketchEdges.js';
 import { WorldManager } from './world/WorldManager.js';
 import { createRainSystem } from './world/RainSystem.js';
 import { createLightningSystem } from './world/LightningSystem.js';
@@ -22,9 +24,14 @@ import {
   loadDirectorMemory,
   saveDirectorMemory,
   createEmptyMemory,
+  getGenreMemory,
   recordDirectorCorrection,
   buildMemoryPromptContext,
-  generateLocalRecipeFromScript,
+  loadAssetWishlist,
+  saveAssetWishlist,
+  addWishlistAssets,
+  generateLocalScriptFromIdea,
+  generateLocalStoryboardFromScript,
 } from './studio/SceneSerializer.js';
 
 // =========================================================================
@@ -120,6 +127,8 @@ function showToast(msg) {
   toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2400);
 }
 
+let cleanDioramaMat = null;
+
 function disposeCurrentLocation() {
   if (activeWorld) {
     if (activeWorld.disposeMeshes) activeWorld.disposeMeshes();
@@ -129,12 +138,19 @@ function disposeCurrentLocation() {
   }
   if (cleanSetGroup) {
     scene.remove(cleanSetGroup);
-    cleanSetGroup.traverse((c) => { if (c.isMesh && c.geometry) c.geometry.dispose(); });
+    cleanSetGroup.traverse((c) => {
+      if ((c.isMesh || c.isLineSegments) && c.geometry) c.geometry.dispose();
+      if (c.isLineSegments && c.material) c.material.dispose();
+    });
     cleanSetGroup = null;
   }
   if (cleanTerrainMat) {
     cleanTerrainMat.dispose();
     cleanTerrainMat = null;
+  }
+  if (cleanDioramaMat) {
+    cleanDioramaMat.dispose();
+    cleanDioramaMat = null;
   }
 }
 
@@ -173,6 +189,50 @@ async function loadLocation(locId) {
     controls.target.set(sp.x + 4, sp.y + 3, sp.z - 22);
     controls.update();
     showToast('Locación: Villa San Pedro, Pucón');
+  } else if (locId === 'diorama') {
+    // Escenario Diorama / Explicativo: plataforma flotante estilo Ghibli
+    cleanSetGroup = new THREE.Group();
+    cleanTerrainMat = createTerrainMaterial(currentPreset);
+    cleanDioramaMat = createCelPropMaterial(currentPreset, { fog: true });
+
+    // Superficie superior circular de prado suave
+    const topGeo = new THREE.CylinderGeometry(16.0, 16.4, 0.55, 32, 1);
+    const deps = new Float32Array(topGeo.attributes.position.count).fill(0.05);
+    topGeo.setAttribute('aDepression', new THREE.BufferAttribute(deps, 1));
+    const topMesh = new THREE.Mesh(topGeo, cleanTerrainMat);
+    topMesh.position.y = 2.0 - 0.275;
+    topMesh.receiveShadow = true;
+    topMesh.castShadow = true;
+    cleanSetGroup.add(topMesh);
+
+    // Base flotante biselada de tierra/roca pintada en gouache
+    const baseGeo = new THREE.CylinderGeometry(16.3, 8.8, 4.6, 16, 1);
+    const posAttr = baseGeo.attributes.position;
+    const colors = new Float32Array(posAttr.count * 3);
+    const colTop = new THREE.Color('#9a7b58');
+    const colBot = new THREE.Color('#6b6359');
+    const tmpCol = new THREE.Color();
+    for (let i = 0; i < posAttr.count; i++) {
+      const yNorm = THREE.MathUtils.clamp((posAttr.getY(i) + 2.3) / 4.6, 0, 1);
+      tmpCol.copy(colBot).lerp(colTop, yNorm);
+      colors[i * 3] = tmpCol.r;
+      colors[i * 3 + 1] = tmpCol.g;
+      colors[i * 3 + 2] = tmpCol.b;
+    }
+    baseGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const baseMesh = new THREE.Mesh(baseGeo, cleanDioramaMat);
+    baseMesh.position.y = 2.0 - 0.55 - 2.3;
+    baseMesh.receiveShadow = true;
+    baseMesh.castShadow = true;
+    baseMesh.add(createSketchLines(baseGeo, { seed: 404, thresholdAngle: 24 }));
+    cleanSetGroup.add(baseMesh);
+
+    scene.add(cleanSetGroup);
+    activeGetHeight = () => 2.0;
+    camera.position.set(13, 9.5, 19);
+    controls.target.set(0, 3.0, -1);
+    controls.update();
+    showToast('Locación: Escenario Diorama (Explicativo)');
   } else {
     // Set limpio (prado suave infinito listo para armar tu escena desde cero)
     cleanSetGroup = new THREE.Group();
@@ -223,6 +283,9 @@ function syncAllAtmosphere() {
     cleanTerrainMat.uniforms.uFogDensity.value = currentFog;
     cleanTerrainMat.uniforms.uRainWetness.value = currentWetness;
   }
+  if (cleanDioramaMat) {
+    cleanDioramaMat.uniforms.uFogDensity.value = currentFog;
+  }
 
   propManager.setSnowAmount(isSnowy ? 1 : 0);
   propManager.setFogDensity(currentFog);
@@ -237,6 +300,7 @@ function setLighting(idx) {
   lowMistSystem.applyPreset(currentPreset);
   if (activeWorld) activeWorld.applyLightingPreset(currentPreset);
   if (cleanTerrainMat) applyTerrainPreset(cleanTerrainMat, currentPreset);
+  if (cleanDioramaMat) applyCelPropPreset(cleanDioramaMat, currentPreset);
   propManager.applyLightingPreset(currentPreset);
   if (assetPreviewer) assetPreviewer.applyLightingPreset(currentPreset);
   document.querySelectorAll('.light-pill').forEach((b) => {
@@ -719,8 +783,16 @@ document.querySelectorAll('.clim-pill').forEach((btn) => {
 // =========================================================================
 const driveSync = new GoogleDriveSync();
 const chkDriveAutosave = document.getElementById('chk-drive-autosave');
+const aiGenreEl = document.getElementById('ai-genre');
+const aiDurationEl = document.getElementById('ai-duration');
+const aiIdeaEl = document.getElementById('ai-idea');
+const btnAiScript = document.getElementById('btn-ai-script');
 const aiScriptEl = document.getElementById('ai-script');
 const btnAiGenerate = document.getElementById('btn-ai-generate');
+const aiShotsBox = document.getElementById('ai-shots-box');
+const aiShotsCountEl = document.getElementById('ai-shots-count');
+const aiShotsListEl = document.getElementById('ai-shots-list');
+const aiShotNarrationEl = document.getElementById('ai-shot-narration');
 const aiMissingBox = document.getElementById('ai-missing-box');
 const aiMissingList = document.getElementById('ai-missing-list');
 const aiLearnNoteEl = document.getElementById('ai-learn-note');
@@ -728,6 +800,9 @@ const btnAiLearn = document.getElementById('btn-ai-learn');
 const btnAiClearMem = document.getElementById('btn-ai-clear-mem');
 const aiMemCountEl = document.getElementById('ai-mem-count');
 const aiMemSummaryEl = document.getElementById('ai-mem-summary');
+const wishlistCountEl = document.getElementById('wishlist-count');
+const wishlistListEl = document.getElementById('wishlist-list');
+const btnClearWishlist = document.getElementById('btn-clear-wishlist');
 
 const inpDriveClientId = document.getElementById('inp-drive-client-id');
 const btnDriveConnect = document.getElementById('btn-drive-connect');
@@ -738,7 +813,15 @@ const driveAssetsListEl = document.getElementById('drive-assets-list');
 const driveScenesListEl = document.getElementById('drive-scenes-list');
 
 let directorMemory = loadDirectorMemory();
+let assetWishlist = loadAssetWishlist();
+let activeStoryboard = null;
+let activeShotIndex = 0;
 let lastAISnapshot = null;
+let cachedDriveAssetNames = [];
+
+function getActiveGenre() {
+  return aiGenreEl?.value || 'ciencia_datos';
+}
 
 if (inpDriveClientId && driveSync.clientId) {
   inpDriveClientId.value = driveSync.clientId;
@@ -749,7 +832,7 @@ if (inpDriveClientId && driveSync.clientId) {
 
 function getCurrentSceneSnapshot() {
   return serializeSceneState({
-    title: 'Escena Ghibli',
+    title: activeStoryboard?.title || 'Escena Ghibli',
     script: aiScriptEl?.value?.trim() || '',
     location: activeLocation,
     presetIndex,
@@ -810,6 +893,40 @@ async function applyRecipeToStudio(recipe) {
   valHandheld.textContent = `${Math.round(director.handheldAmount * 100)}%`;
 }
 
+async function loadStoryboardShot(idx) {
+  if (!activeStoryboard || !Array.isArray(activeStoryboard.shots)) return;
+  const shot = activeStoryboard.shots[idx];
+  if (!shot) return;
+  activeShotIndex = idx;
+  await applyRecipeToStudio(shot);
+  lastAISnapshot = getCurrentSceneSnapshot();
+  renderStoryboardShotsUI();
+}
+
+function renderStoryboardShotsUI() {
+  if (!aiShotsBox || !aiShotsListEl) return;
+  const shots = activeStoryboard?.shots || [];
+  if (shots.length === 0) {
+    aiShotsBox.classList.add('hidden');
+    return;
+  }
+  aiShotsBox.classList.remove('hidden');
+  if (aiShotsCountEl) aiShotsCountEl.textContent = String(shots.length);
+  aiShotsListEl.innerHTML = '';
+  shots.forEach((s, i) => {
+    const row = document.createElement('div');
+    row.className = 'kf-item' + (i === activeShotIndex ? ' active' : '');
+    const trTag = s.transition === 'fade_black' ? 'fade' : s.transition === 'dissolve' ? 'dissolve' : 'cut';
+    row.innerHTML = `<span>#${i + 1} · ${s.durationSec || 5}s (${trTag})</span><span style="opacity:.7;font-size:10px;">${s.location || ''}</span>`;
+    row.addEventListener('click', () => loadStoryboardShot(i));
+    aiShotsListEl.appendChild(row);
+  });
+  const cur = shots[activeShotIndex];
+  if (aiShotNarrationEl) {
+    aiShotNarrationEl.textContent = cur?.narration ? `🎙 "${cur.narration}"` : '';
+  }
+}
+
 function renderMissingAssets(missing) {
   if (!aiMissingBox || !aiMissingList) return;
   if (!Array.isArray(missing) || missing.length === 0) {
@@ -819,81 +936,177 @@ function renderMissingAssets(missing) {
   }
   aiMissingBox.classList.remove('hidden');
   aiMissingList.innerHTML = missing
-    .map((m) => `<li><strong>${m.name}</strong>${m.suggestion ? ` — ${m.suggestion}` : ''}</li>`)
+    .map((m) => `<li><strong>${m.name}</strong>${m.shotIndex ? ` (Toma #${m.shotIndex})` : ''}${m.suggestion ? ` — ${m.suggestion}` : ''}</li>`)
     .join('');
 }
 
+function renderWishlistUI() {
+  if (!wishlistListEl) return;
+  if (wishlistCountEl) wishlistCountEl.textContent = String(assetWishlist.length);
+  wishlistListEl.innerHTML = '';
+  if (assetWishlist.length === 0) {
+    wishlistListEl.innerHTML = '<div class="empty-note">Cuando un guion pida un modelo difícil, quedará anotado aquí y en Drive (wishlist-assets.json).</div>';
+    return;
+  }
+  for (const w of assetWishlist) {
+    const row = document.createElement('div');
+    row.className = 'kf-item';
+    row.innerHTML = `<span title="${w.suggestion || ''}">📦 ${w.name} <em style="opacity:.65;font-size:10px;">(${w.genre || 'general'})</em></span>`;
+    const del = document.createElement('button');
+    del.className = 'kf-del';
+    del.textContent = '×';
+    del.title = 'Marcar como resuelto / quitar';
+    del.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      assetWishlist = saveAssetWishlist(assetWishlist.filter((x) => x.id !== w.id));
+      renderWishlistUI();
+      if (driveSync.isConnected()) {
+        try { await driveSync.saveJsonFile('scenes', 'wishlist-assets.json', assetWishlist, { overwrite: true }); } catch { /* ignore */ }
+      }
+    });
+    row.appendChild(del);
+    wishlistListEl.appendChild(row);
+  }
+}
+renderWishlistUI();
+
+btnClearWishlist?.addEventListener('click', async () => {
+  assetWishlist = saveAssetWishlist([]);
+  renderWishlistUI();
+  showToast('Registro de activos complejos limpiado');
+  if (driveSync.isConnected()) {
+    try { await driveSync.saveJsonFile('scenes', 'wishlist-assets.json', assetWishlist, { overwrite: true }); } catch { /* ignore */ }
+  }
+});
+
 function renderDirectorMemoryUI() {
-  const count = (directorMemory.corrections?.length || 0) + (directorMemory.preferences?.length || 0);
+  const bucket = getGenreMemory(directorMemory, getActiveGenre());
+  const count = (bucket.corrections?.length || 0) + (bucket.preferences?.length || 0);
   if (aiMemCountEl) aiMemCountEl.textContent = `${count} ${count === 1 ? 'lección' : 'lecciones'}`;
   if (!aiMemSummaryEl) return;
   if (count === 0) {
-    aiMemSummaryEl.textContent = 'Edita la escena generada (luz, cámara, objetos) y pulsa "Aprender cambios" para que la IA mejore según tu gusto.';
+    aiMemSummaryEl.textContent = 'Edita la toma generada y pulsa "Aprender cambios" para entrenar tu estilo en este género.';
   } else {
-    const last = directorMemory.corrections?.[directorMemory.corrections.length - 1];
-    const lastText = last?.changes?.slice(0, 2).join(' · ') || directorMemory.preferences?.slice(-1)[0] || '';
+    const last = bucket.corrections?.[bucket.corrections.length - 1];
+    const lastText = last?.changes?.slice(0, 2).join(' · ') || bucket.preferences?.slice(-1)[0] || '';
     aiMemSummaryEl.textContent = `Último aprendizaje: ${lastText}`;
   }
 }
 renderDirectorMemoryUI();
+aiGenreEl?.addEventListener('change', () => renderDirectorMemoryUI());
 
+// PASO 1: Idea + Género -> Guion narrativo editable
+btnAiScript?.addEventListener('click', async () => {
+  const idea = aiIdeaEl?.value?.trim() || '';
+  if (!idea) {
+    showToast('Escribe una idea primero');
+    return;
+  }
+  const genre = getActiveGenre();
+  const durationSec = Number(aiDurationEl?.value) || 45;
+  btnAiScript.disabled = true;
+  btnAiScript.textContent = '⏳ Redactando guion…';
+  try {
+    let result = null;
+    try {
+      const res = await fetch('/api/generate-script', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idea, genre, durationSec }),
+      });
+      if (res.ok) result = await res.json();
+    } catch { /* fallback local */ }
+
+    if (!result || !result.scriptText) {
+      result = generateLocalScriptFromIdea(idea, genre, durationSec);
+      showToast('Guion borrador listo (modo local)');
+    } else {
+      showToast('Guion redactado con Gemini ✨ (puedes editarlo)');
+    }
+    if (aiScriptEl) aiScriptEl.value = result.scriptText;
+  } finally {
+    btnAiScript.disabled = false;
+    btnAiScript.textContent = '📝 1. Redactar guion narrativo';
+  }
+});
+
+// PASO 2: Guion aprobado -> Storyboard Multi-Toma 9:16
 btnAiGenerate?.addEventListener('click', async () => {
   const script = aiScriptEl.value.trim();
   if (!script) {
-    showToast('Escribe o pega un guion primero');
+    showToast('Redacta o pega un guion primero');
     return;
   }
+  const genre = getActiveGenre();
+  const title = (aiIdeaEl?.value?.trim() || script.slice(0, 50)).slice(0, 60);
   btnAiGenerate.disabled = true;
-  btnAiGenerate.textContent = '⏳ Dirigiendo escena…';
+  btnAiGenerate.textContent = '⏳ Dirigiendo storyboard…';
   try {
-    let recipe = null;
+    let storyboard = null;
     try {
-      const res = await fetch('/api/direct-scene', {
+      const res = await fetch('/api/direct-storyboard', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          title,
+          genre,
           script,
           catalog: STUDIO_ASSET_CATALOG,
-          memoryContext: buildMemoryPromptContext(directorMemory),
-          currentLocation: activeLocation,
+          driveAssets: cachedDriveAssetNames,
+          memoryContext: buildMemoryPromptContext(directorMemory, genre),
         }),
       });
       if (res.ok) {
         const data = await res.json();
-        recipe = data.recipe;
+        storyboard = data.storyboard;
       }
-    } catch {
-      // Sin backend disponible (ej. dev local sin API key): cae al generador local
-    }
+    } catch { /* fallback local */ }
 
-    if (!recipe) {
-      recipe = generateLocalRecipeFromScript(script, directorMemory);
-      showToast('Escena generada (modo local inteligente)');
+    if (!storyboard || !Array.isArray(storyboard.shots) || storyboard.shots.length === 0) {
+      storyboard = generateLocalStoryboardFromScript(script, genre, directorMemory);
+      showToast(`Storyboard creado (${storyboard.shots.length} tomas, modo local)`);
     } else {
-      showToast('Escena dirigida con Gemini IA ✨');
+      showToast(`Storyboard Gemini listo (${storyboard.shots.length} tomas 9:16) ✨`);
     }
 
-    await applyRecipeToStudio(recipe);
-    renderMissingAssets(recipe.missingAssets);
-    lastAISnapshot = getCurrentSceneSnapshot();
+    activeStoryboard = storyboard;
+    activeShotIndex = 0;
+    await loadStoryboardShot(0);
+    renderMissingAssets(storyboard.missingAssets);
+
+    // Registrar activos faltantes automáticamente en wishlist (local + Drive)
+    if (Array.isArray(storyboard.missingAssets) && storyboard.missingAssets.length > 0) {
+      assetWishlist = addWishlistAssets(assetWishlist, storyboard.missingAssets, {
+        genre,
+        projectTitle: storyboard.title,
+      });
+      renderWishlistUI();
+      if (driveSync.isConnected()) {
+        try {
+          await driveSync.saveJsonFile('scenes', 'wishlist-assets.json', assetWishlist, { overwrite: true });
+        } catch { /* ignore */ }
+      }
+    }
   } catch (err) {
     console.error(err);
-    showToast('No se pudo generar la escena');
+    showToast('No se pudo generar el storyboard');
   } finally {
     btnAiGenerate.disabled = false;
-    btnAiGenerate.textContent = '✨ Generar escena desde guion';
+    btnAiGenerate.textContent = '🎬 2. Crear Storyboard (9:16)';
   }
 });
 
+// PASO 3: Aprender de tus ediciones para el género activo
 btnAiLearn?.addEventListener('click', async () => {
   const userSnap = getCurrentSceneSnapshot();
   const note = aiLearnNoteEl?.value?.trim() || '';
+  const genre = getActiveGenre();
   if (!lastAISnapshot && !note) {
-    showToast('Genera una escena con IA o escribe una nota de preferencia primero');
+    showToast('Genera una toma o escribe una nota de preferencia primero');
     return;
   }
   const baseSnap = lastAISnapshot || userSnap;
-  const { memory, changes } = recordDirectorCorrection(directorMemory, baseSnap, userSnap, note);
+  const { memory, changes } = recordDirectorCorrection(directorMemory, baseSnap, userSnap, note, genre);
   directorMemory = memory;
   if (changes.length === 0) {
     showToast('No se detectaron cambios respecto a la propuesta IA');
@@ -901,8 +1114,18 @@ btnAiLearn?.addEventListener('click', async () => {
   }
   if (aiLearnNoteEl) aiLearnNoteEl.value = '';
   lastAISnapshot = userSnap;
+  // Actualizar también la toma activa dentro del storyboard si existe
+  if (activeStoryboard?.shots?.[activeShotIndex]) {
+    activeStoryboard.shots[activeShotIndex] = {
+      ...activeStoryboard.shots[activeShotIndex],
+      location: userSnap.location,
+      atmosphere: userSnap.atmosphere,
+      camera: userSnap.camera,
+      props: userSnap.props,
+    };
+  }
   renderDirectorMemoryUI();
-  showToast(`Aprendido (${changes.length} ajuste${changes.length > 1 ? 's' : ''}) 🧠`);
+  showToast(`Aprendido para este género (${changes.length} ajuste${changes.length > 1 ? 's' : ''}) 🧠`);
 
   if (driveSync.isConnected()) {
     try {
@@ -914,9 +1137,24 @@ btnAiLearn?.addEventListener('click', async () => {
 });
 
 btnAiClearMem?.addEventListener('click', async () => {
-  directorMemory = saveDirectorMemory(createEmptyMemory());
+  const genre = getActiveGenre();
+  if (directorMemory.byGenre && directorMemory.byGenre[genre]) {
+    directorMemory.byGenre[genre] = {
+      preferences: [],
+      corrections: [],
+      stats: {
+        preferredSpeedSum: 0,
+        preferredSpeedCount: 0,
+        preferredFovSum: 0,
+        preferredFovCount: 0,
+        preferredHandheldSum: 0,
+        preferredHandheldCount: 0,
+      },
+    };
+  }
+  directorMemory = saveDirectorMemory(directorMemory);
   renderDirectorMemoryUI();
-  showToast('Memoria del director reiniciada');
+  showToast('Memoria de este género reiniciada');
   if (driveSync.isConnected()) {
     try {
       await driveSync.saveJsonFile('scenes', 'director-memory.json', directorMemory, { overwrite: true });
@@ -924,16 +1162,19 @@ btnAiClearMem?.addEventListener('click', async () => {
   }
 });
 
-// Guardar / Cargar escena JSON (en Drive si está conectado, o descarga local)
+// Guardar / Cargar proyecto JSON (soporta Storyboard v2 multi-toma y escena v1)
 document.getElementById('btn-save-scene')?.addEventListener('click', async () => {
   const snap = getCurrentSceneSnapshot();
+  const payload = activeStoryboard
+    ? { ...activeStoryboard, updatedAt: new Date().toISOString() }
+    : snap;
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-  const filename = `escena-ghibli-${stamp}.json`;
+  const filename = `proyecto-ghibli-${stamp}.json`;
 
   if (driveSync.isConnected()) {
     try {
-      await driveSync.saveJsonFile('scenes', filename, snap, { overwrite: true });
-      showToast(`Escena guardada en Drive (${filename})`);
+      await driveSync.saveJsonFile('scenes', filename, payload, { overwrite: true });
+      showToast(`Proyecto guardado en Drive (${filename})`);
       refreshDriveLibrary();
       return;
     } catch (err) {
@@ -942,27 +1183,43 @@ document.getElementById('btn-save-scene')?.addEventListener('click', async () =>
     }
   }
 
-  const blob = new Blob([JSON.stringify(snap, null, 2)], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
-  showToast('Escena descargada (.json)');
+  showToast('Proyecto descargado (.json)');
 });
+
+async function openProjectData(data) {
+  if (data && Array.isArray(data.shots) && data.shots.length > 0) {
+    activeStoryboard = data;
+    activeShotIndex = 0;
+    if (data.genre && aiGenreEl) aiGenreEl.value = data.genre;
+    if (data.script && aiScriptEl) aiScriptEl.value = data.script;
+    renderDirectorMemoryUI();
+    await loadStoryboardShot(0);
+    renderMissingAssets(data.missingAssets || []);
+  } else {
+    activeStoryboard = null;
+    renderStoryboardShotsUI();
+    await applyRecipeToStudio(data);
+    if (data?.script && aiScriptEl) aiScriptEl.value = data.script;
+  }
+}
 
 document.getElementById('inp-load-scene')?.addEventListener('change', async (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
   try {
-    const recipe = JSON.parse(await file.text());
-    applyRecipeToStudio(recipe);
-    if (recipe.script && aiScriptEl) aiScriptEl.value = recipe.script;
-    showToast(`Escena "${file.name}" cargada`);
+    const data = JSON.parse(await file.text());
+    await openProjectData(data);
+    showToast(`Proyecto "${file.name}" cargado`);
   } catch (err) {
     console.error(err);
-    showToast('Archivo de escena JSON inválido');
+    showToast('Archivo de proyecto JSON inválido');
   }
   e.target.value = '';
 });
@@ -990,6 +1247,7 @@ async function refreshDriveLibrary() {
     ]);
 
     const glbs = assets.filter((f) => /\.(glb|gltf)$/i.test(f.name));
+    cachedDriveAssetNames = glbs.map((f) => f.name);
     driveAssetsListEl.innerHTML = '';
     if (glbs.length === 0) {
       driveAssetsListEl.innerHTML = '<div class="empty-note">Sube modelos .glb a GhibliStudio/assets-3d/ para cargarlos bajo demanda.</div>';
@@ -1021,7 +1279,9 @@ async function refreshDriveLibrary() {
       }
     }
 
-    const sceneFiles = scenes.filter((f) => /\.json$/i.test(f.name) && f.name !== 'director-memory.json');
+    const sceneFiles = scenes.filter(
+      (f) => /\.json$/i.test(f.name) && f.name !== 'director-memory.json' && f.name !== 'wishlist-assets.json'
+    );
     driveScenesListEl.innerHTML = '';
     if (sceneFiles.length === 0) {
       driveScenesListEl.innerHTML = '<div class="empty-note">Sin escenas guardadas en Drive todavía.</div>';
@@ -1034,13 +1294,12 @@ async function refreshDriveLibrary() {
           showToast(`Cargando ${f.name}…`);
           try {
             const blob = await driveSync.downloadBlob(f.id);
-            const recipe = JSON.parse(await blob.text());
-            applyRecipeToStudio(recipe);
-            if (recipe.script && aiScriptEl) aiScriptEl.value = recipe.script;
-            showToast(`Escena cargada desde Drive`);
+            const data = JSON.parse(await blob.text());
+            await openProjectData(data);
+            showToast('Proyecto cargado desde Drive');
           } catch (err) {
             console.error(err);
-            showToast('No se pudo abrir la escena de Drive');
+            showToast('No se pudo abrir el proyecto de Drive');
           }
         });
         driveScenesListEl.appendChild(row);
@@ -1073,14 +1332,24 @@ btnDriveConnect?.addEventListener('click', async () => {
     await driveSync.connect(cid);
     showToast('Google Drive conectado (GhibliStudio/) ☁️');
 
-    // Sincronizar memoria del director desde Drive si existe
+    // Sincronizar memoria por género y wishlist de activos complejos
     try {
       const remoteMem = await driveSync.loadJsonFileByName('scenes', 'director-memory.json');
-      if (remoteMem && (remoteMem.corrections?.length || 0) >= (directorMemory.corrections?.length || 0)) {
+      if (remoteMem && remoteMem.version === 2) {
         directorMemory = saveDirectorMemory(remoteMem);
         renderDirectorMemoryUI();
-      } else if ((directorMemory.corrections?.length || 0) > 0) {
+      } else {
         await driveSync.saveJsonFile('scenes', 'director-memory.json', directorMemory, { overwrite: true });
+      }
+    } catch { /* ignore */ }
+
+    try {
+      const remoteWish = await driveSync.loadJsonFileByName('scenes', 'wishlist-assets.json');
+      if (Array.isArray(remoteWish) && remoteWish.length >= assetWishlist.length) {
+        assetWishlist = saveAssetWishlist(remoteWish);
+        renderWishlistUI();
+      } else if (assetWishlist.length > 0) {
+        await driveSync.saveJsonFile('scenes', 'wishlist-assets.json', assetWishlist, { overwrite: true });
       }
     } catch { /* ignore */ }
 

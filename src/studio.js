@@ -351,6 +351,45 @@ slHandheld.addEventListener('input', (e) => {
   valHandheld.textContent = `${Math.round(v * 100)}%`;
 });
 
+// Barra flotante de transporte cinematográfico (Inicio / Atrás / Pausa / Detener / Adelantar)
+const transportBar = document.getElementById('transport-bar');
+const btnTrStart = document.getElementById('btn-tr-start');
+const btnTrBack = document.getElementById('btn-tr-back');
+const btnTrPause = document.getElementById('btn-tr-pause');
+const btnTrStop = document.getElementById('btn-tr-stop');
+const btnTrFwd = document.getElementById('btn-tr-fwd');
+const trStatusEl = document.getElementById('tr-status');
+
+const MOTION_LABELS = {
+  none: 'Fija',
+  dolly: 'Travelling',
+  orbit: 'Órbita',
+  push: 'Acercar',
+  crane: 'Grúa',
+  pan: 'Paneo',
+  aerial: 'Aéreo',
+};
+
+btnTrStart?.addEventListener('click', () => {
+  if (director.rewindToStart()) showToast('Cámara al inicio de la toma');
+});
+btnTrBack?.addEventListener('click', () => {
+  director.stepMotion(-2.0);
+});
+btnTrPause?.addEventListener('click', () => {
+  const paused = director.togglePause();
+  if (director.isPlaying || director.autoMotion !== 'none') {
+    showToast(paused ? 'Cámara en pausa' : 'Cámara reanudada');
+  }
+});
+btnTrStop?.addEventListener('click', () => {
+  director.stopAndReset();
+  showToast('Movimiento detenido');
+});
+btnTrFwd?.addEventListener('click', () => {
+  director.stepMotion(2.0);
+});
+
 // Keyframes de cámara
 const kfListEl = document.getElementById('kf-list');
 const kfDurEl = document.getElementById('kf-duration');
@@ -359,7 +398,7 @@ const btnRec = document.getElementById('btn-rec');
 const recLabel = document.getElementById('rec-label');
 const recTimer = document.getElementById('rec-timer');
 
-director.onStateChange(({ keyframes, isPlaying, isRecording, autoMotion, motionDir }) => {
+director.onStateChange(({ keyframes, isPlaying, isPaused, isRecording, autoMotion, motionDir }) => {
   document.querySelectorAll('.motion-pill').forEach((b) => {
     b.classList.toggle('active', b.dataset.motion === autoMotion);
   });
@@ -381,6 +420,22 @@ director.onStateChange(({ keyframes, isPlaying, isRecording, autoMotion, motionD
       btnDirPos.textContent = 'Derecha ▶';
     }
   }
+
+  // Sincronizar barra de transporte flotante
+  const activeMove = isPlaying || autoMotion !== 'none';
+  if (btnTrPause) {
+    btnTrPause.textContent = (!activeMove || isPaused) ? '▶' : '⏸';
+    btnTrPause.classList.toggle('paused', activeMove && isPaused);
+  }
+  if (trStatusEl) {
+    if (isPlaying) trStatusEl.textContent = isPaused ? 'Tomas (Pausa)' : 'Reproduciendo';
+    else if (autoMotion !== 'none') trStatusEl.textContent = `${MOTION_LABELS[autoMotion] || autoMotion}${isPaused ? ' (Pausa)' : ''}`;
+    else trStatusEl.textContent = 'Fija';
+  }
+  if (transportBar) {
+    transportBar.classList.toggle('hidden', isRecording);
+  }
+
   btnPlayKf.textContent = isPlaying ? '⏹ Detener' : '▶ Reproducir';
   btnPlayKf.classList.toggle('active', isPlaying);
 
@@ -711,12 +766,12 @@ function getCurrentSceneSnapshot() {
   });
 }
 
-function applyRecipeToStudio(recipe) {
-  applySceneRecipe(recipe, {
-    loadLocation: (loc) => {
+async function applyRecipeToStudio(recipe) {
+  await applySceneRecipe(recipe, {
+    loadLocation: async (loc) => {
       const selLoc = document.getElementById('sel-location');
       if (selLoc) selLoc.value = loc;
-      loadLocation(loc);
+      await loadLocation(loc);
     },
     setLighting,
     setAtmosphere: ({ weather, fog, wind, isSnowy: snowy }) => {
@@ -818,7 +873,7 @@ btnAiGenerate?.addEventListener('click', async () => {
       showToast('Escena dirigida con Gemini IA ✨');
     }
 
-    applyRecipeToStudio(recipe);
+    await applyRecipeToStudio(recipe);
     renderMissingAssets(recipe.missingAssets);
     lastAISnapshot = getCurrentSceneSnapshot();
   } catch (err) {
@@ -1053,11 +1108,15 @@ document.getElementById('inp-drive-upload-glb')?.addEventListener('change', asyn
   e.target.value = '';
 });
 
-// Atajos de teclado (WASD para mover cámara libremente + L/N/P/V)
+// Atajos de teclado (WASD para mover cámara libremente + Espacio/L/N/P/V)
 const keys = new Set();
 window.addEventListener('keydown', (e) => {
   if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
   keys.add(e.code);
+  if (e.code === 'Space' && !e.repeat) {
+    e.preventDefault();
+    btnTrPause?.click();
+  }
   if (e.code === 'KeyL' && !e.repeat) setLighting(presetIndex + 1);
   if (e.code === 'KeyN' && !e.repeat) { isSnowy = !isSnowy; updateWeatherUI(); }
   if (e.code === 'KeyP' && !e.repeat) btnStPaper.classList.toggle('active', paperPost.toggle());

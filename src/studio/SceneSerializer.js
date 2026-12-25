@@ -65,11 +65,66 @@ export function serializeSceneState({
   };
 }
 
+const ASSET_ID_ALIASES = {
+  house: 'coastal_house',
+  cabin: 'coastal_house',
+  cottage: 'coastal_house',
+  cabana: 'coastal_house',
+  house_chalet: 'coastal_house',
+  chalet: 'coastal_house',
+  casa: 'coastal_house',
+  dormer: 'dormer_house',
+  porch: 'porch_house',
+  house_barn: 'porch_house',
+  barn: 'porch_house',
+  house_tower: 'tower_house',
+  tower: 'tower_house',
+  house_shed: 'shed',
+  cobertizo: 'shed',
+  townhouse: 'snowy_townhouse',
+  watermill: 'snowy_watermill',
+  molino: 'snowy_watermill',
+  walkway: 'wooden_walkway',
+  balcony: 'wooden_walkway',
+  pasadizo: 'wooden_walkway',
+  pino: 'pine',
+  pine_tree: 'pine',
+  arbol: 'tree',
+  palm_tree: 'palm',
+  palmera: 'palm',
+  farol: 'lamp',
+  lantern: 'lamp',
+  street_lamp: 'lamp',
+  streetlamp: 'lamp',
+  banca: 'bench',
+  wooden_bench: 'bench',
+  bird: 'birds',
+  pajaros: 'birds',
+};
+
+function resolveAssetId(rawType) {
+  if (!rawType) return null;
+  const key = String(rawType).trim().toLowerCase();
+  if (STUDIO_ASSET_CATALOG.some((a) => a.id === key)) return key;
+  if (ASSET_ID_ALIASES[key]) return ASSET_ID_ALIASES[key];
+  if (key.includes('house') || key.includes('cabin') || key.includes('casa') || key.includes('caba')) return 'coastal_house';
+  if (key.includes('tower') || key.includes('torre')) return 'tower_house';
+  if (key.includes('shed') || key.includes('cobertizo')) return 'shed';
+  if (key.includes('mill') || key.includes('molino')) return 'snowy_watermill';
+  if (key.includes('pine') || key.includes('pino')) return 'pine';
+  if (key.includes('palm')) return 'palm';
+  if (key.includes('tree') || key.includes('arbol')) return 'tree';
+  if (key.includes('lamp') || key.includes('farol')) return 'lamp';
+  if (key.includes('bench') || key.includes('banca')) return 'bench';
+  if (key.includes('bird') || key.includes('pajar')) return 'birds';
+  return null;
+}
+
 /**
  * Aplica una receta JSON (ya sea guardada por el usuario o generada por la IA)
  * directamente al Estudio 3D.
  */
-export function applySceneRecipe(recipe, ctx) {
+export async function applySceneRecipe(recipe, ctx) {
   if (!recipe || typeof recipe !== 'object') return;
   const {
     loadLocation,
@@ -84,8 +139,11 @@ export function applySceneRecipe(recipe, ctx) {
     getActiveHeight,
   } = ctx;
 
-  if (recipe.location && ['island', 'pucon', 'clean'].includes(recipe.location)) {
-    loadLocation(recipe.location);
+  if (recipe.location) {
+    const loc = recipe.location === 'pucon' ? 'villa_san_pedro' : recipe.location;
+    if (['island', 'villa_san_pedro', 'clean'].includes(loc)) {
+      await loadLocation(loc);
+    }
   }
 
   const atm = recipe.atmosphere || {};
@@ -108,12 +166,12 @@ export function applySceneRecipe(recipe, ctx) {
   const propsList = Array.isArray(recipe.props) ? recipe.props : [];
   for (const p of propsList) {
     if (!p || !p.type || p.type === 'glb') continue;
-    const valid = STUDIO_ASSET_CATALOG.some((a) => a.id === p.type);
-    if (!valid) continue;
+    const resolvedId = resolveAssetId(p.type);
+    if (!resolvedId) continue;
     const px = Number(p.x) || 0;
     const pz = Number(p.z) || 0;
     const py = heightFn ? heightFn(px, pz) : 0;
-    const entry = propManager.placeAsset(p.type, new THREE.Vector3(px, py, pz), heightFn);
+    const entry = propManager.placeAsset(resolvedId, new THREE.Vector3(px, py, pz), heightFn);
     if (entry) {
       const rotDeg = typeof p.rotDeg === 'number' ? p.rotDeg : 0;
       const scale = typeof p.scale === 'number' ? p.scale : 1.0;
@@ -174,6 +232,7 @@ export function applySceneRecipe(recipe, ctx) {
     director.jumpToKeyframe(0);
   }
 
+  director.saveMotionOrigin();
   if (typeof cam.motionDir === 'number') director.setMotionDirection(cam.motionDir);
   if (typeof cam.motionSpeed === 'number') director.setMotionSpeed(cam.motionSpeed);
   if (typeof cam.handheldAmount === 'number') director.setHandheldAmount(cam.handheldAmount);
@@ -377,7 +436,7 @@ export function generateLocalRecipeFromScript(scriptText, memory = null) {
 
   // 1. Locación
   let location = 'clean';
-  if (/(pueblo|pucon|puc[oó]n|villa|calle|barrio|avenida)/.test(txt)) location = 'pucon';
+  if (/(pueblo|pucon|puc[oó]n|villa|calle|barrio|avenida)/.test(txt)) location = 'villa_san_pedro';
   else if (/(isla|mar|playa|costa|colina|oceano|oc[eé]ano|acantilado)/.test(txt)) location = 'island';
   else if (/(set|vac[ií]o|estudio|prado)/.test(txt)) location = 'clean';
   else location = 'island';
@@ -429,20 +488,23 @@ export function generateLocalRecipeFromScript(scriptText, memory = null) {
 
   // 5. Props según guion (alrededor del centro del set)
   const props = [];
-  const baseX = location === 'island' ? 12 : 0;
-  const baseZ = location === 'island' ? 10 : 0;
+  const baseX = location === 'island' ? 6 : 0;
+  const baseZ = location === 'island' ? 4 : 0;
 
   if (/(caba[ñn]a|casita|casa|hogar|aldea|pueblo)/.test(txt)) {
-    props.push({ type: 'house_chalet', x: baseX, z: baseZ - 4, rotDeg: 20, scale: 1.0 });
+    props.push({ type: isSnowy ? 'snowy_townhouse' : 'coastal_house', x: baseX, z: baseZ - 4, rotDeg: 20, scale: 1.0 });
   }
   if (/(torre|mirador|castillo|faro)/.test(txt)) {
-    props.push({ type: 'house_tower', x: baseX + 9, z: baseZ - 9, rotDeg: -25, scale: 1.0 });
+    props.push({ type: 'tower_house', x: baseX + 9, z: baseZ - 9, rotDeg: -25, scale: 1.0 });
   }
-  if (/(granero|establo|granja|campo)/.test(txt)) {
-    props.push({ type: 'house_barn', x: baseX - 10, z: baseZ - 7, rotDeg: 35, scale: 1.0 });
+  if (/(granero|establo|granja|campo|porche)/.test(txt)) {
+    props.push({ type: 'porch_house', x: baseX - 10, z: baseZ - 7, rotDeg: 35, scale: 1.0 });
   }
   if (/(cobertizo|taller|bodega|le[ñn]a)/.test(txt)) {
-    props.push({ type: 'house_shed', x: baseX - 7, z: baseZ + 2, rotDeg: 65, scale: 1.0 });
+    props.push({ type: 'shed', x: baseX - 7, z: baseZ + 2, rotDeg: 65, scale: 1.0 });
+  }
+  if (/(molino)/.test(txt)) {
+    props.push({ type: 'snowy_watermill', x: baseX + 10, z: baseZ - 4, rotDeg: -15, scale: 1.0 });
   }
   if (/(pasadizo|balc[oó]n|pasarela|sendero de madera)/.test(txt)) {
     props.push({ type: 'wooden_walkway', x: baseX + 5.5, z: baseZ + 2.5, rotDeg: 15, scale: 1.0 });

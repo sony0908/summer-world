@@ -294,6 +294,16 @@
     </section>
   </aside>
 
+  <!-- Barra flotante de transporte de cámara (se oculta al grabar video) -->
+  <div id="transport-bar" aria-label="Controles de reproducción de cámara">
+    <button id="btn-tr-start" class="tr-btn" type="button" title="Volver al inicio de la toma">⏮</button>
+    <button id="btn-tr-back" class="tr-btn" type="button" title="Retroceder cámara (-2s)">⏪</button>
+    <button id="btn-tr-pause" class="tr-btn primary" type="button" title="Pausar / Reanudar (Espacio)">⏸</button>
+    <button id="btn-tr-stop" class="tr-btn" type="button" title="Detener y volver al inicio">⏹</button>
+    <button id="btn-tr-fwd" class="tr-btn" type="button" title="Adelantar cámara (+2s)">⏩</button>
+    <span id="tr-status" class="tr-status">Fija</span>
+  </div>
+
   <div id="studio-toast"></div>
 
   <script type="module" src="/src/studio.js"></script>

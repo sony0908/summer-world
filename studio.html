@@ -378,13 +378,21 @@
     <div id="tl-strip" class="tl-strip"></div>
   </div>
 
-  <!-- Sala de Guion dedicada (separada de Cámara / Escena / Clima / IA) -->
-  <div id="script-studio-modal" class="hidden" role="dialog" aria-modal="true" aria-label="Sala de Guion Creativo">
+  <!-- Sala de Guion Pro (separada de Cámara / Escena / Clima / IA) -->
+  <div id="script-studio-modal" class="hidden" role="dialog" aria-modal="true" aria-label="Sala de Guion Pro">
     <div class="ss-dialog">
       <div class="ss-header">
-        <h2>✍ Sala de Guion Creativo (Corto 9:16)</h2>
-        <button id="btn-ss-close" class="ss-close" type="button">Cerrar ✕</button>
+        <h2>✍ Sala de Guion Pro (Videos Narrados 9:16)</h2>
+        <div class="tl-controls">
+          <button id="btn-ss-save-draft" class="ss-close" type="button" title="Guardar borrador en Drive o PC">💾 Guardar guion</button>
+          <label class="ss-close" style="cursor:pointer;">
+            📂 Abrir
+            <input id="inp-ss-load-draft" type="file" accept=".json" hidden />
+          </label>
+          <button id="btn-ss-close" class="ss-close" type="button">Cerrar ✕</button>
+        </div>
       </div>
+
       <div class="ss-body">
         <div class="ss-col">
           <div class="ss-label">Género y Duración</div>
@@ -419,30 +427,56 @@
             </select>
           </div>
 
-          <div class="ss-label">Tu Idea / Noticia / Tema</div>
-          <textarea id="ss-idea" class="studio-textarea" rows="5" placeholder="Ej: Un científico descubre que los árboles de un bosque antiguo se comunican bajo tierra con impulsos eléctricos, o pega aquí una noticia científica / historia..."></textarea>
+          <div class="ss-label">Tu Idea / Tema</div>
+          <textarea id="ss-idea" class="studio-textarea" rows="3" placeholder="Ej: Por qué los bosques de araucarias sobreviven a erupciones volcánicas, o una leyenda de un faro abandonado..."></textarea>
+
+          <details class="ss-fold">
+            <summary>📰 Modo Fuente Real (noticia / dato verídico)</summary>
+            <textarea id="ss-source" class="studio-textarea" rows="3" placeholder="Pega aquí la noticia científica, dato histórico o artículo real..."></textarea>
+            <label class="chk-row"><input type="checkbox" id="ss-strict-source" checked /> Respetar estrictamente los hechos (sin inventar datos)</label>
+          </details>
+
+          <details class="ss-fold">
+            <summary>📖 Biblia de Serie / Continuidad</summary>
+            <textarea id="ss-bible" class="studio-textarea" rows="3" placeholder="Define personajes fijos, tono o universo de tu serie (se guarda en local y en Drive)..."></textarea>
+            <button id="btn-ss-save-bible" class="mini-btn" type="button">💾 Guardar Biblia</button>
+          </details>
 
           <div class="btn-row">
             <button id="btn-ss-generate" class="action-btn primary" type="button">✨ Redactar con Gemini</button>
-            <button id="btn-ss-alt" class="action-btn" type="button" title="Generar un enfoque narrativo distinto">🔄 Otro enfoque</button>
+            <button id="btn-ss-alt" class="action-btn" type="button" title="Proponer un enfoque distinto">🔄 Otro enfoque</button>
+          </div>
+          <button id="btn-ss-hooks" class="action-btn" type="button">🎣 Proponer 3 Ganchos (Toma 1)</button>
+
+          <div id="ss-hooks-box" class="ss-hooks-box hidden">
+            <div class="ss-label">Elige un gancho para la Toma #1:</div>
+            <div id="ss-hooks-list" class="kf-list"></div>
           </div>
 
-          <div id="ss-status" class="ss-status">Listo para redactar tu guion con Gemini.</div>
+          <div id="ss-status" class="ss-status">Listo para trabajar tu guion codo a codo con Gemini.</div>
+
+          <details class="ss-fold">
+            <summary>☁️ Borradores en Drive (GhibliStudio/scripts/)</summary>
+            <div id="ss-drive-scripts" class="kf-list">
+              <div class="empty-note">Conecta Google Drive en la pestaña 🤖 IA para guardar y abrir borradores aquí.</div>
+            </div>
+          </details>
         </div>
 
         <div class="ss-col">
           <div class="ctrl-head">
-            <span class="ss-label">Guion por Tomas (100% editable)</span>
+            <span class="ss-label">Guion AV por Tomas (Narrador + Ritmo real)</span>
             <button id="btn-ss-add-block" class="mini-btn" type="button">+ Agregar toma</button>
           </div>
           <input id="ss-title" class="studio-input" type="text" placeholder="Título del corto..." />
           <div id="ss-blocks" class="ss-blocks">
-            <div class="empty-note">Escribe tu idea a la izquierda y pulsa "✨ Redactar con Gemini" para crear un guion original toma por toma, o agrega tomas manualmente con "+ Agregar toma".</div>
+            <div class="empty-note">Escribe tu idea (o pega una fuente real) a la izquierda y pulsa "✨ Redactar con Gemini", o agrega tomas manualmente con "+ Agregar toma".</div>
           </div>
         </div>
       </div>
+
       <div class="ss-footer">
-        <span id="ss-total-dur" class="tl-time">0 tomas · 0s</span>
+        <span id="ss-total-dur" class="tl-time">0 tomas · 0.0s · 0 pal.</span>
         <button id="btn-ss-to-3d" class="action-btn primary" type="button" style="flex:0 0 auto;padding:8px 16px;">🎬 Pasar al Estudio 3D (Crear Storyboard 9:16)</button>
       </div>
     </div>

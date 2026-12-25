@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Estudio de Grabación 3D — Colinas de Verano</title>
+</head>
+<body>
+  <div id="stage"></div>
+
+  <!-- Guías de encuadre cinematográfico (no aparecen en el video grabado) -->
+  <div id="frame-overlay" aria-hidden="true">
+    <div id="frame-box">
+      <div class="thirds-grid"></div>
+    </div>
+  </div>
+
+  <!-- Barra superior de Estudio -->
+  <header id="studio-topbar">
+    <div class="bar-left">
+      <a href="./" class="pill-btn" title="Volver al mundo">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+        <span>Salir</span>
+      </a>
+      <select id="sel-location" class="loc-select" aria-label="Elegir locación">
+        <option value="island">🏝 Isla Costera</option>
+        <option value="villa_san_pedro">🏘 Villa San Pedro, Pucón</option>
+        <option value="clean_set">🎬 Set Limpio (Prado)</option>
+      </select>
+    </div>
+
+    <div class="bar-right">
+      <button id="btn-snap" class="pill-btn" type="button" title="Guardar captura PNG">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/>
+          <circle cx="12" cy="13" r="3"/>
+        </svg>
+        <span class="hide-sm">Foto</span>
+      </button>
+
+      <button id="btn-rec" class="pill-btn rec-btn" type="button" title="Grabar video WebM (V)">
+        <span class="rec-dot"></span>
+        <span id="rec-label">REC</span>
+        <span id="rec-timer"></span>
+      </button>
+
+      <button id="btn-toggle-drawer" class="pill-btn active" type="button" title="Mostrar/ocultar panel de estudio">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="2"/>
+          <path d="M15 3v18"/>
+        </svg>
+        <span class="hide-sm">Panel</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Panel lateral derecho desplegable -->
+  <aside id="studio-drawer" class="open" aria-label="Panel de control del Estudio 3D">
+    <nav class="studio-tabs" role="tablist">
+      <button type="button" class="tab-btn active" data-tab="camera">🎥 Cámara</button>
+      <button type="button" class="tab-btn" data-tab="scene">🏠 Escena</button>
+      <button type="button" class="tab-btn" data-tab="weather">🌦 Clima</button>
+    </nav>
+
+    <!-- PESTAÑA 1: CÁMARA Y KEYFRAMES -->
+    <section class="tab-pane active" data-pane="camera">
+      <div class="ctrl-group">
+        <label>Encuadre de guía</label>
+        <div class="pill-row">
+          <button type="button" class="opt-pill active" data-aspect="free">Libre</button>
+          <button type="button" class="opt-pill" data-aspect="16:9">16:9</button>
+          <button type="button" class="opt-pill" data-aspect="9:16">9:16</button>
+          <button type="button" class="opt-pill" data-aspect="1:1">1:1</button>
+        </div>
+        <label class="chk-row"><input type="checkbox" id="chk-thirds" /> Mostrar guías de tercios (3×3)</label>
+      </div>
+
+      <div class="ctrl-group">
+        <div class="ctrl-head"><span>Lente (FOV)</span><strong id="val-fov">50°</strong></div>
+        <input id="sl-fov" type="range" min="24" max="82" step="1" value="50" />
+      </div>
+
+      <div class="ctrl-group">
+        <label>Movimiento automático</label>
+        <div class="pill-row">
+          <button type="button" class="motion-pill active" data-motion="none">Fija</button>
+          <button type="button" class="motion-pill" data-motion="orbit">Órbita</button>
+          <button type="button" class="motion-pill" data-motion="dolly">Travelling</button>
+          <button type="button" class="motion-pill" data-motion="aerial">Aéreo</button>
+        </div>
+      </div>
+
+      <div class="ctrl-group">
+        <div class="ctrl-head">
+          <span>Tomas (Keyframes)</span>
+          <span id="kf-duration">0s</span>
+        </div>
+        <div class="btn-row">
+          <button id="btn-add-kf" class="action-btn primary" type="button">+ Capturar toma</button>
+          <button id="btn-clear-kf" class="action-btn" type="button" title="Borrar todas las tomas">Limpiar</button>
+        </div>
+        <div id="kf-list" class="kf-list">
+          <div class="empty-note">Mueve la cámara y captura 2 o más tomas para animar un plano secuencia.</div>
+        </div>
+        <div class="ctrl-head" style="margin-top:6px;">
+          <span>Segundos por tramo</span>
+          <strong id="val-seg-dur">4.0s</strong>
+        </div>
+        <input id="sl-seg-dur" type="range" min="1.5" max="12" step="0.5" value="4" />
+        <div class="btn-row" style="margin-top:4px;">
+          <button id="btn-play-kf" class="action-btn" type="button">▶ Reproducir</button>
+          <button id="btn-rec-kf" class="action-btn danger" type="button">● Grabar plano</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- PESTAÑA 2: ESCENA Y PROPS -->
+    <section class="tab-pane" data-pane="scene">
+      <div class="ctrl-group">
+        <label>Agregar objeto al set</label>
+        <select id="sel-asset" class="full-select"></select>
+        <div class="btn-row">
+          <button id="btn-place-center" class="action-btn primary" type="button">+ Colocar aquí</button>
+          <button id="btn-place-click" class="action-btn" type="button">📍 Tocar suelo</button>
+        </div>
+      </div>
+
+      <div class="ctrl-group">
+        <label>Importar modelo 3D (.glb) con estilo Ghibli</label>
+        <label class="file-btn">
+          <span>📦 Subir archivo .glb / .gltf</span>
+          <input id="inp-glb" type="file" accept=".glb,.gltf" hidden />
+        </label>
+      </div>
+
+      <div id="selected-panel" class="ctrl-group hidden">
+        <div class="ctrl-head">
+          <span id="sel-obj-name">Objeto seleccionado</span>
+          <button id="btn-del-obj" class="mini-danger" type="button">Eliminar</button>
+        </div>
+        <div class="ctrl-head"><span>Rotación</span><strong id="val-obj-rot">0°</strong></div>
+        <input id="sl-obj-rot" type="range" min="0" max="360" step="5" value="0" />
+        <div class="ctrl-head"><span>Escala</span><strong id="val-obj-scale">1.0×</strong></div>
+        <input id="sl-obj-scale" type="range" min="0.3" max="2.6" step="0.05" value="1" />
+        <div class="nudge-grid">
+          <div></div><button type="button" class="nudge-btn" data-dx="0" data-dz="-1.5">▲</button><div></div>
+          <button type="button" class="nudge-btn" data-dx="-1.5" data-dz="0">◀</button>
+          <button type="button" class="nudge-btn" data-dx="0" data-dz="1.5">▼</button>
+          <button type="button" class="nudge-btn" data-dx="1.5" data-dz="0">▶</button>
+        </div>
+      </div>
+
+      <div class="ctrl-group">
+        <div class="ctrl-head">
+          <span>Objetos en escena (<span id="obj-count">0</span>)</span>
+          <button id="btn-clear-objs" class="mini-btn" type="button">Vaciar</button>
+        </div>
+        <div id="obj-list" class="kf-list"></div>
+      </div>
+    </section>
+
+    <!-- PESTAÑA 3: CLIMA Y ESTILO -->
+    <section class="tab-pane" data-pane="weather">
+      <div class="ctrl-group">
+        <label>Iluminación y hora</label>
+        <div class="pill-row">
+          <button type="button" class="light-pill active" data-light="0">☀ Tarde</button>
+          <button type="button" class="light-pill" data-light="1">🌇 Ocaso</button>
+          <button type="button" class="light-pill" data-light="2">🌤 Mediodía</button>
+          <button type="button" class="light-pill" data-light="3">🌙 Noche</button>
+        </div>
+      </div>
+
+      <div class="ctrl-group">
+        <label>Presets de clima</label>
+        <div class="pill-row">
+          <button type="button" class="clim-pill" data-clim="clear">Despejado</button>
+          <button type="button" class="clim-pill" data-clim="fog">Neblina</button>
+          <button type="button" class="clim-pill" data-clim="storm">⚡ Tormenta</button>
+          <button type="button" class="clim-pill" data-clim="blizzard">❄ Ventisca</button>
+        </div>
+      </div>
+
+      <div class="ctrl-group">
+        <div class="ctrl-head"><span>Nubes / Lluvia / Tormenta</span><strong id="st-cloud-val">35%</strong></div>
+        <input id="st-weather" type="range" min="0" max="1" step="0.01" value="0.35" />
+        <div class="ctrl-head"><span>Neblina y nubes bajas</span><strong id="st-fog-val">0%</strong></div>
+        <input id="st-fog" type="range" min="0" max="1" step="0.01" value="0" />
+        <div class="ctrl-head"><span>Viento</span><strong id="st-wind-val">15%</strong></div>
+        <input id="st-wind" type="range" min="0" max="1" step="0.01" value="0.15" />
+      </div>
+
+      <div class="ctrl-group">
+        <label>Estilo visual</label>
+        <div class="btn-row">
+          <button id="btn-st-snow" class="action-btn" type="button">❄ Modo Nieve</button>
+          <button id="btn-st-paper" class="action-btn" type="button">📄 Filtro Papel</button>
+        </div>
+      </div>
+    </section>
+  </aside>
+
+  <div id="studio-toast"></div>
+
+  <script type="module" src="/src/studio.js"></script>
+</body>
+</html>

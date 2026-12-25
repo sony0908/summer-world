@@ -1,0 +1,507 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { SeededNoise } from '../core/noise.js';
+import { createCelPropMaterial, applyCelPropPreset } from '../shaders/celPropMaterial.js';
+import { createSketchLines } from '../shaders/sketchEdges.js';
+import {
+  createTreeCanopyMaterial,
+  createPineCanopyMaterial,
+  createTreeTrunkMaterial,
+  applyTreePresets,
+} from '../shaders/treeMaterial.js';
+import {
+  buildCoastalHouseGeometry,
+  buildWoodenShedGeometry,
+  buildDormerHouseGeometry,
+  buildLowPorchHouseGeometry,
+  buildLShapedHouseGeometry,
+  buildFlatTowerHouseGeometry,
+} from '../world/HouseBuilder.js';
+import { assembleSnowyTownhouse, assembleSnowyWatermill } from '../world/ModularAssembler.js';
+import { buildConicalPine } from '../world/PineBuilder.js';
+import { buildSingleTreeArchetype } from '../world/TreeBuilder.js';
+import { buildPalmTreeGeometry } from '../world/PalmBuilder.js';
+import { buildStreetLampGeometry, buildWoodenBenchGeometry } from '../world/PropBuilder.js';
+import { createBirdFlock } from '../world/BirdBuilder.js';
+
+export const STUDIO_ASSET_CATALOG = [
+  { id: 'coastal_house', label: 'Cabaña costera', group: 'Casas' },
+  { id: 'dormer_house', label: 'Casa buhardillas', group: 'Casas' },
+  { id: 'porch_house', label: 'Casita con porche', group: 'Casas' },
+  { id: 'l_house', label: 'Casa en L', group: 'Casas' },
+  { id: 'tower_house', label: 'Torre mirador', group: 'Casas' },
+  { id: 'shed', label: 'Cobertizo', group: 'Casas' },
+  { id: 'snowy_townhouse', label: 'Casa alpina nevada', group: 'Casas' },
+  { id: 'snowy_watermill', label: 'Molino nevado', group: 'Casas' },
+  { id: 'pine', label: 'Pino oscuro', group: 'Naturaleza' },
+  { id: 'tree', label: 'Árbol frondoso', group: 'Naturaleza' },
+  { id: 'palm', label: 'Palmera costera', group: 'Naturaleza' },
+  { id: 'lamp', label: 'Farol', group: 'Props' },
+  { id: 'bench', label: 'Banca madera', group: 'Props' },
+  { id: 'birds', label: 'Pájaros volando', group: 'Fauna' },
+];
+
+/**
+ * Crea un ShaderMaterial cel-shaded gouache de 3 bandas para modelos .glb importados
+ * (soporta textura difusa del escaneo/modelo o color base plano), siguiendo la skill juegos-ghibli.
+ */
+function createGhibliTexturedCelMaterial(preset, mapTexture, baseColor = new THREE.Color(0.88, 0.85, 0.80)) {
+  return new THREE.ShaderMaterial({
+    lights: true,
+    side: THREE.DoubleSide,
+    uniforms: THREE.UniformsUtils.merge([
+      THREE.UniformsLib.lights,
+      {
+        uMap: { value: mapTexture || null },
+        uHasMap: { value: mapTexture ? 1.0 : 0.0 },
+        uBaseColor: { value: baseColor.clone() },
+        uSunDir: { value: preset.sunDir.clone() },
+        uSunColor: { value: preset.sunColor.clone() },
+        uShadowTint: { value: preset.shadowTint.clone() },
+        uFogColor: { value: preset.fogColor.clone() },
+        uFogDensity: { value: 0.0 },
+        uLightning: { value: 0.0 },
+      },
+    ]),
+    vertexShader: /* glsl */ `
+      #define HAS_NORMAL
+      #include <common>
+      #include <shadowmap_pars_vertex>
+
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      varying vec2 vUv;
+
+      void main() {
+        vUv = uv;
+        vec3 transformedNormal = normalize(normalMatrix * normal);
+        vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+        vec4 mvPosition = viewMatrix * worldPosition;
+        vWorldPos = worldPosition.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * mvPosition;
+        #include <shadowmap_vertex>
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      #include <common>
+      #include <packing>
+      #include <shadowmap_pars_fragment>
+
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      varying vec2 vUv;
+
+      uniform sampler2D uMap;
+      uniform float uHasMap;
+      uniform vec3 uBaseColor;
+      uniform vec3 uSunDir;
+      uniform vec3 uSunColor;
+      uniform vec3 uShadowTint;
+      uniform vec3 uFogColor;
+      uniform float uFogDensity;
+      uniform float uLightning;
+
+      float calcRoundedDirectionalShadow() {
+        float shadow = 1.0;
+        #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+          DirectionalLightShadow dirShadow = directionalLightShadows[0];
+          vec4 coord = vDirectionalShadowCoord[0];
+          vec3 proj = coord.xyz / coord.w;
+          float raw = getShadow(
+            directionalShadowMap[0],
+            dirShadow.shadowMapSize,
+            dirShadow.shadowIntensity,
+            dirShadow.shadowBias,
+            dirShadow.shadowRadius,
+            coord
+          );
+          float rounded = smoothstep(0.45, 0.55, raw);
+          vec2 edge = smoothstep(0.02, 0.12, proj.xy) * smoothstep(0.02, 0.12, 1.0 - proj.xy);
+          shadow = mix(1.0, rounded, edge.x * edge.y);
+        #endif
+        return shadow;
+      }
+
+      void main() {
+        vec3 albedo = uBaseColor;
+        if (uHasMap > 0.5) {
+          vec3 texCol = texture2D(uMap, vUv).rgb;
+          // Levantar sombras oscuras capturadas en foto y suavizar hacia paleta gouache limpia
+          texCol = max(texCol, vec3(0.20));
+          float luma = dot(texCol, vec3(0.299, 0.587, 0.114));
+          texCol = mix(vec3(luma), texCol, 1.12);
+          albedo = texCol * uBaseColor;
+        }
+
+        vec3 N = normalize(vWorldNormal);
+        float ndotl = dot(N, uSunDir);
+        float shadow = calcRoundedDirectionalShadow();
+
+        float w = max(fwidth(ndotl), 0.014);
+        float midBand = smoothstep(-0.08 - w, -0.08 + w, ndotl);
+        float litBand = min(smoothstep(0.22 - w, 0.22 + w, ndotl), shadow);
+
+        vec3 darkCol = albedo * mix(uShadowTint, vec3(0.54, 0.60, 0.68), 0.45);
+        vec3 midCol  = albedo * mix(vec3(0.86, 0.85, 0.84), uSunColor, 0.35);
+        vec3 litCol  = albedo * uSunColor * 1.05;
+
+        vec3 color = mix(darkCol, midCol, midBand);
+        color = mix(color, litCol, litBand);
+        color += albedo * vec3(0.26, 0.32, 0.42) * uLightning;
+
+        float dist = length(vWorldPos - cameraPosition);
+        float fogNear = mix(54.0, 6.0, uFogDensity);
+        float fogFar = mix(165.0, 34.0, uFogDensity);
+        float fog = smoothstep(fogNear, fogFar, dist);
+        color = mix(color, uFogColor, fog * mix(0.85, 0.96, uFogDensity));
+
+        gl_FragColor = vec4(color, 1.0);
+      }
+    `,
+  });
+}
+
+/**
+ * Administra los objetos 3D colocados en el Estudio de Grabación:
+ * colocación en terreno, selección, mover/rotar/escalar/borrar, animación de pájaros
+ * e importación de archivos .glb externos con estilizado automático Ghibli.
+ */
+export class ScenePropManager {
+  constructor(scene, initialPreset) {
+    this.scene = scene;
+    this.preset = initialPreset;
+    this.group = new THREE.Group();
+    this.scene.add(this.group);
+
+    this.propMaterial = createCelPropMaterial(initialPreset, { fog: true });
+    this.treeCanopyMaterial = createTreeCanopyMaterial(initialPreset);
+    this.pineCanopyMaterial = createPineCanopyMaterial(initialPreset);
+    this.treeTrunkMaterial = createTreeTrunkMaterial(initialPreset);
+
+    this.items = []; // { id, type, label, object, updater, customMats }
+    this.selectedId = null;
+    this.nextSeed = 2026;
+    this.isSnowy = false;
+    this.gltfLoader = new GLTFLoader();
+    this._onSelectChange = () => {};
+
+    // Aro indicador del objeto seleccionado (se oculta durante la grabación)
+    const ringGeo = new THREE.RingGeometry(1.4, 1.65, 36);
+    ringGeo.rotateX(-Math.PI * 0.5);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x2f7d5b,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.selectionRing = new THREE.Mesh(ringGeo, ringMat);
+    this.selectionRing.visible = false;
+    this.selectionRing.renderOrder = 8;
+    this.scene.add(this.selectionRing);
+  }
+
+  onSelectChange(cb) {
+    this._onSelectChange = cb;
+  }
+
+  setSelectionVisible(visible) {
+    if (!visible) {
+      this.selectionRing.visible = false;
+    } else {
+      this._syncSelectionRing();
+    }
+  }
+
+  _syncSelectionRing() {
+    const item = this.getSelected();
+    if (!item) {
+      this.selectionRing.visible = false;
+      return;
+    }
+    this.selectionRing.visible = true;
+    this.selectionRing.position.set(
+      item.object.position.x,
+      item.object.position.y + 0.08,
+      item.object.position.z
+    );
+    const s = Math.max(1.0, item.object.scale.x * 1.35);
+    this.selectionRing.scale.set(s, 1, s);
+  }
+
+  getSelected() {
+    return this.items.find((x) => x.id === this.selectedId) || null;
+  }
+
+  selectItem(id) {
+    this.selectedId = id;
+    this._syncSelectionRing();
+    this._onSelectChange(this.getSelected(), this.items);
+  }
+
+  placeAsset(typeId, worldPos) {
+    const seed = this.nextSeed++;
+    const noise = new SeededNoise(seed);
+    let root = null;
+    let updater = null;
+
+    const makeCelMesh = (geo, threshold = 26) => {
+      const m = new THREE.Mesh(geo, this.propMaterial);
+      m.castShadow = m.receiveShadow = true;
+      m.add(createSketchLines(geo, { seed, thresholdAngle: threshold }));
+      return m;
+    };
+
+    switch (typeId) {
+      case 'coastal_house': root = makeCelMesh(buildCoastalHouseGeometry(seed)); break;
+      case 'dormer_house': root = makeCelMesh(buildDormerHouseGeometry(seed)); break;
+      case 'porch_house': root = makeCelMesh(buildLowPorchHouseGeometry(seed)); break;
+      case 'l_house': root = makeCelMesh(buildLShapedHouseGeometry(seed)); break;
+      case 'tower_house': root = makeCelMesh(buildFlatTowerHouseGeometry(seed)); break;
+      case 'shed': root = makeCelMesh(buildWoodenShedGeometry(seed), 28); break;
+      case 'snowy_townhouse': root = makeCelMesh(assembleSnowyTownhouse(seed)); break;
+      case 'snowy_watermill': root = makeCelMesh(assembleSnowyWatermill(seed)); break;
+      case 'lamp': root = makeCelMesh(buildStreetLampGeometry(), 26); break;
+      case 'bench': root = makeCelMesh(buildWoodenBenchGeometry({ snowy: this.isSnowy }), 26); break;
+      case 'palm': {
+        const g = buildPalmTreeGeometry(seed);
+        const m = new THREE.Mesh(g, this.propMaterial);
+        m.castShadow = m.receiveShadow = true;
+        root = m;
+        break;
+      }
+      case 'pine': {
+        const p = buildConicalPine(seed);
+        const grp = new THREE.Group();
+        const c = new THREE.Mesh(p.canopyGeometry, this.pineCanopyMaterial);
+        const t = new THREE.Mesh(p.trunkGeometry, this.treeTrunkMaterial);
+        c.castShadow = c.receiveShadow = true;
+        t.castShadow = t.receiveShadow = true;
+        grp.add(c, t);
+        root = grp;
+        break;
+      }
+      case 'tree': {
+        const tr = buildSingleTreeArchetype(seed % 5, seed, noise);
+        const grp = new THREE.Group();
+        const c = new THREE.Mesh(tr.canopyGeometry, this.treeCanopyMaterial);
+        const t = new THREE.Mesh(tr.trunkGeometry, this.treeTrunkMaterial);
+        c.castShadow = c.receiveShadow = true;
+        t.castShadow = t.receiveShadow = true;
+        grp.add(c, t);
+        root = grp;
+        break;
+      }
+      case 'birds': {
+        const flock = createBirdFlock(9, seed);
+        const grp = new THREE.Group();
+        flock.mesh.position.y = 7.5;
+        grp.add(flock.mesh);
+        root = grp;
+        updater = flock.update;
+        break;
+      }
+      default:
+        return null;
+    }
+
+    const cat = STUDIO_ASSET_CATALOG.find((c) => c.id === typeId);
+    const id = `obj_${Date.now()}_${Math.floor(Math.random() * 9999)}`;
+    root.position.set(worldPos.x, worldPos.y - 0.08, worldPos.z);
+    root.userData.studioItemId = id;
+    this.group.add(root);
+
+    const entry = {
+      id,
+      type: typeId,
+      label: cat ? cat.label : typeId,
+      object: root,
+      updater,
+      customMats: [],
+    };
+    this.items.push(entry);
+    this.selectItem(id);
+    return entry;
+  }
+
+  async importGLBFile(file, worldPos) {
+    const url = URL.createObjectURL(file);
+    try {
+      const gltf = await new Promise((resolve, reject) => {
+        this.gltfLoader.load(url, resolve, undefined, reject);
+      });
+      const root = gltf.scene;
+      const customMats = [];
+      const seed = this.nextSeed++;
+
+      // Normalizar tamaño y apoyar base en y = 0
+      const box = new THREE.Box3().setFromObject(root);
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      box.getSize(size);
+      box.getCenter(center);
+      const maxDim = Math.max(size.x, size.y, size.z) || 1;
+      const normScale = 3.2 / maxDim;
+
+      const wrapper = new THREE.Group();
+      root.position.set(-center.x, -box.min.y, -center.z);
+      root.scale.setScalar(normScale);
+      wrapper.add(root);
+
+      // Aplicar Protocolo A de juegos-ghibli: shader cel-shaded gouache + líneas a mano
+      root.traverse((child) => {
+        if (!child.isMesh || !child.geometry) return;
+        const srcMat = Array.isArray(child.material) ? child.material[0] : child.material;
+        const mapTex = srcMat?.map || null;
+        const baseCol = srcMat?.color ? srcMat.color.clone() : new THREE.Color(0.88, 0.85, 0.80);
+
+        const celMat = createGhibliTexturedCelMaterial(this.preset, mapTex, baseCol);
+        child.material = celMat;
+        child.castShadow = true;
+        child.receiveShadow = true;
+        customMats.push(celMat);
+
+        // Contornos a mano con umbral más limpio para modelos/escaneos importados
+        const triCount = child.geometry.index
+          ? child.geometry.index.count / 3
+          : child.geometry.attributes.position.count / 3;
+        const angle = triCount > 12000 ? 42 : 30;
+        child.add(createSketchLines(child.geometry, { seed, thresholdAngle: angle }));
+      });
+
+      const id = `glb_${Date.now()}`;
+      wrapper.position.set(worldPos.x, worldPos.y, worldPos.z);
+      wrapper.userData.studioItemId = id;
+      this.group.add(wrapper);
+
+      const entry = {
+        id,
+        type: 'glb',
+        label: file.name.replace(/\.(glb|gltf)$/i, ''),
+        object: wrapper,
+        updater: null,
+        customMats,
+      };
+      this.items.push(entry);
+      this.selectItem(id);
+      return entry;
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  pickItemFromObject(obj) {
+    let cur = obj;
+    while (cur) {
+      if (cur.userData && cur.userData.studioItemId) {
+        return cur.userData.studioItemId;
+      }
+      cur = cur.parent;
+    }
+    return null;
+  }
+
+  setSelectedTransform({ rotDeg, scale, dx, dz, getHeight }) {
+    const item = this.getSelected();
+    if (!item) return;
+    if (typeof rotDeg === 'number') {
+      item.object.rotation.y = THREE.MathUtils.degToRad(rotDeg);
+    }
+    if (typeof scale === 'number') {
+      const s = THREE.MathUtils.clamp(scale, 0.3, 3.0);
+      item.object.scale.setScalar(s);
+    }
+    if (typeof dx === 'number' || typeof dz === 'number') {
+      item.object.position.x += dx || 0;
+      item.object.position.z += dz || 0;
+      if (getHeight) {
+        item.object.position.y = getHeight(item.object.position.x, item.object.position.z) - 0.08;
+      }
+    }
+    this._syncSelectionRing();
+  }
+
+  deleteSelected() {
+    const idx = this.items.findIndex((x) => x.id === this.selectedId);
+    if (idx === -1) return;
+    const [removed] = this.items.splice(idx, 1);
+    this._disposeEntry(removed);
+    this.selectedId = this.items.length > 0 ? this.items[this.items.length - 1].id : null;
+    this._syncSelectionRing();
+    this._onSelectChange(this.getSelected(), this.items);
+  }
+
+  clearAll() {
+    for (const entry of this.items) this._disposeEntry(entry);
+    this.items = [];
+    this.selectedId = null;
+    this._syncSelectionRing();
+    this._onSelectChange(null, this.items);
+  }
+
+  _disposeEntry(entry) {
+    this.group.remove(entry.object);
+    entry.object.traverse((child) => {
+      if ((child.isMesh || child.isLineSegments) && child.geometry) child.geometry.dispose();
+      if (child.isLineSegments && child.material) child.material.dispose();
+    });
+    for (const m of entry.customMats) m.dispose();
+  }
+
+  update(elapsed) {
+    this.treeCanopyMaterial.uniforms.uTime.value = elapsed;
+    this.pineCanopyMaterial.uniforms.uTime.value = elapsed;
+    for (const entry of this.items) {
+      if (entry.updater) entry.updater(elapsed);
+    }
+  }
+
+  applyLightingPreset(preset) {
+    this.preset = preset;
+    applyCelPropPreset(this.propMaterial, preset);
+    applyTreePresets(this.treeCanopyMaterial, this.treeTrunkMaterial, preset);
+    applyTreePresets(this.pineCanopyMaterial, null, preset);
+    for (const entry of this.items) {
+      for (const m of entry.customMats) {
+        m.uniforms.uSunDir.value.copy(preset.sunDir);
+        m.uniforms.uSunColor.value.copy(preset.sunColor);
+        m.uniforms.uShadowTint.value.copy(preset.shadowTint);
+        m.uniforms.uFogColor.value.copy(preset.fogColor);
+      }
+    }
+  }
+
+  setSnowAmount(amount) {
+    const v = THREE.MathUtils.clamp(amount, 0, 1);
+    this.isSnowy = v > 0.5;
+    this.treeCanopyMaterial.uniforms.uSnowAmount.value = v;
+    this.pineCanopyMaterial.uniforms.uSnowAmount.value = v;
+  }
+
+  setWindStrength(amount) {
+    const v = THREE.MathUtils.clamp(amount, 0, 1);
+    this.treeCanopyMaterial.uniforms.uWindStrength.value = v;
+    this.pineCanopyMaterial.uniforms.uWindStrength.value = v;
+  }
+
+  setFogDensity(amount) {
+    const v = THREE.MathUtils.clamp(amount, 0, 1);
+    this.treeCanopyMaterial.uniforms.uFogDensity.value = v;
+    this.pineCanopyMaterial.uniforms.uFogDensity.value = v;
+    this.treeTrunkMaterial.uniforms.uFogDensity.value = v;
+    for (const entry of this.items) {
+      for (const m of entry.customMats) m.uniforms.uFogDensity.value = v;
+    }
+  }
+
+  setLightningFlash(amount) {
+    const v = THREE.MathUtils.clamp(amount, 0, 1);
+    this.treeCanopyMaterial.uniforms.uLightning.value = v;
+    this.pineCanopyMaterial.uniforms.uLightning.value = v;
+    this.treeTrunkMaterial.uniforms.uLightning.value = v;
+    for (const entry of this.items) {
+      for (const m of entry.customMats) m.uniforms.uLightning.value = v;
+    }
+  }
+}

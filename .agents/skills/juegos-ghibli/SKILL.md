@@ -109,6 +109,7 @@ Cuando el usuario entregue una **fotografía** (una casa, calle, objeto, habitac
 - **Mobiliario:** `PropBuilder.js` (farol curvo y banca de madera con opción `{ snowy: true }`).
 - **Clima dinámico:** `RainSystem.js` (4,200 gotas de tormenta vs 2,800 copos circulares de nieve mutuamente excluyentes), `LightningSystem.js` (rayos 3D ramificados), `LowMistSystem.js` (88 nubes bajas difuminadas entre los árboles).
 - **Escáner de Mapa Real Ghibli (`map.html`, `src/map/`):** `GeoDataLoader.js` (relieve satelital AWS Terrarium + OpenStreetMap), `VillaSanPedroMap.js` (plano exacto de Villa San Pedro, Pucón), `MapTerrainMaterial.js`, `RealMapWorld.js` (validación estricta contra caminos + minimapa en vivo).
+- **Estudio de Grabación 3D (`studio.html`, `src/studio/`):** `CameraDirector.js` (keyframes Catmull-Rom con suavizado cinematográfico, movimientos automáticos órbita/travelling/aéreo, guías `16:9`/`9:16`/`1:1` + tercios, grabación real WebM via `MediaRecorder` y capturas PNG), `ScenePropManager.js` (colocación/rotación/escala de casas, árboles, props, pájaros e importador de modelos `.glb`/`.gltf` con shader *cel-shaded gouache* + líneas a mano automáticas) y cambio en vivo entre locaciones (*Isla Costera*, *Villa San Pedro* y *Set Limpio*).
 - **Catálogo 3D interactivo:** `catalog.html` + `src/catalog.js` (órbita, combinador modular lateral desplegable, rotación `E`, filtro de papel `P` y modo nieve `N`).
 
 ---

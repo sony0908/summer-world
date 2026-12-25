@@ -120,7 +120,8 @@ let activeTab = 'camera';
 
 const appVersionEl = document.getElementById('app-version');
 if (appVersionEl) {
-  appVersionEl.textContent = typeof __STUDIO_BUILD__ !== 'undefined' ? __STUDIO_BUILD__ : 'v0.3.0';
+  const buildTag = typeof __STUDIO_BUILD__ !== 'undefined' ? __STUDIO_BUILD__ : 'v0.3.0';
+  appVersionEl.textContent = `${buildTag} · Ctrl+Shift+R`;
 }
 
 const toastEl = document.getElementById('studio-toast');

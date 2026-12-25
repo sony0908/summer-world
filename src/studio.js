@@ -1146,16 +1146,193 @@ btnAiScript?.addEventListener('click', async () => {
     }
 
     if (!result || !result.scriptText) {
-      result = generateLocalScriptFromIdea(idea, genre, durationSec);
-      showToast(apiErr ? `Modo local (${apiErr.slice(0, 60)})` : 'Guion borrador listo (modo local)');
+      showToast(`Error Gemini: ${apiErr.slice(0, 75)}`);
     } else {
-      showToast('Guion redactado con Gemini ✨ (puedes editarlo)');
+      showToast(`Guion creado con ${result.model || 'Gemini'} ✨`);
+      if (aiScriptEl) aiScriptEl.value = result.scriptText;
+      if (Array.isArray(result.blocks)) {
+        scriptStudioBlocks = result.blocks;
+        if (ssTitleEl) ssTitleEl.value = result.title || idea.slice(0, 60);
+        renderScriptStudioBlocks();
+      }
     }
-    if (aiScriptEl) aiScriptEl.value = result.scriptText;
   } finally {
     btnAiScript.disabled = false;
     btnAiScript.textContent = '📝 1. Redactar guion narrativo';
   }
+});
+
+// =========================================================================
+// SALA DE GUION DEDICADA (SEPARADA DE CÁMARA / ESCENA / CLIMA / IA)
+// =========================================================================
+const scriptModal = document.getElementById('script-studio-modal');
+const btnOpenScript = document.getElementById('btn-open-script');
+const btnSsClose = document.getElementById('btn-ss-close');
+const ssGenreEl = document.getElementById('ss-genre');
+const ssDurationEl = document.getElementById('ss-duration');
+const ssStructureEl = document.getElementById('ss-structure');
+const ssAudienceEl = document.getElementById('ss-audience');
+const ssIdeaEl = document.getElementById('ss-idea');
+const btnSsGenerate = document.getElementById('btn-ss-generate');
+const btnSsAlt = document.getElementById('btn-ss-alt');
+const ssStatusEl = document.getElementById('ss-status');
+const ssTitleEl = document.getElementById('ss-title');
+const ssBlocksEl = document.getElementById('ss-blocks');
+const btnSsAddBlock = document.getElementById('btn-ss-add-block');
+const ssTotalDurEl = document.getElementById('ss-total-dur');
+const btnSsTo3d = document.getElementById('btn-ss-to-3d');
+
+let scriptStudioBlocks = [];
+
+function setScriptStatus(msg, type = '') {
+  if (!ssStatusEl) return;
+  ssStatusEl.textContent = msg;
+  ssStatusEl.className = 'ss-status' + (type ? ` ${type}` : '');
+}
+
+function serializeBlocksToScriptText() {
+  return scriptStudioBlocks
+    .map((b, i) => {
+      const hint = b.visualHint ? ` (Visual: ${b.visualHint})` : '';
+      return `[Toma ${i + 1} · ${b.durationSec || 5}s] ${b.narration || ''}${hint}`;
+    })
+    .join('\n\n');
+}
+
+function updateScriptTotalDur() {
+  if (!ssTotalDurEl) return;
+  const total = scriptStudioBlocks.reduce((acc, b) => acc + (Number(b.durationSec) || 5), 0);
+  ssTotalDurEl.textContent = `${scriptStudioBlocks.length} tomas · ${total.toFixed(0)}s`;
+}
+
+function renderScriptStudioBlocks() {
+  if (!ssBlocksEl) return;
+  updateScriptTotalDur();
+  if (scriptStudioBlocks.length === 0) {
+    ssBlocksEl.innerHTML = '<div class="empty-note">Escribe tu idea a la izquierda y pulsa "✨ Redactar con Gemini" para crear un guion original toma por toma, o agrega tomas manualmente con "+ Agregar toma".</div>';
+    return;
+  }
+  ssBlocksEl.innerHTML = '';
+  scriptStudioBlocks.forEach((b, idx) => {
+    const card = document.createElement('div');
+    card.className = 'ss-block-card';
+    card.innerHTML = `
+      <div class="ss-block-top">
+        <span>Toma #${idx + 1}</span>
+        <div style="display:flex;align-items:center;gap:5px;">
+          <input type="number" min="2" max="15" step="0.5" class="ss-dur-input" value="${b.durationSec || 5}" title="Duración en segundos" />
+          <span style="font-size:10px;color:#6b6052;">seg</span>
+          <button type="button" class="kf-del" title="Quitar toma">×</button>
+        </div>
+      </div>
+      <textarea class="studio-textarea ss-narr" rows="2" placeholder="Texto que dirá el narrador en esta toma..."></textarea>
+      <input type="text" class="studio-input ss-vis" placeholder="Idea visual (ej. plano aéreo de cabaña con neblina)..." />
+    `;
+    const durInp = card.querySelector('.ss-dur-input');
+    const narrEl = card.querySelector('.ss-narr');
+    const visEl = card.querySelector('.ss-vis');
+    const delBtn = card.querySelector('.kf-del');
+
+    narrEl.value = b.narration || '';
+    visEl.value = b.visualHint || '';
+
+    durInp.addEventListener('input', (e) => {
+      scriptStudioBlocks[idx].durationSec = Math.max(2, Math.min(15, Number(e.target.value) || 5));
+      updateScriptTotalDur();
+    });
+    narrEl.addEventListener('input', (e) => {
+      scriptStudioBlocks[idx].narration = e.target.value;
+    });
+    visEl.addEventListener('input', (e) => {
+      scriptStudioBlocks[idx].visualHint = e.target.value;
+    });
+    delBtn.addEventListener('click', () => {
+      scriptStudioBlocks.splice(idx, 1);
+      renderScriptStudioBlocks();
+    });
+    ssBlocksEl.appendChild(card);
+  });
+}
+
+async function runScriptStudioGenerate({ alternativeAngle = false } = {}) {
+  const idea = ssIdeaEl?.value?.trim() || '';
+  if (!idea) {
+    setScriptStatus('Escribe una idea, dato o tema primero.', 'err');
+    return;
+  }
+  const genre = ssGenreEl?.value || 'ciencia_datos';
+  const durationSec = Number(ssDurationEl?.value) || 45;
+  const structure = ssStructureEl?.value || 'auto';
+  const audience = ssAudienceEl?.value || 'general';
+
+  btnSsGenerate.disabled = true;
+  btnSsAlt.disabled = true;
+  setScriptStatus(alternativeAngle ? '⏳ Buscando un enfoque narrativo alternativo con Gemini…' : '⏳ Redactando guion creativo con Gemini…');
+
+  try {
+    const res = await fetch('/api/generate-script', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idea, genre, durationSec, structure, audience, alternativeAngle }),
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok || !Array.isArray(payload.blocks)) {
+      const msg = payload?.error || `Error HTTP ${res.status}`;
+      setScriptStatus(`⚠ No se pudo generar con Gemini: ${msg}`, 'err');
+      return;
+    }
+
+    scriptStudioBlocks = payload.blocks;
+    if (ssTitleEl) ssTitleEl.value = payload.title || idea.slice(0, 60);
+    if (aiGenreEl) aiGenreEl.value = genre;
+    if (aiIdeaEl) aiIdeaEl.value = idea;
+    if (aiScriptEl) aiScriptEl.value = serializeBlocksToScriptText();
+    renderDirectorMemoryUI();
+    renderScriptStudioBlocks();
+    setScriptStatus(`✅ Guion creado con Gemini (${payload.model || 'gemini-3.8-flash'}). Edita cualquier toma antes de pasarlo al 3D.`, 'ok');
+  } catch (err) {
+    setScriptStatus(`⚠ Error de conexión: ${err?.message || 'sin respuesta de /api/generate-script'}`, 'err');
+  } finally {
+    btnSsGenerate.disabled = false;
+    btnSsAlt.disabled = false;
+  }
+}
+
+btnOpenScript?.addEventListener('click', () => {
+  if (ssGenreEl && aiGenreEl) ssGenreEl.value = aiGenreEl.value;
+  if (ssDurationEl && aiDurationEl) ssDurationEl.value = aiDurationEl.value;
+  if (ssIdeaEl && aiIdeaEl && !ssIdeaEl.value && aiIdeaEl.value) ssIdeaEl.value = aiIdeaEl.value;
+  scriptModal?.classList.remove('hidden');
+});
+btnSsClose?.addEventListener('click', () => scriptModal?.classList.add('hidden'));
+scriptModal?.addEventListener('click', (e) => {
+  if (e.target === scriptModal) scriptModal.classList.add('hidden');
+});
+
+btnSsGenerate?.addEventListener('click', () => runScriptStudioGenerate({ alternativeAngle: false }));
+btnSsAlt?.addEventListener('click', () => runScriptStudioGenerate({ alternativeAngle: true }));
+
+btnSsAddBlock?.addEventListener('click', () => {
+  scriptStudioBlocks.push({
+    shot: scriptStudioBlocks.length + 1,
+    durationSec: 5,
+    narration: '',
+    visualHint: '',
+  });
+  renderScriptStudioBlocks();
+});
+
+btnSsTo3d?.addEventListener('click', () => {
+  if (scriptStudioBlocks.length === 0) {
+    setScriptStatus('Primero redacta o agrega al menos una toma al guion.', 'err');
+    return;
+  }
+  if (aiGenreEl && ssGenreEl) aiGenreEl.value = ssGenreEl.value;
+  if (aiIdeaEl && ssTitleEl) aiIdeaEl.value = ssTitleEl.value || ssIdeaEl?.value || '';
+  if (aiScriptEl) aiScriptEl.value = serializeBlocksToScriptText();
+  renderDirectorMemoryUI();
+  scriptModal?.classList.add('hidden');
+  btnAiGenerate?.click();
 });
 
 // PASO 2: Guion aprobado -> Storyboard Multi-Toma 9:16

@@ -17,9 +17,11 @@ function parseGeminiJson(rawText) {
   return JSON.parse(slice);
 }
 
-async function callGeminiWithFallback(apiKey, prompt, { temperature = 0.65 } = {}) {
-  const preferred = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-  const candidates = Array.from(new Set([preferred, 'gemini-2.5-flash', 'gemini-2.0-flash']));
+async function callGeminiWithFallback(apiKey, prompt) {
+  const preferred = (process.env.GEMINI_MODEL || '').trim();
+  const candidates = Array.from(
+    new Set([preferred, 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'].filter(Boolean))
+  );
   let lastError = 'Error desconocido al llamar a Gemini';
 
   for (const model of candidates) {
@@ -30,7 +32,6 @@ async function callGeminiWithFallback(apiKey, prompt, { temperature = 0.65 } = {
       body: JSON.stringify({
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
         generationConfig: {
-          temperature,
           responseMimeType: 'application/json',
         },
       }),
@@ -45,10 +46,8 @@ async function callGeminiWithFallback(apiKey, prompt, { temperature = 0.65 } = {
     }
 
     const errTxt = await res.text().catch(() => '');
-    lastError = `${model} (${res.status}): ${errTxt.slice(0, 180)}`;
-    if (res.status !== 404 && res.status !== 400) {
-      break;
-    }
+    lastError = `${model} (HTTP ${res.status}): ${errTxt.slice(0, 220)}`;
+    if (res.status === 401 || res.status === 403) break;
   }
   throw new Error(lastError);
 }

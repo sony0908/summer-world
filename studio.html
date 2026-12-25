@@ -31,6 +31,11 @@
     </div>
 
     <div class="bar-right">
+      <button id="btn-open-script" class="pill-btn" type="button" title="Abrir Sala de Guion Creativo">
+        <span>✍</span>
+        <span>Guion</span>
+      </button>
+
       <button id="btn-snap" class="pill-btn" type="button" title="Guardar captura PNG">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
           <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/>
@@ -371,6 +376,76 @@
       </div>
     </div>
     <div id="tl-strip" class="tl-strip"></div>
+  </div>
+
+  <!-- Sala de Guion dedicada (separada de Cámara / Escena / Clima / IA) -->
+  <div id="script-studio-modal" class="hidden" role="dialog" aria-modal="true" aria-label="Sala de Guion Creativo">
+    <div class="ss-dialog">
+      <div class="ss-header">
+        <h2>✍ Sala de Guion Creativo (Corto 9:16)</h2>
+        <button id="btn-ss-close" class="ss-close" type="button">Cerrar ✕</button>
+      </div>
+      <div class="ss-body">
+        <div class="ss-col">
+          <div class="ss-label">Género y Duración</div>
+          <div class="btn-row">
+            <select id="ss-genre" class="full-select" style="flex:1.6;">
+              <option value="ciencia_datos">🔬 Ciencia / Datos curiosos</option>
+              <option value="historia_origen">📜 Historia / Origen</option>
+              <option value="terror_misterio">🕯 Terror / Misterio</option>
+              <option value="ciencia_ficcion">🚀 Ciencia Ficción</option>
+              <option value="infantil_ghibli">🌿 Infantil / Ghibli</option>
+            </select>
+            <select id="ss-duration" class="full-select" style="flex:0.7;">
+              <option value="30">30s</option>
+              <option value="45" selected>45s</option>
+              <option value="60">60s</option>
+            </select>
+          </div>
+
+          <div class="ss-label">Estructura y Público</div>
+          <div class="btn-row">
+            <select id="ss-structure" class="full-select" style="flex:1.4;">
+              <option value="auto">Estructura automática</option>
+              <option value="gancho_giro">Gancho + Misterio + Giro</option>
+              <option value="explicativo">Pregunta + Explicación visual</option>
+              <option value="poetico_ghibli">Cuento poético Ghibli</option>
+              <option value="primera_persona">Testimonio en 1ra persona</option>
+            </select>
+            <select id="ss-audience" class="full-select" style="flex:0.9;">
+              <option value="general">Público general</option>
+              <option value="infantil">Infantil / Familiar</option>
+              <option value="juvenil_adulto">Juvenil / Adulto</option>
+            </select>
+          </div>
+
+          <div class="ss-label">Tu Idea / Noticia / Tema</div>
+          <textarea id="ss-idea" class="studio-textarea" rows="5" placeholder="Ej: Un científico descubre que los árboles de un bosque antiguo se comunican bajo tierra con impulsos eléctricos, o pega aquí una noticia científica / historia..."></textarea>
+
+          <div class="btn-row">
+            <button id="btn-ss-generate" class="action-btn primary" type="button">✨ Redactar con Gemini</button>
+            <button id="btn-ss-alt" class="action-btn" type="button" title="Generar un enfoque narrativo distinto">🔄 Otro enfoque</button>
+          </div>
+
+          <div id="ss-status" class="ss-status">Listo para redactar tu guion con Gemini.</div>
+        </div>
+
+        <div class="ss-col">
+          <div class="ctrl-head">
+            <span class="ss-label">Guion por Tomas (100% editable)</span>
+            <button id="btn-ss-add-block" class="mini-btn" type="button">+ Agregar toma</button>
+          </div>
+          <input id="ss-title" class="studio-input" type="text" placeholder="Título del corto..." />
+          <div id="ss-blocks" class="ss-blocks">
+            <div class="empty-note">Escribe tu idea a la izquierda y pulsa "✨ Redactar con Gemini" para crear un guion original toma por toma, o agrega tomas manualmente con "+ Agregar toma".</div>
+          </div>
+        </div>
+      </div>
+      <div class="ss-footer">
+        <span id="ss-total-dur" class="tl-time">0 tomas · 0s</span>
+        <button id="btn-ss-to-3d" class="action-btn primary" type="button" style="flex:0 0 auto;padding:8px 16px;">🎬 Pasar al Estudio 3D (Crear Storyboard 9:16)</button>
+      </div>
+    </div>
   </div>
 
   <div id="app-version" aria-label="Versión del estudio"></div>

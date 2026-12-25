@@ -118,6 +118,11 @@ const previewCanvas = document.getElementById('asset-preview-canvas');
 const assetPreviewer = previewCanvas ? new AssetPreviewer(previewCanvas, currentPreset) : null;
 let activeTab = 'camera';
 
+const appVersionEl = document.getElementById('app-version');
+if (appVersionEl) {
+  appVersionEl.textContent = typeof __STUDIO_BUILD__ !== 'undefined' ? __STUDIO_BUILD__ : 'v0.3.0';
+}
+
 const toastEl = document.getElementById('studio-toast');
 let toastTimer = null;
 function showToast(msg) {

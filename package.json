@@ -1,6 +1,6 @@
 {
   "name": "summer-world",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Prototipo 3D procedural en primera persona con Three.js, three-mesh-bvh y estilo cel-shaded inspirado en Summer Afternoon",

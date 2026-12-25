@@ -290,6 +290,34 @@ html, body, #stage {
   font-weight: 600;
 }
 
+#asset-preview-box {
+  position: relative;
+  width: 100%;
+  height: 138px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: linear-gradient(180deg, #74b8e6 0%, #b5dcf2 62%, #d8ead8 100%);
+  border: 1px solid rgba(146, 132, 110, 0.34);
+  box-shadow: inset 0 2px 8px rgba(24, 48, 68, 0.14);
+}
+#asset-preview-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+#asset-preview-tag {
+  position: absolute;
+  left: 7px;
+  bottom: 6px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(250, 244, 230, 0.84);
+  color: #4b4439;
+  font-size: 10px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
 .file-btn {
   display: flex;
   align-items: center;

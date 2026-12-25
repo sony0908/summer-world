@@ -14,6 +14,7 @@ import { getVillaSanPedroData } from './map/VillaSanPedroMap.js';
 import { RealMapWorld, MAP_WORLD_SIZE } from './map/RealMapWorld.js';
 import { CameraDirector } from './studio/CameraDirector.js';
 import { ScenePropManager, STUDIO_ASSET_CATALOG } from './studio/ScenePropManager.js';
+import { AssetPreviewer } from './studio/AssetPreviewer.js';
 
 // =========================================================================
 // 1. RENDERER (preserveDrawingBuffer para capturas PNG limpias) Y ESCENA
@@ -94,6 +95,9 @@ let activeGetHeight = () => 0;
 
 const propManager = new ScenePropManager(scene, currentPreset);
 const director = new CameraDirector(camera, controls, renderer);
+const previewCanvas = document.getElementById('asset-preview-canvas');
+const assetPreviewer = previewCanvas ? new AssetPreviewer(previewCanvas, currentPreset) : null;
+let activeTab = 'camera';
 
 const toastEl = document.getElementById('studio-toast');
 let toastTimer = null;
@@ -212,6 +216,7 @@ function syncAllAtmosphere() {
   propManager.setSnowAmount(isSnowy ? 1 : 0);
   propManager.setFogDensity(currentFog);
   propManager.setWindStrength(currentWind);
+  if (assetPreviewer) assetPreviewer.setSnowAmount(isSnowy ? 1 : 0);
 }
 
 function setLighting(idx) {
@@ -222,6 +227,7 @@ function setLighting(idx) {
   if (activeWorld) activeWorld.applyLightingPreset(currentPreset);
   if (cleanTerrainMat) applyTerrainPreset(cleanTerrainMat, currentPreset);
   propManager.applyLightingPreset(currentPreset);
+  if (assetPreviewer) assetPreviewer.applyLightingPreset(currentPreset);
   document.querySelectorAll('.light-pill').forEach((b) => {
     b.classList.toggle('active', Number(b.dataset.light) === presetIndex);
   });
@@ -244,8 +250,12 @@ if (window.innerWidth <= 760) {
 document.querySelectorAll('.tab-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     const tab = btn.dataset.tab;
+    activeTab = tab;
     document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
     document.querySelectorAll('.tab-pane').forEach((p) => p.classList.toggle('active', p.dataset.pane === tab));
+    if (activeTab === 'scene' && assetPreviewer) {
+      assetPreviewer.render(0, 0);
+    }
   });
 });
 
@@ -391,12 +401,24 @@ document.getElementById('btn-snap').addEventListener('click', () => {
 // 6. ESCENA: COLOCAR OBJETOS, TOCAR SUELO E IMPORTAR .GLB
 // =========================================================================
 const selAsset = document.getElementById('sel-asset');
+const previewTag = document.getElementById('asset-preview-tag');
 for (const item of STUDIO_ASSET_CATALOG) {
   const opt = document.createElement('option');
   opt.value = item.id;
   opt.textContent = `${item.group}: ${item.label}`;
   selAsset.appendChild(opt);
 }
+
+function updateAssetPreview() {
+  const item = STUDIO_ASSET_CATALOG.find((a) => a.id === selAsset.value);
+  if (previewTag && item) previewTag.textContent = item.label;
+  if (assetPreviewer && selAsset.value) {
+    assetPreviewer.showAsset(selAsset.value);
+    if (activeTab === 'scene') assetPreviewer.render(0, 0);
+  }
+}
+selAsset.addEventListener('change', updateAssetPreview);
+updateAssetPreview();
 
 let clickToPlaceMode = false;
 const btnPlaceClick = document.getElementById('btn-place-click');
@@ -670,6 +692,10 @@ function animate() {
   sunLight.target.updateMatrixWorld();
 
   paperPost.render(scene, camera);
+
+  if (assetPreviewer && drawer.classList.contains('open') && activeTab === 'scene' && !director.isRecording) {
+    assetPreviewer.render(dt, elapsed);
+  }
 }
 
 animate();

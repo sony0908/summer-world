@@ -291,7 +291,7 @@ function syncAllAtmosphere() {
     cleanTerrainMat.uniforms.uFogDensity.value = currentFog;
     cleanTerrainMat.uniforms.uRainWetness.value = currentWetness;
   }
-  if (cleanDioramaMat) {
+  if (cleanDioramaMat?.uniforms?.uFogDensity) {
     cleanDioramaMat.uniforms.uFogDensity.value = currentFog;
   }
 

@@ -60,6 +60,7 @@
       <button type="button" class="tab-btn active" data-tab="camera">🎥 Cámara</button>
       <button type="button" class="tab-btn" data-tab="scene">🏠 Escena</button>
       <button type="button" class="tab-btn" data-tab="weather">🌦 Clima</button>
+      <button type="button" class="tab-btn" data-tab="ai">🤖 IA</button>
     </nav>
 
     <!-- PESTAÑA 1: CÁMARA Y KEYFRAMES -->
@@ -218,6 +219,76 @@
         <div class="btn-row">
           <button id="btn-st-snow" class="action-btn" type="button">❄ Modo Nieve</button>
           <button id="btn-st-paper" class="action-btn" type="button">📄 Filtro Papel</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- PESTAÑA 4: DIRECTOR IA Y GOOGLE DRIVE -->
+    <section class="tab-pane" data-pane="ai">
+      <div class="ctrl-group">
+        <label>Director IA (Guion → Escena 3D)</label>
+        <textarea id="ai-script" class="studio-textarea" rows="4" placeholder="Ej: Atardecer dorado en la isla, una cabaña rodeada de pinos y un farol encendido, travelling lento hacia la izquierda con ligera neblina..."></textarea>
+        <button id="btn-ai-generate" class="action-btn primary" type="button">✨ Generar escena desde guion</button>
+        <div id="ai-missing-box" class="missing-box hidden">
+          <div class="missing-title">⚠ Recursos 3D faltantes detectados:</div>
+          <ul id="ai-missing-list"></ul>
+        </div>
+      </div>
+
+      <div class="ctrl-group">
+        <div class="ctrl-head">
+          <span>Aprendizaje de tus ediciones</span>
+          <strong id="ai-mem-count">0 lecciones</strong>
+        </div>
+        <input id="ai-learn-note" class="studio-input" type="text" placeholder="Nota opcional (ej: prefiero planos más lentos)" />
+        <div class="btn-row">
+          <button id="btn-ai-learn" class="action-btn" type="button">🧠 Aprender cambios</button>
+          <button id="btn-ai-clear-mem" class="mini-danger" type="button" title="Reiniciar memoria del director">Reset</button>
+        </div>
+        <div id="ai-mem-summary" class="empty-note">Edita la escena generada (luz, cámara, objetos) y pulsa "Aprender cambios" para que la IA mejore según tu gusto.</div>
+      </div>
+
+      <div class="ctrl-group">
+        <label>Escenas (.json)</label>
+        <div class="btn-row">
+          <button id="btn-save-scene" class="action-btn" type="button">💾 Guardar escena</button>
+          <label class="action-btn file-inline-btn">
+            📂 Cargar
+            <input id="inp-load-scene" type="file" accept=".json" hidden />
+          </label>
+        </div>
+      </div>
+
+      <div class="ctrl-group">
+        <div class="ctrl-head">
+          <span>Google Drive (GhibliStudio/)</span>
+          <span id="drive-status" class="status-badge">Desconectado</span>
+        </div>
+        <input id="inp-drive-client-id" class="studio-input" type="text" placeholder="Google OAuth Client ID (si no está en Vercel)" />
+        <div class="btn-row">
+          <button id="btn-drive-connect" class="action-btn primary" type="button">☁️ Conectar Drive</button>
+          <button id="btn-drive-refresh" class="action-btn hidden" type="button">↻ Sync</button>
+        </div>
+        <label class="chk-row"><input type="checkbox" id="chk-drive-autosave" checked /> Guardar videos (.webm) y fotos en Drive</label>
+
+        <div id="drive-library" class="drive-library hidden">
+          <div class="ctrl-head">
+            <span>Biblioteca 3D en Drive (.glb)</span>
+            <label class="mini-btn" style="cursor:pointer;">
+              ⬆ Subir .glb
+              <input id="inp-drive-upload-glb" type="file" accept=".glb,.gltf" hidden />
+            </label>
+          </div>
+          <div id="drive-assets-list" class="kf-list">
+            <div class="empty-note">Sin modelos .glb en GhibliStudio/assets-3d/</div>
+          </div>
+
+          <div class="ctrl-head" style="margin-top:4px;">
+            <span>Escenas en Drive (.json)</span>
+          </div>
+          <div id="drive-scenes-list" class="kf-list">
+            <div class="empty-note">Sin escenas guardadas en Drive todavía.</div>
+          </div>
         </div>
       </div>
     </section>

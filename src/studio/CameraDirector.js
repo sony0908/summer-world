@@ -325,15 +325,19 @@ export class CameraDirector {
 
     this.mediaRecorder.onstop = () => {
       const blob = new Blob(this.recordedChunks, { type: mimeType || 'video/webm' });
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+      const filename = `ghibli-studio-${stamp}.webm`;
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
       a.href = url;
-      a.download = `ghibli-studio-${stamp}.webm`;
+      a.download = filename;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
       this.isRecording = false;
       this._emit();
+      if (this._onRecordingComplete) {
+        this._onRecordingComplete(blob, filename);
+      }
     };
 
     this.mediaRecorder.start(200);
@@ -341,6 +345,10 @@ export class CameraDirector {
     this.recordStartMs = performance.now();
     this._emit();
     return true;
+  }
+
+  onRecordingComplete(cb) {
+    this._onRecordingComplete = cb;
   }
 
   stopRecording() {
@@ -364,8 +372,19 @@ export class CameraDirector {
     const url = canvas.toDataURL('image/png');
     const a = document.createElement('a');
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    const filename = `ghibli-frame-${stamp}.png`;
     a.href = url;
-    a.download = `ghibli-frame-${stamp}.png`;
+    a.download = filename;
     a.click();
+    return filename;
+  }
+
+  captureSnapshotBlob() {
+    const canvas = this.renderer.domElement;
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    const filename = `ghibli-frame-${stamp}.png`;
+    return new Promise((resolve) => {
+      canvas.toBlob((blob) => resolve({ blob, filename }), 'image/png');
+    });
   }
 }

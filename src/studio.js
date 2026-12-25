@@ -15,6 +15,17 @@ import { RealMapWorld, MAP_WORLD_SIZE } from './map/RealMapWorld.js';
 import { CameraDirector } from './studio/CameraDirector.js';
 import { ScenePropManager, STUDIO_ASSET_CATALOG } from './studio/ScenePropManager.js';
 import { AssetPreviewer } from './studio/AssetPreviewer.js';
+import { GoogleDriveSync } from './studio/GoogleDriveSync.js';
+import {
+  serializeSceneState,
+  applySceneRecipe,
+  loadDirectorMemory,
+  saveDirectorMemory,
+  createEmptyMemory,
+  recordDirectorCorrection,
+  buildMemoryPromptContext,
+  generateLocalRecipeFromScript,
+} from './studio/SceneSerializer.js';
 
 // =========================================================================
 // 1. RENDERER (preserveDrawingBuffer para capturas PNG limpias) Y ESCENA
@@ -435,12 +446,22 @@ btnRec.addEventListener('click', () => {
   }
 });
 
-document.getElementById('btn-snap').addEventListener('click', () => {
+document.getElementById('btn-snap').addEventListener('click', async () => {
   propManager.setSelectionVisible(false);
   paperPost.render(scene, camera);
   director.captureSnapshotPNG();
+  const snapData = await director.captureSnapshotBlob();
   propManager.setSelectionVisible(!director.isRecording);
   showToast('Captura PNG guardada');
+  if (driveSync.isConnected() && chkDriveAutosave?.checked && snapData?.blob) {
+    try {
+      await driveSync.uploadBlob('videos', snapData.filename, snapData.blob, 'image/png');
+      showToast('Captura PNG subida a Drive (GhibliStudio/videos)');
+    } catch (err) {
+      console.error(err);
+      showToast('Error al subir captura a Drive');
+    }
+  }
 });
 
 // =========================================================================
@@ -638,10 +659,404 @@ document.querySelectorAll('.clim-pill').forEach((btn) => {
   });
 });
 
+// =========================================================================
+// 7.5 DIRECTOR IA (GUION → ESCENA), MEMORIA DE APRENDIZAJE Y GOOGLE DRIVE
+// =========================================================================
+const driveSync = new GoogleDriveSync();
+const chkDriveAutosave = document.getElementById('chk-drive-autosave');
+const aiScriptEl = document.getElementById('ai-script');
+const btnAiGenerate = document.getElementById('btn-ai-generate');
+const aiMissingBox = document.getElementById('ai-missing-box');
+const aiMissingList = document.getElementById('ai-missing-list');
+const aiLearnNoteEl = document.getElementById('ai-learn-note');
+const btnAiLearn = document.getElementById('btn-ai-learn');
+const btnAiClearMem = document.getElementById('btn-ai-clear-mem');
+const aiMemCountEl = document.getElementById('ai-mem-count');
+const aiMemSummaryEl = document.getElementById('ai-mem-summary');
+
+const inpDriveClientId = document.getElementById('inp-drive-client-id');
+const btnDriveConnect = document.getElementById('btn-drive-connect');
+const btnDriveRefresh = document.getElementById('btn-drive-refresh');
+const driveStatusEl = document.getElementById('drive-status');
+const driveLibraryEl = document.getElementById('drive-library');
+const driveAssetsListEl = document.getElementById('drive-assets-list');
+const driveScenesListEl = document.getElementById('drive-scenes-list');
+
+let directorMemory = loadDirectorMemory();
+let lastAISnapshot = null;
+
+if (inpDriveClientId && driveSync.clientId) {
+  inpDriveClientId.value = driveSync.clientId;
+  if (import.meta?.env?.VITE_GOOGLE_CLIENT_ID) {
+    inpDriveClientId.classList.add('hidden');
+  }
+}
+
+function getCurrentSceneSnapshot() {
+  return serializeSceneState({
+    title: 'Escena Ghibli',
+    script: aiScriptEl?.value?.trim() || '',
+    location: activeLocation,
+    presetIndex,
+    weather: currentWeather,
+    fog: currentFog,
+    wind: currentWind,
+    isSnowy,
+    paperEnabled: btnStPaper.classList.contains('active'),
+    aspect: currentAspect,
+    camera,
+    controls,
+    propManager,
+    director,
+  });
+}
+
+function applyRecipeToStudio(recipe) {
+  applySceneRecipe(recipe, {
+    loadLocation: (loc) => {
+      const selLoc = document.getElementById('sel-location');
+      if (selLoc) selLoc.value = loc;
+      loadLocation(loc);
+    },
+    setLighting,
+    setAtmosphere: ({ weather, fog, wind, isSnowy: snowy }) => {
+      currentWeather = weather;
+      currentFog = fog;
+      currentWind = wind;
+      isSnowy = Boolean(snowy);
+      if (isSnowy) currentWetness = 0;
+      updateWeatherUI();
+    },
+    setPaperFilter: (enabled) => {
+      const isOn = btnStPaper.classList.contains('active');
+      if (isOn !== enabled) {
+        btnStPaper.classList.toggle('active', paperPost.toggle());
+      }
+    },
+    setAspect: (aspect) => {
+      currentAspect = aspect;
+      document.querySelectorAll('.opt-pill').forEach((b) => {
+        b.classList.toggle('active', b.dataset.aspect === aspect);
+      });
+      updateAspectOverlay();
+    },
+    camera,
+    controls,
+    propManager,
+    director,
+    getActiveHeight: () => activeGetHeight,
+  });
+
+  slFov.value = String(Math.round(camera.fov));
+  valFov.textContent = `${Math.round(camera.fov)}°`;
+  slMotionSpeed.value = String(director.motionSpeed);
+  valMotionSpeed.textContent = `${director.motionSpeed.toFixed(1)}×`;
+  slHandheld.value = String(director.handheldAmount);
+  valHandheld.textContent = `${Math.round(director.handheldAmount * 100)}%`;
+}
+
+function renderMissingAssets(missing) {
+  if (!aiMissingBox || !aiMissingList) return;
+  if (!Array.isArray(missing) || missing.length === 0) {
+    aiMissingBox.classList.add('hidden');
+    aiMissingList.innerHTML = '';
+    return;
+  }
+  aiMissingBox.classList.remove('hidden');
+  aiMissingList.innerHTML = missing
+    .map((m) => `<li><strong>${m.name}</strong>${m.suggestion ? ` — ${m.suggestion}` : ''}</li>`)
+    .join('');
+}
+
+function renderDirectorMemoryUI() {
+  const count = (directorMemory.corrections?.length || 0) + (directorMemory.preferences?.length || 0);
+  if (aiMemCountEl) aiMemCountEl.textContent = `${count} ${count === 1 ? 'lección' : 'lecciones'}`;
+  if (!aiMemSummaryEl) return;
+  if (count === 0) {
+    aiMemSummaryEl.textContent = 'Edita la escena generada (luz, cámara, objetos) y pulsa "Aprender cambios" para que la IA mejore según tu gusto.';
+  } else {
+    const last = directorMemory.corrections?.[directorMemory.corrections.length - 1];
+    const lastText = last?.changes?.slice(0, 2).join(' · ') || directorMemory.preferences?.slice(-1)[0] || '';
+    aiMemSummaryEl.textContent = `Último aprendizaje: ${lastText}`;
+  }
+}
+renderDirectorMemoryUI();
+
+btnAiGenerate?.addEventListener('click', async () => {
+  const script = aiScriptEl.value.trim();
+  if (!script) {
+    showToast('Escribe o pega un guion primero');
+    return;
+  }
+  btnAiGenerate.disabled = true;
+  btnAiGenerate.textContent = '⏳ Dirigiendo escena…';
+  try {
+    let recipe = null;
+    try {
+      const res = await fetch('/api/direct-scene', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          script,
+          catalog: STUDIO_ASSET_CATALOG,
+          memoryContext: buildMemoryPromptContext(directorMemory),
+          currentLocation: activeLocation,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        recipe = data.recipe;
+      }
+    } catch {
+      // Sin backend disponible (ej. dev local sin API key): cae al generador local
+    }
+
+    if (!recipe) {
+      recipe = generateLocalRecipeFromScript(script, directorMemory);
+      showToast('Escena generada (modo local inteligente)');
+    } else {
+      showToast('Escena dirigida con Gemini IA ✨');
+    }
+
+    applyRecipeToStudio(recipe);
+    renderMissingAssets(recipe.missingAssets);
+    lastAISnapshot = getCurrentSceneSnapshot();
+  } catch (err) {
+    console.error(err);
+    showToast('No se pudo generar la escena');
+  } finally {
+    btnAiGenerate.disabled = false;
+    btnAiGenerate.textContent = '✨ Generar escena desde guion';
+  }
+});
+
+btnAiLearn?.addEventListener('click', async () => {
+  const userSnap = getCurrentSceneSnapshot();
+  const note = aiLearnNoteEl?.value?.trim() || '';
+  if (!lastAISnapshot && !note) {
+    showToast('Genera una escena con IA o escribe una nota de preferencia primero');
+    return;
+  }
+  const baseSnap = lastAISnapshot || userSnap;
+  const { memory, changes } = recordDirectorCorrection(directorMemory, baseSnap, userSnap, note);
+  directorMemory = memory;
+  if (changes.length === 0) {
+    showToast('No se detectaron cambios respecto a la propuesta IA');
+    return;
+  }
+  if (aiLearnNoteEl) aiLearnNoteEl.value = '';
+  lastAISnapshot = userSnap;
+  renderDirectorMemoryUI();
+  showToast(`Aprendido (${changes.length} ajuste${changes.length > 1 ? 's' : ''}) 🧠`);
+
+  if (driveSync.isConnected()) {
+    try {
+      await driveSync.saveJsonFile('scenes', 'director-memory.json', directorMemory, { overwrite: true });
+    } catch (err) {
+      console.warn('No se pudo sincronizar director-memory.json en Drive:', err);
+    }
+  }
+});
+
+btnAiClearMem?.addEventListener('click', async () => {
+  directorMemory = saveDirectorMemory(createEmptyMemory());
+  renderDirectorMemoryUI();
+  showToast('Memoria del director reiniciada');
+  if (driveSync.isConnected()) {
+    try {
+      await driveSync.saveJsonFile('scenes', 'director-memory.json', directorMemory, { overwrite: true });
+    } catch { /* ignore */ }
+  }
+});
+
+// Guardar / Cargar escena JSON (en Drive si está conectado, o descarga local)
+document.getElementById('btn-save-scene')?.addEventListener('click', async () => {
+  const snap = getCurrentSceneSnapshot();
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+  const filename = `escena-ghibli-${stamp}.json`;
+
+  if (driveSync.isConnected()) {
+    try {
+      await driveSync.saveJsonFile('scenes', filename, snap, { overwrite: true });
+      showToast(`Escena guardada en Drive (${filename})`);
+      refreshDriveLibrary();
+      return;
+    } catch (err) {
+      console.error(err);
+      showToast('Fallo en Drive, descargando copia local…');
+    }
+  }
+
+  const blob = new Blob([JSON.stringify(snap, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  showToast('Escena descargada (.json)');
+});
+
+document.getElementById('inp-load-scene')?.addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  try {
+    const recipe = JSON.parse(await file.text());
+    applyRecipeToStudio(recipe);
+    if (recipe.script && aiScriptEl) aiScriptEl.value = recipe.script;
+    showToast(`Escena "${file.name}" cargada`);
+  } catch (err) {
+    console.error(err);
+    showToast('Archivo de escena JSON inválido');
+  }
+  e.target.value = '';
+});
+
+// Auto-subida de videos .webm grabados a Google Drive
+director.onRecordingComplete(async (blob, filename) => {
+  if (!driveSync.isConnected() || !chkDriveAutosave?.checked) return;
+  showToast('Subiendo video a Google Drive…');
+  try {
+    await driveSync.uploadBlob('videos', filename, blob, blob.type || 'video/webm');
+    showToast('Video guardado en Drive (GhibliStudio/videos) ☁️');
+  } catch (err) {
+    console.error(err);
+    showToast('No se pudo subir el video a Drive');
+  }
+});
+
+// Interfaz y biblioteca bajo demanda de Google Drive
+async function refreshDriveLibrary() {
+  if (!driveSync.isConnected()) return;
+  try {
+    const [assets, scenes] = await Promise.all([
+      driveSync.listFiles('assets'),
+      driveSync.listFiles('scenes'),
+    ]);
+
+    const glbs = assets.filter((f) => /\.(glb|gltf)$/i.test(f.name));
+    driveAssetsListEl.innerHTML = '';
+    if (glbs.length === 0) {
+      driveAssetsListEl.innerHTML = '<div class="empty-note">Sube modelos .glb a GhibliStudio/assets-3d/ para cargarlos bajo demanda.</div>';
+    } else {
+      for (const f of glbs) {
+        const row = document.createElement('div');
+        row.className = 'kf-item';
+        const mb = f.size ? ` (${(Number(f.size) / (1024 * 1024)).toFixed(1)} MB)` : '';
+        row.innerHTML = `<span title="${f.name}">${f.name.replace(/\.(glb|gltf)$/i, '')}${mb}</span>`;
+        const addBtn = document.createElement('button');
+        addBtn.className = 'mini-btn';
+        addBtn.textContent = '+ Colocar';
+        addBtn.addEventListener('click', async (ev) => {
+          ev.stopPropagation();
+          showToast(`Descargando ${f.name} desde Drive…`);
+          try {
+            const blob = await driveSync.downloadBlob(f.id);
+            const t = controls.target;
+            const pos = new THREE.Vector3(t.x, activeGetHeight(t.x, t.z), t.z);
+            await propManager.importGLBBlob(blob, f.name, pos, { driveFileId: f.id });
+            showToast(`${f.name} estilizado en escena`);
+          } catch (err) {
+            console.error(err);
+            showToast('Error al cargar modelo desde Drive');
+          }
+        });
+        row.appendChild(addBtn);
+        driveAssetsListEl.appendChild(row);
+      }
+    }
+
+    const sceneFiles = scenes.filter((f) => /\.json$/i.test(f.name) && f.name !== 'director-memory.json');
+    driveScenesListEl.innerHTML = '';
+    if (sceneFiles.length === 0) {
+      driveScenesListEl.innerHTML = '<div class="empty-note">Sin escenas guardadas en Drive todavía.</div>';
+    } else {
+      for (const f of sceneFiles) {
+        const row = document.createElement('div');
+        row.className = 'kf-item';
+        row.innerHTML = `<span>${f.name.replace(/\.json$/i, '')}</span>`;
+        row.addEventListener('click', async () => {
+          showToast(`Cargando ${f.name}…`);
+          try {
+            const blob = await driveSync.downloadBlob(f.id);
+            const recipe = JSON.parse(await blob.text());
+            applyRecipeToStudio(recipe);
+            if (recipe.script && aiScriptEl) aiScriptEl.value = recipe.script;
+            showToast(`Escena cargada desde Drive`);
+          } catch (err) {
+            console.error(err);
+            showToast('No se pudo abrir la escena de Drive');
+          }
+        });
+        driveScenesListEl.appendChild(row);
+      }
+    }
+  } catch (err) {
+    console.error(err);
+    showToast('Error al listar archivos de Drive');
+  }
+}
+
+driveSync.onStatusChange((connected) => {
+  if (driveStatusEl) {
+    driveStatusEl.textContent = connected ? 'Conectado' : 'Desconectado';
+    driveStatusEl.classList.toggle('connected', connected);
+  }
+  if (btnDriveConnect) btnDriveConnect.textContent = connected ? 'Desconectar Drive' : '☁️ Conectar Drive';
+  if (btnDriveRefresh) btnDriveRefresh.classList.toggle('hidden', !connected);
+  if (driveLibraryEl) driveLibraryEl.classList.toggle('hidden', !connected);
+});
+
+btnDriveConnect?.addEventListener('click', async () => {
+  if (driveSync.isConnected()) {
+    driveSync.disconnect();
+    showToast('Google Drive desconectado');
+    return;
+  }
+  try {
+    const cid = inpDriveClientId?.value?.trim() || '';
+    await driveSync.connect(cid);
+    showToast('Google Drive conectado (GhibliStudio/) ☁️');
+
+    // Sincronizar memoria del director desde Drive si existe
+    try {
+      const remoteMem = await driveSync.loadJsonFileByName('scenes', 'director-memory.json');
+      if (remoteMem && (remoteMem.corrections?.length || 0) >= (directorMemory.corrections?.length || 0)) {
+        directorMemory = saveDirectorMemory(remoteMem);
+        renderDirectorMemoryUI();
+      } else if ((directorMemory.corrections?.length || 0) > 0) {
+        await driveSync.saveJsonFile('scenes', 'director-memory.json', directorMemory, { overwrite: true });
+      }
+    } catch { /* ignore */ }
+
+    await refreshDriveLibrary();
+  } catch (err) {
+    console.error(err);
+    showToast(err?.message || 'No se pudo conectar Google Drive');
+  }
+});
+
+btnDriveRefresh?.addEventListener('click', () => refreshDriveLibrary());
+
+document.getElementById('inp-drive-upload-glb')?.addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  if (!file || !driveSync.isConnected()) return;
+  showToast(`Subiendo ${file.name} a Drive…`);
+  try {
+    await driveSync.uploadBlob('assets', file.name, file, 'model/gltf-binary', { overwrite: true });
+    showToast(`${file.name} guardado en GhibliStudio/assets-3d/`);
+    await refreshDriveLibrary();
+  } catch (err) {
+    console.error(err);
+    showToast('Error al subir .glb a Drive');
+  }
+  e.target.value = '';
+});
+
 // Atajos de teclado (WASD para mover cámara libremente + L/N/P/V)
 const keys = new Set();
 window.addEventListener('keydown', (e) => {
-  if (['INPUT', 'SELECT'].includes(document.activeElement?.tagName)) return;
+  if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
   keys.add(e.code);
   if (e.code === 'KeyL' && !e.repeat) setLighting(presetIndex + 1);
   if (e.code === 'KeyN' && !e.repeat) { isSnowy = !isSnowy; updateWeatherUI(); }

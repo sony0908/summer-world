@@ -419,7 +419,11 @@ export class ScenePropManager {
   }
 
   async importGLBFile(file, worldPos) {
-    const url = URL.createObjectURL(file);
+    return this.importGLBBlob(file, file.name, worldPos);
+  }
+
+  async importGLBBlob(blob, filename, worldPos, { driveFileId = null } = {}) {
+    const url = URL.createObjectURL(blob);
     try {
       const gltf = await new Promise((resolve, reject) => {
         this.gltfLoader.load(url, resolve, undefined, reject);
@@ -471,7 +475,8 @@ export class ScenePropManager {
       const entry = {
         id,
         type: 'glb',
-        label: file.name.replace(/\.(glb|gltf)$/i, ''),
+        driveFileId,
+        label: String(filename || 'modelo.glb').replace(/\.(glb|gltf)$/i, ''),
         object: wrapper,
         updater: null,
         customMats,
@@ -482,6 +487,18 @@ export class ScenePropManager {
     } finally {
       URL.revokeObjectURL(url);
     }
+  }
+
+  getSerializedProps() {
+    return this.items.map((item) => ({
+      type: item.type,
+      label: item.label,
+      driveFileId: item.driveFileId || undefined,
+      x: Math.round(item.object.position.x * 100) / 100,
+      z: Math.round(item.object.position.z * 100) / 100,
+      rotDeg: Math.round(((THREE.MathUtils.radToDeg(item.object.rotation.y) % 360) + 360) % 360),
+      scale: Math.round(item.object.scale.x * 100) / 100,
+    }));
   }
 
   pickItemFromObject(obj) {

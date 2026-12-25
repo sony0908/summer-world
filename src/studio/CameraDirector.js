@@ -16,8 +16,14 @@ export class CameraDirector {
     this.isPlaying = false;
     this.playTime = 0;
     this.segmentDuration = 4.0; // segundos entre cada keyframe
-    this.autoMotion = 'none'; // 'none' | 'orbit' | 'dolly' | 'aerial'
+    this.autoMotion = 'none'; // 'none' | 'orbit' | 'dolly' | 'push' | 'crane' | 'pan' | 'aerial'
+    this.motionDir = 1; // 1 = derecha / acercar / subir, -1 = izquierda / alejar / bajar
+    this.motionSpeed = 1.0; // 0.2x .. 3.0x
+    this.handheldAmount = 0.0; // 0 .. 1
     this.autoAngle = 0;
+    this._handheldTime = 0;
+    this._lastBreathX = 0;
+    this._lastBreathY = 0;
 
     this.isRecording = false;
     this.recordStartMs = 0;
@@ -40,6 +46,9 @@ export class CameraDirector {
       isPlaying: this.isPlaying,
       isRecording: this.isRecording,
       autoMotion: this.autoMotion,
+      motionDir: this.motionDir,
+      motionSpeed: this.motionSpeed,
+      handheldAmount: this.handheldAmount,
     });
   }
 
@@ -97,6 +106,25 @@ export class CameraDirector {
         this.camera.position.x - this.controls.target.x,
         this.camera.position.z - this.controls.target.z
       );
+    }
+    this._emit();
+  }
+
+  setMotionDirection(dir) {
+    this.motionDir = Number(dir) < 0 ? -1 : 1;
+    this._emit();
+  }
+
+  setMotionSpeed(speed) {
+    this.motionSpeed = Math.max(0.2, Math.min(3.0, Number(speed) || 1.0));
+    this._emit();
+  }
+
+  setHandheldAmount(amount) {
+    this.handheldAmount = Math.max(0, Math.min(1, Number(amount) || 0));
+    if (this.handheldAmount === 0) {
+      this._lastBreathX = 0;
+      this._lastBreathY = 0;
     }
     this._emit();
   }
@@ -187,25 +215,85 @@ export class CameraDirector {
       const dx = this.camera.position.x - tgt.x;
       const dz = this.camera.position.z - tgt.z;
       const radius = Math.max(4.0, Math.hypot(dx, dz));
+      const dir = this.motionDir;
+      const spd = this.motionSpeed;
 
       if (this.autoMotion === 'orbit') {
-        this.autoAngle += dt * 0.22;
+        this.autoAngle += dt * 0.22 * spd * dir;
         this.camera.position.x = tgt.x + Math.sin(this.autoAngle) * radius;
         this.camera.position.z = tgt.z + Math.cos(this.autoAngle) * radius;
       } else if (this.autoMotion === 'dolly') {
-        // Travelling lateral suave en arco
-        const forward = new THREE.Vector3().subVectors(tgt, this.camera.position).setY(0).normalize();
-        const right = new THREE.Vector3(-forward.z, 0, forward.x);
-        this.camera.position.addScaledVector(right, dt * 2.4);
-        this.controls.target.addScaledVector(right, dt * 2.4);
+        // Travelling lateral (Izquierda = -1, Derecha = +1)
+        const forward = new THREE.Vector3().subVectors(tgt, this.camera.position).setY(0);
+        if (forward.lengthSq() > 0.0001) {
+          forward.normalize();
+          const right = new THREE.Vector3(-forward.z, 0, forward.x);
+          const step = dt * 2.6 * spd * dir;
+          this.camera.position.addScaledVector(right, step);
+          this.controls.target.addScaledVector(right, step);
+        }
+      } else if (this.autoMotion === 'push') {
+        // Dolly In / Out (Acercar = +1, Alejar = -1)
+        const toTarget = new THREE.Vector3().subVectors(tgt, this.camera.position);
+        const dist = toTarget.length();
+        if (dist > 0.001) {
+          toTarget.divideScalar(dist);
+          const step = dt * 2.8 * spd * dir;
+          if (dir > 0 && dist - step < 2.8) {
+            // Al llegar cerca del sujeto, avanza suavemente cámara y objetivo juntos
+            this.camera.position.addScaledVector(toTarget, step);
+            this.controls.target.addScaledVector(toTarget, step);
+          } else {
+            this.camera.position.addScaledVector(toTarget, step);
+          }
+        }
+      } else if (this.autoMotion === 'crane') {
+        // Grúa vertical (Subir = +1, Bajar = -1)
+        const stepY = dt * 1.9 * spd * dir;
+        const nextY = this.camera.position.y + stepY;
+        if (nextY > 1.2 || dir > 0) {
+          this.camera.position.y = nextY;
+          this.controls.target.y += stepY * 0.65;
+        }
+      } else if (this.autoMotion === 'pan') {
+        // Paneo en trípode (cámara fija, rota la mirada a Izquierda / Derecha)
+        const offset = new THREE.Vector3().subVectors(tgt, this.camera.position);
+        const angle = -dt * 0.24 * spd * dir;
+        const cosA = Math.cos(angle);
+        const sinA = Math.sin(angle);
+        const nx = offset.x * cosA + offset.z * sinA;
+        const nz = -offset.x * sinA + offset.z * cosA;
+        tgt.set(this.camera.position.x + nx, tgt.y, this.camera.position.z + nz);
       } else if (this.autoMotion === 'aerial') {
-        this.autoAngle += dt * 0.14;
+        this.autoAngle += dt * 0.14 * spd * dir;
         const aerialR = Math.max(18.0, radius);
         this.camera.position.x = tgt.x + Math.sin(this.autoAngle) * aerialR;
         this.camera.position.z = tgt.z + Math.cos(this.autoAngle) * aerialR;
         this.camera.position.y = THREE.MathUtils.lerp(this.camera.position.y, tgt.y + 18.0, Math.min(1, dt * 1.4));
       }
       this.controls.update();
+    }
+
+    // Respiración orgánica opcional (cámara en mano sin deriva acumulada)
+    if (this.handheldAmount > 0.001) {
+      this._handheldTime += dt;
+      const amp = this.handheldAmount * 0.16;
+      const bx = (Math.sin(this._handheldTime * 1.35) * 0.65 + Math.sin(this._handheldTime * 2.9) * 0.35) * amp;
+      const by = (Math.cos(this._handheldTime * 1.05) * 0.70 + Math.sin(this._handheldTime * 2.3) * 0.30) * amp * 0.85;
+      const dBx = bx - this._lastBreathX;
+      const dBy = by - this._lastBreathY;
+      this._lastBreathX = bx;
+      this._lastBreathY = by;
+
+      const forward = new THREE.Vector3().subVectors(this.controls.target, this.camera.position).setY(0);
+      if (forward.lengthSq() > 0.0001) {
+        forward.normalize();
+        const right = new THREE.Vector3(-forward.z, 0, forward.x);
+        this.camera.position.addScaledVector(right, dBx);
+        this.camera.position.y += dBy;
+        this.controls.target.addScaledVector(right, dBx * 0.45);
+        this.controls.target.y += dBy * 0.45;
+      }
     }
   }
 

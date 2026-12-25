@@ -306,10 +306,38 @@ slFov.addEventListener('input', (e) => {
   valFov.textContent = `${camera.fov}°`;
 });
 
+const motionSubpanel = document.getElementById('motion-subpanel');
+const btnDirNeg = document.getElementById('btn-dir-neg');
+const btnDirPos = document.getElementById('btn-dir-pos');
+const slMotionSpeed = document.getElementById('sl-motion-speed');
+const valMotionSpeed = document.getElementById('val-motion-speed');
+const slHandheld = document.getElementById('sl-handheld');
+const valHandheld = document.getElementById('val-handheld');
+
+if (motionSubpanel) motionSubpanel.classList.add('dimmed');
+
 document.querySelectorAll('.motion-pill').forEach((btn) => {
   btn.addEventListener('click', () => {
     director.setAutoMotion(btn.dataset.motion);
   });
+});
+
+document.querySelectorAll('.dir-pill').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    director.setMotionDirection(Number(btn.dataset.dir));
+  });
+});
+
+slMotionSpeed.addEventListener('input', (e) => {
+  const v = Number(e.target.value);
+  director.setMotionSpeed(v);
+  valMotionSpeed.textContent = `${v.toFixed(1)}×`;
+});
+
+slHandheld.addEventListener('input', (e) => {
+  const v = Number(e.target.value);
+  director.setHandheldAmount(v);
+  valHandheld.textContent = `${Math.round(v * 100)}%`;
 });
 
 // Keyframes de cámara
@@ -320,10 +348,28 @@ const btnRec = document.getElementById('btn-rec');
 const recLabel = document.getElementById('rec-label');
 const recTimer = document.getElementById('rec-timer');
 
-director.onStateChange(({ keyframes, isPlaying, isRecording, autoMotion }) => {
+director.onStateChange(({ keyframes, isPlaying, isRecording, autoMotion, motionDir }) => {
   document.querySelectorAll('.motion-pill').forEach((b) => {
     b.classList.toggle('active', b.dataset.motion === autoMotion);
   });
+  document.querySelectorAll('.dir-pill').forEach((b) => {
+    b.classList.toggle('active', Number(b.dataset.dir) === motionDir);
+  });
+  if (motionSubpanel) {
+    motionSubpanel.classList.toggle('dimmed', autoMotion === 'none');
+  }
+  if (btnDirNeg && btnDirPos) {
+    if (autoMotion === 'push') {
+      btnDirNeg.textContent = '◀ Alejar';
+      btnDirPos.textContent = 'Acercar ▶';
+    } else if (autoMotion === 'crane') {
+      btnDirNeg.textContent = '▼ Bajar';
+      btnDirPos.textContent = 'Subir ▲';
+    } else {
+      btnDirNeg.textContent = '◀ Izquierda';
+      btnDirPos.textContent = 'Derecha ▶';
+    }
+  }
   btnPlayKf.textContent = isPlaying ? '⏹ Detener' : '▶ Reproducir';
   btnPlayKf.classList.toggle('active', isPlaying);
 

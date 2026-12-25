@@ -84,10 +84,29 @@
         <label>Movimiento automático</label>
         <div class="pill-row">
           <button type="button" class="motion-pill active" data-motion="none">Fija</button>
-          <button type="button" class="motion-pill" data-motion="orbit">Órbita</button>
           <button type="button" class="motion-pill" data-motion="dolly">Travelling</button>
+          <button type="button" class="motion-pill" data-motion="orbit">Órbita</button>
+          <button type="button" class="motion-pill" data-motion="push">Acercar</button>
+          <button type="button" class="motion-pill" data-motion="crane">Grúa</button>
+          <button type="button" class="motion-pill" data-motion="pan">Paneo</button>
           <button type="button" class="motion-pill" data-motion="aerial">Aéreo</button>
         </div>
+        <div id="motion-subpanel" class="motion-subpanel">
+          <div class="pill-row">
+            <button type="button" id="btn-dir-neg" class="dir-pill" data-dir="-1">◀ Izquierda</button>
+            <button type="button" id="btn-dir-pos" class="dir-pill active" data-dir="1">Derecha ▶</button>
+          </div>
+          <div class="ctrl-head">
+            <span>Velocidad</span>
+            <strong id="val-motion-speed">1.0×</strong>
+          </div>
+          <input id="sl-motion-speed" type="range" min="0.2" max="3.0" step="0.1" value="1.0" />
+        </div>
+        <div class="ctrl-head" style="margin-top:2px;">
+          <span>Cámara en mano</span>
+          <strong id="val-handheld">0%</strong>
+        </div>
+        <input id="sl-handheld" type="range" min="0" max="1" step="0.05" value="0" />
       </div>
 
       <div class="ctrl-group">

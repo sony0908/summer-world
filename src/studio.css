@@ -220,7 +220,7 @@ html, body, #stage {
   flex-wrap: wrap;
   gap: 5px;
 }
-.opt-pill, .motion-pill, .light-pill, .clim-pill {
+.opt-pill, .motion-pill, .dir-pill, .light-pill, .clim-pill {
   flex: 1 1 auto;
   border: 1px solid rgba(146, 132, 110, 0.34);
   border-radius: 7px;
@@ -231,10 +231,23 @@ html, body, #stage {
   padding: 5px 7px;
   cursor: pointer;
 }
-.opt-pill.active, .motion-pill.active, .light-pill.active, .clim-pill.active {
+.opt-pill.active, .motion-pill.active, .dir-pill.active, .light-pill.active, .clim-pill.active {
   background: #2f7d5b;
   border-color: #2f7d5b;
   color: #fffaf0;
+}
+.motion-subpanel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+  padding: 8px;
+  border-radius: 9px;
+  background: rgba(235, 226, 206, 0.52);
+  border: 1px solid rgba(154, 140, 118, 0.24);
+}
+.motion-subpanel.dimmed {
+  opacity: 0.48;
 }
 
 .btn-row {

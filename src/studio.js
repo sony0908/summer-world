@@ -18,6 +18,7 @@ import { CameraDirector } from './studio/CameraDirector.js';
 import { ScenePropManager, STUDIO_ASSET_CATALOG } from './studio/ScenePropManager.js';
 import { AssetPreviewer } from './studio/AssetPreviewer.js';
 import { GoogleDriveSync } from './studio/GoogleDriveSync.js';
+import { StoryboardPlayer } from './studio/StoryboardPlayer.js';
 import {
   serializeSceneState,
   applySceneRecipe,
@@ -854,7 +855,9 @@ async function applyRecipeToStudio(recipe) {
     loadLocation: async (loc) => {
       const selLoc = document.getElementById('sel-location');
       if (selLoc) selLoc.value = loc;
-      await loadLocation(loc);
+      if (loc !== activeLocation) {
+        await loadLocation(loc);
+      }
     },
     setLighting,
     setAtmosphere: ({ weather, fog, wind, isSnowy: snowy }) => {
@@ -893,17 +896,127 @@ async function applyRecipeToStudio(recipe) {
   valHandheld.textContent = `${Math.round(director.handheldAmount * 100)}%`;
 }
 
+// =========================================================================
+// REPRODUCTOR SECUENCIAL MULTI-TOMA Y TIMELINE HORIZONTAL (FASE 2)
+// =========================================================================
+const timelineDock = document.getElementById('timeline-dock');
+const tlStripEl = document.getElementById('tl-strip');
+const tlTimeEl = document.getElementById('tl-time');
+const btnTlPlay = document.getElementById('btn-tl-play');
+const btnTlStop = document.getElementById('btn-tl-stop');
+const btnTlPrev = document.getElementById('btn-tl-prev');
+const btnTlNext = document.getElementById('btn-tl-next');
+const selTlTrans = document.getElementById('sel-tl-trans');
+const btnTlSaveShot = document.getElementById('btn-tl-save-shot');
+const btnAiPlayShort = document.getElementById('btn-ai-play-short');
+const liveCaptionEl = document.getElementById('live-caption');
+
+const storyboardPlayer = new StoryboardPlayer({
+  onLoadShot: async (shot, idx) => {
+    activeShotIndex = idx;
+    await applyRecipeToStudio(shot);
+    lastAISnapshot = getCurrentSceneSnapshot();
+    if (selTlTrans) selTlTrans.value = shot.transition || 'cut';
+    renderStoryboardShotsUI();
+  },
+  getCanvas: () => renderer.domElement,
+  overlayEl: document.getElementById('transition-overlay'),
+  dissolveImgEl: document.getElementById('dissolve-overlay'),
+});
+
+let tlCardProgEls = [];
+
+function renderTimelineDockUI() {
+  const shots = activeStoryboard?.shots || [];
+  const has = shots.length > 0;
+  if (timelineDock) timelineDock.classList.toggle('hidden', !has || director.isRecording);
+  if (transportBar) transportBar.classList.toggle('hidden', has || director.isRecording);
+  if (!has) {
+    if (liveCaptionEl) liveCaptionEl.classList.add('hidden');
+    return;
+  }
+
+  if (tlStripEl) {
+    tlStripEl.innerHTML = '';
+    tlCardProgEls = [];
+    shots.forEach((s, i) => {
+      const card = document.createElement('div');
+      card.className = 'tl-card' + (i === activeShotIndex ? ' active' : '');
+      const trTag = s.transition === 'fade_black' ? 'fade' : s.transition === 'dissolve' ? 'diss' : 'cut';
+      card.innerHTML = `
+        <div class="tl-card-top"><span>Toma #${i + 1}</span><span>${Number(s.durationSec || 5).toFixed(0)}s · ${trTag}</span></div>
+        <div class="tl-card-txt">${(s.narration || s.location || '').replace(/</g, '&lt;')}</div>
+        <div class="tl-card-prog"></div>
+      `;
+      card.addEventListener('click', () => storyboardPlayer.goToShot(i, { transition: 'cut', keepPlaying: false }));
+      tlStripEl.appendChild(card);
+      tlCardProgEls.push(card.querySelector('.tl-card-prog'));
+    });
+  }
+}
+
+storyboardPlayer.onStateChange(({ shots, currentIndex, currentShot, isPlaying, shotElapsed, shotDuration, totalElapsed, totalDuration }) => {
+  if (btnTlPlay) btnTlPlay.textContent = isPlaying ? '⏸ Pausa' : '▶ Play Corto';
+  if (btnAiPlayShort) btnAiPlayShort.textContent = isPlaying ? '⏸ Pausar corto' : '▶ Ver corto completo';
+  if (tlTimeEl) tlTimeEl.textContent = `${totalElapsed.toFixed(1)}s / ${totalDuration.toFixed(1)}s`;
+
+  if (liveCaptionEl) {
+    const txt = currentShot?.narration || '';
+    liveCaptionEl.textContent = txt;
+    liveCaptionEl.classList.toggle('hidden', !txt || shots.length === 0);
+  }
+
+  // Sincronizar pausa de cámara con pausa del reproductor
+  if (shots.length > 0) {
+    director.isPaused = !isPlaying && director.autoMotion !== 'none' ? director.isPaused : false;
+  }
+
+  // Actualizar barras de progreso en las tarjetas del Timeline
+  tlCardProgEls.forEach((el, i) => {
+    if (!el) return;
+    if (i < currentIndex) el.style.width = '100%';
+    else if (i > currentIndex) el.style.width = '0%';
+    else el.style.width = `${Math.min(100, (shotElapsed / Math.max(0.1, shotDuration)) * 100).toFixed(1)}%`;
+  });
+});
+
+btnTlPlay?.addEventListener('click', () => storyboardPlayer.togglePlay());
+btnTlStop?.addEventListener('click', () => storyboardPlayer.stop());
+btnTlPrev?.addEventListener('click', () => storyboardPlayer.prevShot());
+btnTlNext?.addEventListener('click', () => storyboardPlayer.nextShot());
+btnAiPlayShort?.addEventListener('click', async () => {
+  if (!storyboardPlayer.hasShots()) return;
+  if (window.innerWidth <= 900) {
+    drawer.classList.remove('open');
+    toggleDrawerBtn.classList.remove('active');
+  }
+  await storyboardPlayer.togglePlay();
+});
+selTlTrans?.addEventListener('change', (e) => {
+  if (activeStoryboard?.shots?.[activeShotIndex]) {
+    activeStoryboard.shots[activeShotIndex].transition = e.target.value;
+    renderStoryboardShotsUI();
+  }
+});
+btnTlSaveShot?.addEventListener('click', () => {
+  if (!activeStoryboard?.shots?.[activeShotIndex]) return;
+  const snap = getCurrentSceneSnapshot();
+  activeStoryboard.shots[activeShotIndex] = {
+    ...activeStoryboard.shots[activeShotIndex],
+    location: snap.location,
+    atmosphere: snap.atmosphere,
+    camera: snap.camera,
+    props: snap.props,
+  };
+  showToast(`Toma #${activeShotIndex + 1} actualizada 💾`);
+});
+
 async function loadStoryboardShot(idx) {
-  if (!activeStoryboard || !Array.isArray(activeStoryboard.shots)) return;
-  const shot = activeStoryboard.shots[idx];
-  if (!shot) return;
-  activeShotIndex = idx;
-  await applyRecipeToStudio(shot);
-  lastAISnapshot = getCurrentSceneSnapshot();
-  renderStoryboardShotsUI();
+  await storyboardPlayer.goToShot(idx, { transition: 'cut', keepPlaying: false });
 }
 
 function renderStoryboardShotsUI() {
+  renderTimelineDockUI();
   if (!aiShotsBox || !aiShotsListEl) return;
   const shots = activeStoryboard?.shots || [];
   if (shots.length === 0) {
@@ -1008,18 +1121,27 @@ btnAiScript?.addEventListener('click', async () => {
   btnAiScript.textContent = '⏳ Redactando guion…';
   try {
     let result = null;
+    let apiErr = '';
     try {
       const res = await fetch('/api/generate-script', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ idea, genre, durationSec }),
       });
-      if (res.ok) result = await res.json();
-    } catch { /* fallback local */ }
+      const payload = await res.json().catch(() => ({}));
+      if (res.ok && payload.scriptText) {
+        result = payload;
+      } else {
+        apiErr = payload?.error || `HTTP ${res.status}`;
+        console.warn('generate-script API:', apiErr);
+      }
+    } catch (err) {
+      apiErr = err?.message || 'Sin conexión a /api/generate-script';
+    }
 
     if (!result || !result.scriptText) {
       result = generateLocalScriptFromIdea(idea, genre, durationSec);
-      showToast('Guion borrador listo (modo local)');
+      showToast(apiErr ? `Modo local (${apiErr.slice(0, 60)})` : 'Guion borrador listo (modo local)');
     } else {
       showToast('Guion redactado con Gemini ✨ (puedes editarlo)');
     }
@@ -1043,6 +1165,7 @@ btnAiGenerate?.addEventListener('click', async () => {
   btnAiGenerate.textContent = '⏳ Dirigiendo storyboard…';
   try {
     let storyboard = null;
+    let apiErr = '';
     try {
       const res = await fetch('/api/direct-storyboard', {
         method: 'POST',
@@ -1056,22 +1179,27 @@ btnAiGenerate?.addEventListener('click', async () => {
           memoryContext: buildMemoryPromptContext(directorMemory, genre),
         }),
       });
-      if (res.ok) {
-        const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.storyboard) {
         storyboard = data.storyboard;
+      } else {
+        apiErr = data?.error || `HTTP ${res.status}`;
+        console.warn('direct-storyboard API:', apiErr);
       }
-    } catch { /* fallback local */ }
+    } catch (err) {
+      apiErr = err?.message || 'Sin conexión a /api/direct-storyboard';
+    }
 
     if (!storyboard || !Array.isArray(storyboard.shots) || storyboard.shots.length === 0) {
       storyboard = generateLocalStoryboardFromScript(script, genre, directorMemory);
-      showToast(`Storyboard creado (${storyboard.shots.length} tomas, modo local)`);
+      showToast(apiErr ? `Storyboard local (${apiErr.slice(0, 50)})` : `Storyboard creado (${storyboard.shots.length} tomas, modo local)`);
     } else {
       showToast(`Storyboard Gemini listo (${storyboard.shots.length} tomas 9:16) ✨`);
     }
 
     activeStoryboard = storyboard;
     activeShotIndex = 0;
-    await loadStoryboardShot(0);
+    await storyboardPlayer.setStoryboard(storyboard, { autoStartShot: 0 });
     renderMissingAssets(storyboard.missingAssets);
 
     // Registrar activos faltantes automáticamente en wishlist (local + Drive)
@@ -1200,10 +1328,11 @@ async function openProjectData(data) {
     if (data.genre && aiGenreEl) aiGenreEl.value = data.genre;
     if (data.script && aiScriptEl) aiScriptEl.value = data.script;
     renderDirectorMemoryUI();
-    await loadStoryboardShot(0);
+    await storyboardPlayer.setStoryboard(data, { autoStartShot: 0 });
     renderMissingAssets(data.missingAssets || []);
   } else {
     activeStoryboard = null;
+    await storyboardPlayer.setStoryboard(null);
     renderStoryboardShotsUI();
     await applyRecipeToStudio(data);
     if (data?.script && aiScriptEl) aiScriptEl.value = data.script;
@@ -1384,7 +1513,8 @@ window.addEventListener('keydown', (e) => {
   keys.add(e.code);
   if (e.code === 'Space' && !e.repeat) {
     e.preventDefault();
-    btnTrPause?.click();
+    if (storyboardPlayer.hasShots()) storyboardPlayer.togglePlay();
+    else btnTrPause?.click();
   }
   if (e.code === 'KeyL' && !e.repeat) setLighting(presetIndex + 1);
   if (e.code === 'KeyN' && !e.repeat) { isSnowy = !isSnowy; updateWeatherUI(); }
@@ -1438,6 +1568,7 @@ function animate() {
     }
   }
 
+  storyboardPlayer.update(dt);
   director.update(dt);
   controls.update();
 

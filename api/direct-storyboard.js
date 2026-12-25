@@ -5,13 +5,61 @@
  * incluyendo detección de recursos 3D faltantes clasificados por complejidad.
  */
 
+function parseGeminiJson(rawText) {
+  const cleaned = String(rawText || '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  const slice = start >= 0 && end > start ? cleaned.slice(start, end + 1) : cleaned;
+  return JSON.parse(slice);
+}
+
+async function callGeminiWithFallback(apiKey, prompt, { temperature = 0.65 } = {}) {
+  const preferred = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+  const candidates = Array.from(new Set([preferred, 'gemini-2.5-flash', 'gemini-2.0-flash']));
+  let lastError = 'Error desconocido al llamar a Gemini';
+
+  for (const model of candidates) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature,
+          responseMimeType: 'application/json',
+        },
+      }),
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      if (raw) return { raw, model };
+      lastError = `Modelo ${model} devolvió respuesta vacía`;
+      continue;
+    }
+
+    const errTxt = await res.text().catch(() => '');
+    lastError = `${model} (${res.status}): ${errTxt.slice(0, 180)}`;
+    if (res.status !== 404 && res.status !== 400) {
+      break;
+    }
+  }
+  throw new Error(lastError);
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
     return;
   }
 
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) {
     res.status(501).json({ fallback: true, error: 'GEMINI_API_KEY no configurada en Vercel.' });
     return;
@@ -31,7 +79,6 @@ export default async function handler(req, res) {
       return;
     }
 
-    const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
     const catalogList = catalog.map((c) => `${c.id} (${c.label})`).join(', ');
     const driveList = driveAssets.length > 0 ? driveAssets.join(', ') : 'ninguno aún';
 
@@ -70,10 +117,10 @@ MOVIMIENTOS DE CÁMARA ("autoMotion"):
 - "handheldAmount": 0.0 a 1.0
 
 REGLAS CINEMATOGRÁFICAS:
-1. Crea una toma ("shot") por cada bloque del guion (entre 4 y 10 tomas máximo).
+1. Crea una toma ("shot") por cada bloque del guion (entre 4 y 9 tomas máximo).
 2. Varía ángulos, distancias y movimientos entre tomas consecutivas (plano general aéreo -> travelling lateral -> plano cercano -> grúa/contrapicado) para que el corto sea dinámico en 9:16.
 3. Mantén coherencia de props dentro de un mismo escenario (y coloca el sujeto principal cerca de camera.target para que SIEMPRE sea visible en encuadre vertical 9:16).
-4. Si el guion requiere objetos o personajes que NO están en el catálogo, NO inventes ids falsos en "props"; repórtalos en "missingAssets" indicando "complexity": "simple" (si se puede armar con formas geométricas simples) o "complex" (si requiere un .glb detallado / personaje animado) y en qué "shotIndex" se necesita.
+4. Si el guion requiere objetos o personajes que NO están en el catálogo, NO inventes ids falsos en "props"; repórtalos en "missingAssets" indicando "complexity": "simple" o "complex" y en qué "shotIndex" se necesita.
 ${memoryContext ? `\nPREFERENCIAS APRENDIDAS DEL DIRECTOR PARA ESTE GÉNERO (${genre}):\n${memoryContext}\n` : ''}
 
 Devuelve ÚNICAMENTE JSON válido con esta estructura:
@@ -118,7 +165,7 @@ Devuelve ÚNICAMENTE JSON válido con esta estructura:
       "name": "Nombre del activo faltante",
       "complexity": "complex",
       "shotIndex": 2,
-      "suggestion": "Descripción visual y cómo crearlo (ej. Mixamo / TRELLIS 2 / procedural)"
+      "suggestion": "Descripción visual y cómo crearlo"
     }
   ]
 }
@@ -126,32 +173,13 @@ Devuelve ÚNICAMENTE JSON válido con esta estructura:
 GUION APROBADO:
 ${script}`;
 
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const geminiRes = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.65,
-          responseMimeType: 'application/json',
-        },
-      }),
-    });
-
-    if (!geminiRes.ok) {
-      const errTxt = await geminiRes.text().catch(() => '');
-      res.status(502).json({ error: `Gemini error (${geminiRes.status}): ${errTxt.slice(0, 200)}` });
-      return;
-    }
-
-    const data = await geminiRes.json();
-    const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    const storyboard = JSON.parse(raw);
+    const { raw, model } = await callGeminiWithFallback(apiKey, prompt, { temperature: 0.65 });
+    const storyboard = parseGeminiJson(raw);
     storyboard.version = 2;
     storyboard.genre = genre;
     storyboard.aspect = '9:16';
     storyboard.script = script;
+    storyboard.model = model;
     storyboard.source = 'gemini';
     if (Array.isArray(storyboard.shots)) {
       storyboard.shots = storyboard.shots.map((s, i) => ({
@@ -163,6 +191,6 @@ ${script}`;
 
     res.status(200).json({ storyboard });
   } catch (err) {
-    res.status(500).json({ error: err?.message || 'Error al dirigir el storyboard.' });
+    res.status(502).json({ error: err?.message || 'Error al dirigir el storyboard.' });
   }
 }

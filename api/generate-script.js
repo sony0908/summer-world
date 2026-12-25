@@ -12,13 +12,61 @@ const GENRE_PROMPTS = {
   infantil_ghibli: 'Serie animada infantil estilo Studio Ghibli: tono cálido, poético, mágico y tierno, fácil de entender y visualmente evocador.',
 };
 
+function parseGeminiJson(rawText) {
+  const cleaned = String(rawText || '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  const slice = start >= 0 && end > start ? cleaned.slice(start, end + 1) : cleaned;
+  return JSON.parse(slice);
+}
+
+async function callGeminiWithFallback(apiKey, prompt, { temperature = 0.75 } = {}) {
+  const preferred = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+  const candidates = Array.from(new Set([preferred, 'gemini-2.5-flash', 'gemini-2.0-flash']));
+  let lastError = 'Error desconocido al llamar a Gemini';
+
+  for (const model of candidates) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature,
+          responseMimeType: 'application/json',
+        },
+      }),
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      if (raw) return { raw, model };
+      lastError = `Modelo ${model} devolvió respuesta vacía`;
+      continue;
+    }
+
+    const errTxt = await res.text().catch(() => '');
+    lastError = `${model} (${res.status}): ${errTxt.slice(0, 180)}`;
+    if (res.status !== 404 && res.status !== 400) {
+      break;
+    }
+  }
+  throw new Error(lastError);
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
     return;
   }
 
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) {
     res.status(501).json({ fallback: true, error: 'GEMINI_API_KEY no configurada en Vercel.' });
     return;
@@ -37,18 +85,17 @@ export default async function handler(req, res) {
 
     const numShots = durationSec <= 30 ? 5 : durationSec >= 60 ? 9 : 7;
     const genreDesc = GENRE_PROMPTS[genre] || GENRE_PROMPTS.ciencia_datos;
-    const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
 
     const prompt = `Eres un guionista experto en cortos verticales cinematográficos (9:16) con estética Studio Ghibli.
-Convierte la siguiente IDEA en un guion narrativo en español dividido exactamente en ${numShots} tomas para un video de ~${durationSec} segundos.
+Convierte la siguiente IDEA en un guion narrativo ORIGINAL y ESPECÍFICO en español dividido exactamente en ${numShots} tomas para un video de ~${durationSec} segundos.
 
 GÉNERO Y TONO:
 ${genreDesc}
 
 REGLAS:
 1. Cada toma debe durar entre 4 y 7 segundos (aprox. 10 a 18 palabras por toma).
-2. La Toma 1 DEBE tener un gancho fuerte que atrape atención en 3 segundos.
-3. Escribe textos visuales que sugieran escenas 3D concretas (paisajes, casas, dioramas, noche, lluvia, bosque, faroles, etc.).
+2. La Toma 1 DEBE tener un gancho fuerte específico sobre la idea que atrape atención en 3 segundos.
+3. No uses frases genéricas ni clichés repetitivos; cuenta hechos reales o historia concreta basada en la idea.
 4. Devuelve ÚNICAMENTE JSON válido con esta estructura:
 {
   "title": "Título breve del corto",
@@ -60,29 +107,13 @@ REGLAS:
 IDEA DEL USUARIO:
 ${idea}`;
 
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const geminiRes = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.75,
-          responseMimeType: 'application/json',
-        },
-      }),
-    });
-
-    if (!geminiRes.ok) {
-      const errTxt = await geminiRes.text().catch(() => '');
-      res.status(502).json({ error: `Gemini error (${geminiRes.status}): ${errTxt.slice(0, 200)}` });
-      return;
+    const { raw, model } = await callGeminiWithFallback(apiKey, prompt, { temperature: 0.8 });
+    const parsed = parseGeminiJson(raw);
+    const blocks = Array.isArray(parsed.blocks) ? parsed.blocks : [];
+    if (blocks.length === 0) {
+      throw new Error('Gemini no devolvió bloques de guion.');
     }
 
-    const data = await geminiRes.json();
-    const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    const parsed = JSON.parse(raw);
-    const blocks = Array.isArray(parsed.blocks) ? parsed.blocks : [];
     const scriptText = blocks
       .map((b, i) => `[Toma ${b.shot || i + 1} · ${b.durationSec || 5}s] ${String(b.narration || '').trim()}`)
       .join('\n\n');
@@ -93,9 +124,10 @@ ${idea}`;
       durationSec,
       blocks,
       scriptText,
+      model,
       source: 'gemini',
     });
   } catch (err) {
-    res.status(500).json({ error: err?.message || 'Error al generar el guion narrativo.' });
+    res.status(502).json({ error: err?.message || 'Error al generar el guion narrativo.' });
   }
 }

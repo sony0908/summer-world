@@ -251,11 +251,12 @@
         <textarea id="ai-script" class="studio-textarea" rows="4" placeholder="Aquí aparece el guion en bloques para que lo edites (o pega tu propio guion directo)..."></textarea>
         <button id="btn-ai-generate" class="action-btn primary" type="button">🎬 2. Crear Storyboard (9:16)</button>
 
-        <div id="ai-shots-box" class="hidden" style="display:flex;flex-direction:column;gap:4px;margin-top:4px;">
+        <div id="ai-shots-box" class="hidden" style="display:flex;flex-direction:column;gap:5px;margin-top:4px;">
           <div class="ctrl-head">
             <span>Tomas del corto (<span id="ai-shots-count">0</span>)</span>
             <span id="ai-shot-badge" class="status-badge">9:16</span>
           </div>
+          <button id="btn-ai-play-short" class="action-btn primary" type="button">▶ Ver corto completo</button>
           <div id="ai-shots-list" class="kf-list"></div>
           <div id="ai-shot-narration" class="narration-preview"></div>
         </div>
@@ -335,7 +336,12 @@
     </section>
   </aside>
 
-  <!-- Barra flotante de transporte de cámara (se oculta al grabar video) -->
+  <!-- Overlays de transición y subtítulo en vivo -->
+  <img id="dissolve-overlay" alt="" />
+  <div id="transition-overlay"></div>
+  <div id="live-caption" class="hidden"></div>
+
+  <!-- Barra flotante de transporte de cámara (cuando no hay Storyboard Timeline activo) -->
   <div id="transport-bar" aria-label="Controles de reproducción de cámara">
     <button id="btn-tr-start" class="tr-btn" type="button" title="Volver al inicio de la toma">⏮</button>
     <button id="btn-tr-back" class="tr-btn" type="button" title="Retroceder cámara (-2s)">⏪</button>
@@ -343,6 +349,28 @@
     <button id="btn-tr-stop" class="tr-btn" type="button" title="Detener y volver al inicio">⏹</button>
     <button id="btn-tr-fwd" class="tr-btn" type="button" title="Adelantar cámara (+2s)">⏩</button>
     <span id="tr-status" class="tr-status">Fija</span>
+  </div>
+
+  <!-- Timeline horizontal multi-toma (aparece automáticamente al crear/cargar Storyboard) -->
+  <div id="timeline-dock" class="hidden" aria-label="Línea de tiempo multi-toma">
+    <div class="tl-head">
+      <div class="tl-controls">
+        <button id="btn-tl-prev" class="tl-btn" type="button" title="Toma anterior">⏮</button>
+        <button id="btn-tl-play" class="tl-btn primary" type="button">▶ Play Corto</button>
+        <button id="btn-tl-stop" class="tl-btn" type="button" title="Detener y volver a Toma 1">⏹</button>
+        <button id="btn-tl-next" class="tl-btn" type="button" title="Siguiente toma">⏭</button>
+      </div>
+      <div class="tl-controls">
+        <select id="sel-tl-trans" class="tl-select" title="Transición de entrada de esta toma">
+          <option value="cut">Corte (Cut)</option>
+          <option value="dissolve">Disolvencia</option>
+          <option value="fade_black">Fundido negro</option>
+        </select>
+        <button id="btn-tl-save-shot" class="tl-btn" type="button" title="Guardar tus cambios en esta toma">💾 Guardar toma</button>
+        <span id="tl-time" class="tl-time">0.0s / 0.0s</span>
+      </div>
+    </div>
+    <div id="tl-strip" class="tl-strip"></div>
   </div>
 
   <div id="studio-toast"></div>

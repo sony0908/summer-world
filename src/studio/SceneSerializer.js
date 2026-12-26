@@ -109,6 +109,12 @@ const ASSET_ID_ALIASES = {
   wooden_bench: 'bench',
   bird: 'birds',
   pajaros: 'birds',
+  character: 'char_summer',
+  personaje: 'char_summer',
+  boy: 'char_summer',
+  traveler: 'char_summer',
+  viajero: 'char_summer',
+  protagonist: 'char_summer',
 };
 
 function resolveAssetId(rawType) {
@@ -116,6 +122,7 @@ function resolveAssetId(rawType) {
   const key = String(rawType).trim().toLowerCase();
   if (STUDIO_ASSET_CATALOG.some((a) => a.id === key)) return key;
   if (ASSET_ID_ALIASES[key]) return ASSET_ID_ALIASES[key];
+  if (key.includes('char') || key.includes('personaj') || key.includes('boy') || key.includes('viajer')) return 'char_summer';
   if (key.includes('house') || key.includes('cabin') || key.includes('casa') || key.includes('caba')) return 'coastal_house';
   if (key.includes('tower') || key.includes('torre')) return 'tower_house';
   if (key.includes('shed') || key.includes('cobertizo')) return 'shed';
@@ -185,6 +192,16 @@ export async function applySceneRecipe(recipe, ctx) {
       const rotDeg = typeof p.rotDeg === 'number' ? p.rotDeg : 0;
       const scale = typeof p.scale === 'number' ? p.scale : 1.0;
       propManager.setSelectedTransform({ rotDeg, scale, getHeight: heightFn });
+      if (p.animClip && entry.setAnimation) {
+        propManager.setSelectedAnimation(p.animClip);
+      }
+      if (p.walkPath?.start && p.walkPath?.end) {
+        const [sx, sz] = p.walkPath.start;
+        const [ex, ez] = p.walkPath.end;
+        propManager.setSelectedPathStart(new THREE.Vector3(sx, heightFn ? heightFn(sx, sz) : 0, sz));
+        propManager.setSelectedPathEnd(new THREE.Vector3(ex, heightFn ? heightFn(ex, ez) : 0, ez));
+        if (p.walkPath.duration) propManager.setSelectedPathDuration(p.walkPath.duration);
+      }
     }
   }
   propManager.selectItem(null);

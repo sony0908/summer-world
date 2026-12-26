@@ -443,7 +443,8 @@ const MOTION_LABELS = {
 };
 
 btnTrStart?.addEventListener('click', () => {
-  if (director.rewindToStart()) showToast('Cámara al inicio de la toma');
+  propManager.resetPathsToStart(activeGetHeight);
+  if (director.rewindToStart()) showToast('Cámara y personajes al inicio');
 });
 btnTrBack?.addEventListener('click', () => {
   director.stepMotion(-2.0);
@@ -456,6 +457,7 @@ btnTrPause?.addEventListener('click', () => {
 });
 btnTrStop?.addEventListener('click', () => {
   director.stopAndReset();
+  propManager.resetPathsToStart(activeGetHeight);
   showToast('Movimiento detenido');
 });
 btnTrFwd?.addEventListener('click', () => {
@@ -654,6 +656,11 @@ const slObjScale = document.getElementById('sl-obj-scale');
 const valObjScale = document.getElementById('val-obj-scale');
 const objListEl = document.getElementById('obj-list');
 const objCountEl = document.getElementById('obj-count');
+const objAnimBox = document.getElementById('obj-anim-box');
+const selObjAnim = document.getElementById('sel-obj-anim');
+const objPathStatus = document.getElementById('obj-path-status');
+const slPathDur = document.getElementById('sl-path-dur');
+const valPathDur = document.getElementById('val-path-dur');
 
 propManager.onSelectChange((selected, allItems) => {
   objCountEl.textContent = String(allItems.length);
@@ -665,6 +672,38 @@ propManager.onSelectChange((selected, allItems) => {
     valObjRot.textContent = `${deg}°`;
     slObjScale.value = selected.object.scale.x.toFixed(2);
     valObjScale.textContent = `${selected.object.scale.x.toFixed(2)}×`;
+
+    // Selector de animaciones (personajes procedurales o .glb de Mixamo/VRoid)
+    const clips = selected.animClips || [];
+    if (objAnimBox && selObjAnim) {
+      if (clips.length > 0) {
+        objAnimBox.classList.remove('hidden');
+        selObjAnim.innerHTML = clips
+          .map((c) => `<option value="${c}" ${c === selected.activeClip ? 'selected' : ''}>${c}</option>`)
+          .join('');
+      } else {
+        objAnimBox.classList.add('hidden');
+      }
+    }
+
+    // Estado del recorrido Punto A -> Punto B
+    const wp = selected.walkPath;
+    if (objPathStatus) {
+      if (wp?.start && wp?.end) {
+        objPathStatus.textContent = 'Activo A→B';
+        objPathStatus.classList.add('connected');
+      } else if (wp?.start) {
+        objPathStatus.textContent = 'Falta B';
+        objPathStatus.classList.remove('connected');
+      } else {
+        objPathStatus.textContent = 'Fijo';
+        objPathStatus.classList.remove('connected');
+      }
+    }
+    if (slPathDur && valPathDur && wp?.duration) {
+      slPathDur.value = String(wp.duration);
+      valPathDur.textContent = `${Number(wp.duration).toFixed(1)}s`;
+    }
   } else {
     selectedPanel.classList.add('hidden');
   }
@@ -677,6 +716,27 @@ propManager.onSelectChange((selected, allItems) => {
     row.addEventListener('click', () => propManager.selectItem(item.id));
     objListEl.appendChild(row);
   }
+});
+
+selObjAnim?.addEventListener('change', (e) => {
+  propManager.setSelectedAnimation(e.target.value);
+});
+document.getElementById('btn-path-a')?.addEventListener('click', () => {
+  propManager.setSelectedPathStart();
+  showToast('Punto A fijado (ahora mueve el personaje y pulsa Punto B)');
+});
+document.getElementById('btn-path-b')?.addEventListener('click', () => {
+  propManager.setSelectedPathEnd();
+  showToast('Recorrido A → B activado 🚶');
+});
+document.getElementById('btn-path-clear')?.addEventListener('click', () => {
+  propManager.clearSelectedPath();
+  showToast('Recorrido quitado');
+});
+slPathDur?.addEventListener('input', (e) => {
+  const sec = Number(e.target.value);
+  if (valPathDur) valPathDur.textContent = `${sec.toFixed(1)}s`;
+  propManager.setSelectedPathDuration(sec);
 });
 
 slObjRot.addEventListener('input', (e) => {
@@ -988,7 +1048,10 @@ storyboardPlayer.onStateChange(({ shots, currentIndex, currentShot, isPlaying, s
 });
 
 btnTlPlay?.addEventListener('click', () => storyboardPlayer.togglePlay());
-btnTlStop?.addEventListener('click', () => storyboardPlayer.stop());
+btnTlStop?.addEventListener('click', () => {
+  storyboardPlayer.stop();
+  propManager.resetPathsToStart(activeGetHeight);
+});
 btnTlPrev?.addEventListener('click', () => storyboardPlayer.prevShot());
 btnTlNext?.addEventListener('click', () => storyboardPlayer.nextShot());
 btnAiPlayShort?.addEventListener('click', async () => {
@@ -1612,7 +1675,7 @@ function animate() {
 
   if (activeWorld) activeWorld.update(elapsed);
   if (cleanTerrainMat) cleanTerrainMat.uniforms.uTime.value = elapsed;
-  propManager.update(elapsed);
+  propManager.update(elapsed, dt, activeGetHeight);
 
   const flash = lightningSystem.update(dt, camera.position, currentWeather >= 0.85);
   skyDome.material.uniforms.uLightning.value = flash;

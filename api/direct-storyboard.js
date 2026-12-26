@@ -119,7 +119,8 @@ REGLAS CINEMATOGRÁFICAS:
 1. Crea una toma ("shot") por cada bloque del guion (entre 4 y 9 tomas máximo).
 2. Varía ángulos, distancias y movimientos entre tomas consecutivas (plano general aéreo -> travelling lateral -> plano cercano -> grúa/contrapicado) para que el corto sea dinámico en 9:16.
 3. Mantén coherencia de props dentro de un mismo escenario (y coloca el sujeto principal cerca de camera.target para que SIEMPRE sea visible en encuadre vertical 9:16).
-4. Si el guion requiere objetos o personajes que NO están en el catálogo, NO inventes ids falsos en "props"; repórtalos en "missingAssets" indicando "complexity": "simple" o "complex" y en qué "shotIndex" se necesita.
+4. Si la escena incluye un personaje humano (protagonista/viajero), puedes usar "char_summer" con "animClip" ("idle" | "walk" | "wave" | "sit") y opcionalmente "walkPath": { "start": [x1, z1], "end": [x2, z2], "duration": 6 }.
+5. Si el guion requiere objetos o personajes específicos que NO están en el catálogo, NO inventes ids falsos en "props"; repórtalos en "missingAssets" indicando "complexity": "simple" o "complex" y en qué "shotIndex" se necesita.
 ${memoryContext ? `\nPREFERENCIAS APRENDIDAS DEL DIRECTOR PARA ESTE GÉNERO (${genre}):\n${memoryContext}\n` : ''}
 
 Devuelve ÚNICAMENTE JSON válido con esta estructura:

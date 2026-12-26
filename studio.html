@@ -178,6 +178,25 @@
           <button type="button" class="nudge-btn" data-dx="0" data-dz="1.5">▼</button>
           <button type="button" class="nudge-btn" data-dx="1.5" data-dz="0">▶</button>
         </div>
+
+        <div id="obj-anim-box" class="hidden" style="display:flex;flex-direction:column;gap:4px;margin-top:4px;">
+          <label>Animación del personaje</label>
+          <select id="sel-obj-anim" class="full-select"></select>
+        </div>
+
+        <div id="obj-path-box" class="motion-subpanel" style="margin-top:4px;">
+          <div class="ctrl-head">
+            <span>Recorrido A → B</span>
+            <span id="obj-path-status" class="status-badge">Fijo</span>
+          </div>
+          <div class="btn-row">
+            <button id="btn-path-a" class="mini-btn" type="button" title="Fijar Punto A en posición actual">📍 Punto A</button>
+            <button id="btn-path-b" class="mini-btn" type="button" title="Fijar Punto B en posición actual">🏁 Punto B</button>
+            <button id="btn-path-clear" class="mini-danger" type="button" title="Quitar ruta">✕</button>
+          </div>
+          <div class="ctrl-head"><span>Duración tramo</span><strong id="val-path-dur">6.0s</strong></div>
+          <input id="sl-path-dur" type="range" min="2" max="20" step="0.5" value="6" />
+        </div>
       </div>
 
       <div class="ctrl-group">

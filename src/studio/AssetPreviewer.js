@@ -23,6 +23,7 @@ import { buildSingleTreeArchetype } from '../world/TreeBuilder.js';
 import { buildPalmTreeGeometry } from '../world/PalmBuilder.js';
 import { buildStreetLampGeometry, buildWoodenBenchGeometry } from '../world/PropBuilder.js';
 import { createBirdFlock } from '../world/BirdBuilder.js';
+import { buildSummerCharacter } from '../world/CharacterBuilder.js';
 
 /**
  * Mini visor 3D en vivo para previsualizar cualquier estructura/prop del Estudio
@@ -127,6 +128,12 @@ export class AssetPreviewer {
         const flock = createBirdFlock(7, seed);
         obj = flock.mesh;
         this.updater = flock.update;
+        break;
+      }
+      case 'char_summer': {
+        const ch = buildSummerCharacter(this.propMat, { seed });
+        obj = ch.group;
+        this.updater = ch.update;
         break;
       }
       default:

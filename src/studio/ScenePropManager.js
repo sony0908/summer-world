@@ -23,6 +23,7 @@ import { buildSingleTreeArchetype } from '../world/TreeBuilder.js';
 import { buildPalmTreeGeometry } from '../world/PalmBuilder.js';
 import { buildStreetLampGeometry, buildWoodenBenchGeometry } from '../world/PropBuilder.js';
 import { createBirdFlock } from '../world/BirdBuilder.js';
+import { buildSummerCharacter } from '../world/CharacterBuilder.js';
 import {
   sampleFootprintHeights,
   buildHillsideFoundationGeometry,
@@ -41,6 +42,7 @@ const HOUSE_ASSET_IDS = new Set([
 ]);
 
 export const STUDIO_ASSET_CATALOG = [
+  { id: 'char_summer', label: 'Viajero de Verano', group: 'Personajes' },
   { id: 'coastal_house', label: 'Cabaña costera', group: 'Casas' },
   { id: 'dormer_house', label: 'Casa buhardillas', group: 'Casas' },
   { id: 'porch_house', label: 'Casita con porche', group: 'Casas' },
@@ -60,7 +62,7 @@ export const STUDIO_ASSET_CATALOG = [
 
 /**
  * Crea un ShaderMaterial cel-shaded gouache de 3 bandas para modelos .glb importados
- * (soporta textura difusa del escaneo/modelo o color base plano), siguiendo la skill juegos-ghibli.
+ * (soporta textura difusa, SkinnedMesh de Mixamo/VRoid y MorphTargets), siguiendo la skill juegos-ghibli.
  */
 function createGhibliTexturedCelMaterial(preset, mapTexture, baseColor = new THREE.Color(0.88, 0.85, 0.80)) {
   return new THREE.ShaderMaterial({
@@ -83,6 +85,8 @@ function createGhibliTexturedCelMaterial(preset, mapTexture, baseColor = new THR
     vertexShader: /* glsl */ `
       #define HAS_NORMAL
       #include <common>
+      #include <morphtarget_pars_vertex>
+      #include <skinning_pars_vertex>
       #include <shadowmap_pars_vertex>
 
       varying vec3 vWorldPos;
@@ -91,11 +95,20 @@ function createGhibliTexturedCelMaterial(preset, mapTexture, baseColor = new THR
 
       void main() {
         vUv = uv;
-        vec3 transformedNormal = normalize(normalMatrix * normal);
-        vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+        #include <beginnormal_vertex>
+        #include <morphnormal_vertex>
+        #include <skinbase_vertex>
+        #include <skinnormal_vertex>
+        #include <defaultnormal_vertex>
+
+        #include <begin_vertex>
+        #include <morphtarget_vertex>
+        #include <skinning_vertex>
+
+        vec4 worldPosition = modelMatrix * vec4(transformed, 1.0);
         vec4 mvPosition = viewMatrix * worldPosition;
         vWorldPos = worldPosition.xyz;
-        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        vWorldNormal = normalize(mat3(modelMatrix) * objectNormal);
         gl_Position = projectionMatrix * mvPosition;
         #include <shadowmap_vertex>
       }
@@ -327,6 +340,13 @@ export class ScenePropManager {
         updater = flock.update;
         break;
       }
+      case 'char_summer': {
+        const ch = buildSummerCharacter(this.propMaterial, { seed });
+        root = ch.group;
+        updater = ch.update;
+        root.userData._charApi = ch;
+        break;
+      }
       default:
         return null;
     }
@@ -342,11 +362,17 @@ export class ScenePropManager {
       container.add(root);
     }
 
-    const initY = typeId === 'wooden_walkway' ? worldPos.y + 0.55 : worldPos.y - 0.08;
+    const initY =
+      typeId === 'wooden_walkway'
+        ? worldPos.y + 0.55
+        : typeId === 'char_summer'
+          ? worldPos.y
+          : worldPos.y - 0.08;
     container.position.set(worldPos.x, initY, worldPos.z);
     container.userData.studioItemId = id;
     this.group.add(container);
 
+    const charApi = root.userData._charApi || null;
     const entry = {
       id,
       type: typeId,
@@ -359,6 +385,11 @@ export class ScenePropManager {
       foundationMesh: null,
       updater,
       customMats: [],
+      mixer: null,
+      animClips: charApi ? charApi.animations : [],
+      activeClip: charApi ? charApi.getAnimation() : null,
+      setAnimation: charApi ? (name) => { charApi.setAnimation(name); entry.activeClip = charApi.getAnimation(); } : null,
+      walkPath: null, // { start: Vector3, end: Vector3, duration: number, elapsed: number }
     };
 
     if (isHouse && getHeight) {
@@ -432,21 +463,27 @@ export class ScenePropManager {
       const customMats = [];
       const seed = this.nextSeed++;
 
-      // Normalizar tamaño y apoyar base en y = 0
+      let hasSkinned = false;
+      root.traverse((c) => { if (c.isSkinnedMesh) hasSkinned = true; });
+      const animations = Array.isArray(gltf.animations) ? gltf.animations : [];
+      const isAnimatedChar = hasSkinned || animations.length > 0;
+
+      // Normalizar tamaño (1.75m si es personaje animado, 3.2m si es prop/escaneo) y apoyar base en y = 0
       const box = new THREE.Box3().setFromObject(root);
       const size = new THREE.Vector3();
       const center = new THREE.Vector3();
       box.getSize(size);
       box.getCenter(center);
       const maxDim = Math.max(size.x, size.y, size.z) || 1;
-      const normScale = 3.2 / maxDim;
+      const targetHeight = isAnimatedChar ? 1.75 : 3.2;
+      const normScale = targetHeight / maxDim;
 
       const wrapper = new THREE.Group();
-      root.position.set(-center.x, -box.min.y, -center.z);
+      root.position.set(-center.x * normScale, -box.min.y * normScale, -center.z * normScale);
       root.scale.setScalar(normScale);
       wrapper.add(root);
 
-      // Aplicar Protocolo A de juegos-ghibli: shader cel-shaded gouache + líneas a mano
+      // Aplicar Protocolo A de juegos-ghibli: shader cel-shaded gouache (+ líneas en mallas estáticas)
       root.traverse((child) => {
         if (!child.isMesh || !child.geometry) return;
         const srcMat = Array.isArray(child.material) ? child.material[0] : child.material;
@@ -459,13 +496,41 @@ export class ScenePropManager {
         child.receiveShadow = true;
         customMats.push(celMat);
 
-        // Contornos a mano con umbral más limpio para modelos/escaneos importados
-        const triCount = child.geometry.index
-          ? child.geometry.index.count / 3
-          : child.geometry.attributes.position.count / 3;
-        const angle = triCount > 12000 ? 42 : 30;
-        child.add(createSketchLines(child.geometry, { seed, thresholdAngle: angle }));
+        if (!child.isSkinnedMesh) {
+          const triCount = child.geometry.index
+            ? child.geometry.index.count / 3
+            : child.geometry.attributes.position.count / 3;
+          const angle = triCount > 12000 ? 42 : 30;
+          child.add(createSketchLines(child.geometry, { seed, thresholdAngle: angle }));
+        }
       });
+
+      // Configurar AnimationMixer si el .glb trae clips (ej. Mixamo / VRoid / Blender)
+      let mixer = null;
+      let animClips = [];
+      let activeClip = null;
+      let currentAction = null;
+      let setAnimation = null;
+
+      if (animations.length > 0) {
+        mixer = new THREE.AnimationMixer(root);
+        animClips = animations.map((c, idx) => c.name || `Clip_${idx + 1}`);
+        const clipMap = new Map();
+        animations.forEach((c, idx) => clipMap.set(animClips[idx], c));
+
+        setAnimation = (clipName) => {
+          const clip = clipMap.get(clipName) || animations[0];
+          if (!clip) return;
+          const nextAction = mixer.clipAction(clip);
+          if (currentAction && currentAction !== nextAction) {
+            currentAction.fadeOut(0.25);
+          }
+          nextAction.reset().fadeIn(0.25).play();
+          currentAction = nextAction;
+          activeClip = clipName;
+          entry.activeClip = clipName;
+        };
+      }
 
       const id = `glb_${Date.now()}`;
       wrapper.position.set(worldPos.x, worldPos.y, worldPos.z);
@@ -480,7 +545,18 @@ export class ScenePropManager {
         object: wrapper,
         updater: null,
         customMats,
+        mixer,
+        animClips,
+        activeClip,
+        setAnimation,
+        walkPath: null,
       };
+
+      if (setAnimation && animClips.length > 0) {
+        const defaultClip = animClips.find((n) => /idle/i.test(n)) || animClips[0];
+        setAnimation(defaultClip);
+      }
+
       this.items.push(entry);
       this.selectItem(id);
       return entry;
@@ -498,7 +574,79 @@ export class ScenePropManager {
       z: Math.round(item.object.position.z * 100) / 100,
       rotDeg: Math.round(((THREE.MathUtils.radToDeg(item.object.rotation.y) % 360) + 360) % 360),
       scale: Math.round(item.object.scale.x * 100) / 100,
+      animClip: item.activeClip || undefined,
+      walkPath: item.walkPath?.start && item.walkPath?.end
+        ? {
+            start: [Math.round(item.walkPath.start.x * 100) / 100, Math.round(item.walkPath.start.z * 100) / 100],
+            end: [Math.round(item.walkPath.end.x * 100) / 100, Math.round(item.walkPath.end.z * 100) / 100],
+            duration: item.walkPath.duration || 6.0,
+          }
+        : undefined,
     }));
+  }
+
+  setSelectedAnimation(clipName) {
+    const item = this.getSelected();
+    if (!item || !item.setAnimation) return;
+    item.setAnimation(clipName);
+    this._onSelectChange(item, this.items);
+  }
+
+  setSelectedPathStart(pos = null) {
+    const item = this.getSelected();
+    if (!item) return;
+    const p = pos ? pos.clone() : item.object.position.clone();
+    if (!item.walkPath) item.walkPath = { start: p, end: null, duration: 6.0, elapsed: 0 };
+    else {
+      item.walkPath.start = p;
+      item.walkPath.elapsed = 0;
+    }
+    this._onSelectChange(item, this.items);
+  }
+
+  setSelectedPathEnd(pos = null) {
+    const item = this.getSelected();
+    if (!item) return;
+    const p = pos ? pos.clone() : item.object.position.clone();
+    if (!item.walkPath) {
+      item.walkPath = { start: item.object.position.clone(), end: p, duration: 6.0, elapsed: 0 };
+    } else {
+      if (!item.walkPath.start) item.walkPath.start = item.object.position.clone();
+      item.walkPath.end = p;
+      item.walkPath.elapsed = 0;
+    }
+    // Activar clip de caminata automáticamente si el personaje tiene 'walk'
+    if (item.setAnimation && item.animClips?.length) {
+      const walkClip = item.animClips.find((n) => /walk|run/i.test(n));
+      if (walkClip) item.setAnimation(walkClip);
+    }
+    this._onSelectChange(item, this.items);
+  }
+
+  setSelectedPathDuration(sec) {
+    const item = this.getSelected();
+    if (!item || !item.walkPath) return;
+    item.walkPath.duration = Math.max(1.5, Math.min(30, Number(sec) || 6.0));
+  }
+
+  clearSelectedPath() {
+    const item = this.getSelected();
+    if (!item) return;
+    item.walkPath = null;
+    this._onSelectChange(item, this.items);
+  }
+
+  resetPathsToStart(getHeight = null) {
+    for (const item of this.items) {
+      if (item.walkPath?.start) {
+        item.walkPath.elapsed = 0;
+        const sx = item.walkPath.start.x;
+        const sz = item.walkPath.start.z;
+        const sy = getHeight ? getHeight(sx, sz) : item.walkPath.start.y;
+        item.object.position.set(sx, sy, sz);
+      }
+    }
+    this._syncSelectionRing();
   }
 
   pickItemFromObject(obj) {
@@ -526,7 +674,12 @@ export class ScenePropManager {
       item.object.position.x += dx || 0;
       item.object.position.z += dz || 0;
       if (getHeight && !item.isHouse) {
-        const yOff = item.type === 'wooden_walkway' ? 0.55 : -0.08;
+        const yOff =
+          item.type === 'wooden_walkway'
+            ? 0.55
+            : item.type === 'char_summer' || item.type === 'glb'
+              ? 0
+              : -0.08;
         item.object.position.y = getHeight(item.object.position.x, item.object.position.z) + yOff;
       }
     }
@@ -555,6 +708,7 @@ export class ScenePropManager {
   }
 
   _disposeEntry(entry) {
+    if (entry.mixer) entry.mixer.stopAllAction();
     this.group.remove(entry.object);
     entry.object.traverse((child) => {
       if ((child.isMesh || child.isLineSegments) && child.geometry) child.geometry.dispose();
@@ -563,11 +717,34 @@ export class ScenePropManager {
     for (const m of entry.customMats) m.dispose();
   }
 
-  update(elapsed) {
+  update(elapsed, dt = 0.016, getHeight = null) {
     this.treeCanopyMaterial.uniforms.uTime.value = elapsed;
     this.pineCanopyMaterial.uniforms.uTime.value = elapsed;
     for (const entry of this.items) {
       if (entry.updater) entry.updater(elapsed);
+      if (entry.mixer) entry.mixer.update(dt);
+
+      // Recorrido automático Punto A -> Punto B sobre el terreno
+      const wp = entry.walkPath;
+      if (wp && wp.start && wp.end) {
+        const dur = Math.max(1.5, wp.duration || 6.0);
+        wp.elapsed = (wp.elapsed || 0) + dt;
+        const cycle = (wp.elapsed % (dur * 2)) / dur;
+        const forward = cycle <= 1.0;
+        const t = forward ? cycle : 2.0 - cycle;
+        const x = THREE.MathUtils.lerp(wp.start.x, wp.end.x, t);
+        const z = THREE.MathUtils.lerp(wp.start.z, wp.end.z, t);
+        const y = getHeight ? getHeight(x, z) : entry.object.position.y;
+        const dx = forward ? (wp.end.x - wp.start.x) : (wp.start.x - wp.end.x);
+        const dz = forward ? (wp.end.z - wp.start.z) : (wp.start.z - wp.end.z);
+        entry.object.position.set(x, y, z);
+        if (dx * dx + dz * dz > 0.0004) {
+          entry.object.rotation.y = Math.atan2(dx, dz);
+        }
+        if (entry.id === this.selectedId) {
+          this._syncSelectionRing();
+        }
+      }
     }
   }
 

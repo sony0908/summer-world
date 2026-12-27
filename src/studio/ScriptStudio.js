@@ -286,22 +286,30 @@ export class ScriptStudio {
     if (this.hooksBoxEl) this.hooksBoxEl.classList.add('hidden');
 
     try {
-      const res = await fetch('/api/generate-script', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'generate',
-          idea,
-          genre: this.genreEl?.value || 'ciencia_datos',
-          durationSec: Number(this.durationEl?.value) || 45,
-          structure: this.structureEl?.value || 'auto',
-          audience: this.audienceEl?.value || 'general',
-          sourceText,
-          strictSource: Boolean(this.strictSourceEl?.checked),
-          bibleText: this.bibleEl?.value?.trim() || '',
-          alternativeAngle,
-        }),
-      });
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 28000);
+      let res;
+      try {
+        res = await fetch('/api/generate-script', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: ctrl.signal,
+          body: JSON.stringify({
+            action: 'generate',
+            idea,
+            genre: this.genreEl?.value || 'ciencia_datos',
+            durationSec: Number(this.durationEl?.value) || 45,
+            structure: this.structureEl?.value || 'auto',
+            audience: this.audienceEl?.value || 'general',
+            sourceText,
+            strictSource: Boolean(this.strictSourceEl?.checked),
+            bibleText: this.bibleEl?.value?.trim() || '',
+            alternativeAngle,
+          }),
+        });
+      } finally {
+        clearTimeout(timer);
+      }
       const payload = await res.json().catch(() => ({}));
       if (!res.ok || !Array.isArray(payload.blocks)) {
         this.setStatus(`⚠ Error Gemini: ${payload?.error || `HTTP ${res.status}`}`, 'err');
@@ -313,7 +321,10 @@ export class ScriptStudio {
       this.renderBlocks();
       this.setStatus(`✅ Guion AV creado con ${payload.model || 'Gemini'}. Ajusta ritmo, pule tomas o prueba 3 ganchos.`, 'ok');
     } catch (err) {
-      this.setStatus(`⚠ Error de conexión: ${err?.message || 'sin respuesta de /api/generate-script'}`, 'err');
+      const msg = err?.name === 'AbortError'
+        ? 'Tiempo agotado (>28s) esperando a Gemini. Intenta de nuevo.'
+        : (err?.message || 'sin respuesta de /api/generate-script');
+      this.setStatus(`⚠ Error de conexión: ${msg}`, 'err');
     } finally {
       this._setBusy(false);
     }

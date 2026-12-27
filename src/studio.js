@@ -1269,11 +1269,19 @@ btnAiScript?.addEventListener('click', async () => {
     let result = null;
     let apiErr = '';
     try {
-      const res = await fetch('/api/generate-script', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ idea, genre, durationSec }),
-      });
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 28000);
+      let res;
+      try {
+        res = await fetch('/api/generate-script', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: ctrl.signal,
+          body: JSON.stringify({ idea, genre, durationSec }),
+        });
+      } finally {
+        clearTimeout(timer);
+      }
       const payload = await res.json().catch(() => ({}));
       if (res.ok && payload.scriptText) {
         result = payload;
@@ -1282,7 +1290,9 @@ btnAiScript?.addEventListener('click', async () => {
         console.warn('generate-script API:', apiErr);
       }
     } catch (err) {
-      apiErr = err?.message || 'Sin conexión a /api/generate-script';
+      apiErr = err?.name === 'AbortError'
+        ? 'Tiempo agotado (>28s) esperando a Gemini'
+        : (err?.message || 'Sin conexión a /api/generate-script');
     }
 
     if (!result || !result.scriptText) {

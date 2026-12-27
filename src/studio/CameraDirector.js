@@ -1,10 +1,27 @@
 import * as THREE from 'three';
 
 /**
+ * Límites de movimiento de cámara basados en la skill cinematografia-vertical
+ * (.agents/skills/cinematografia-vertical/SKILL.md) para evitar paneos excesivos
+ * y clipping con estructuras o terreno.
+ */
+export const CAMERA_LIMITS = {
+  MIN_DIST_TO_TARGET: 4.2,              // Distancia mínima segura al sujeto/target (m)
+  MIN_GROUND_CLEARANCE: 1.35,           // Altura mínima sobre el terreno (evita clipping del plano near)
+  OBSTACLE_MARGIN: 0.85,                // Margen alrededor de estructuras/casas (m)
+  MAX_PAN_RAD: THREE.MathUtils.degToRad(24),    // Paneo máximo por toma (~15-25°)
+  MAX_ORBIT_RAD: THREE.MathUtils.degToRad(42),  // Órbita máxima por toma (~30-45°)
+  MAX_DOLLY_OFFSET: 9.0,                // Desplazamiento lateral máximo en travelling (m)
+  MAX_PUSH_GROWTH: 0.20,                // Acercamiento máximo (~10-20% de crecimiento del sujeto)
+  MAX_CRANE_OFFSET: 7.5,                // Desplazamiento vertical máximo de grúa (m)
+  EASE_IN_SEC: 0.65,                    // Rampa suave de aceleración al iniciar movimiento (s)
+};
+
+/**
  * Director de cámaras cinematográficas y grabador de video WebM / PNG para Estudio 3D:
  * - Keyframes de cámara (posición, target, FOV) con interpolación suave Catmull-Rom / ease.
- * - Movimientos automáticos de 1 clic (órbita lenta, travelling lateral, aéreo).
- * - Grabación real en vivo desde el canvas WebGL (MediaRecorder WebM VP9/VP8) + foto PNG.
+ * - Movimientos automáticos de 1 clic con límites seguros anti-clipping y ease-in.
+ * - Grabación en vivo desde el canvas WebGL + foto PNG.
  */
 export class CameraDirector {
   constructor(camera, controls, renderer) {
@@ -22,10 +39,19 @@ export class CameraDirector {
     this.motionSpeed = 1.0; // 0.2x .. 3.0x
     this.handheldAmount = 0.0; // 0 .. 1
     this.autoAngle = 0;
-    this.motionOrigin = null; // { pos, target, fov, autoAngle }
+    this.motionOrigin = null; // { pos, target, fov, autoAngle, initialDist }
+    this._motionElapsed = 0;
+    this._panAccumRad = 0;
+    this._orbitAccumRad = 0;
+    this._dollyAccumDist = 0;
+    this._craneAccumY = 0;
     this._handheldTime = 0;
     this._lastBreathX = 0;
     this._lastBreathY = 0;
+
+    // Contexto opcional de colisiones (terreno + cajas de estructuras) para evitar clipping
+    this._getGroundHeight = null;
+    this._getObstacleBoxes = null;
 
     this.isRecording = false;
     this.recordStartMs = 0;
@@ -36,6 +62,11 @@ export class CameraDirector {
     this._posCurve = null;
     this._tgtCurve = null;
     this._onStateChange = () => {};
+  }
+
+  setCollisionContext({ getGroundHeight = null, getObstacleBoxes = null } = {}) {
+    this._getGroundHeight = getGroundHeight;
+    this._getObstacleBoxes = getObstacleBoxes;
   }
 
   onStateChange(cb) {
@@ -60,11 +91,17 @@ export class CameraDirector {
       pos: this.camera.position.clone(),
       target: this.controls.target.clone(),
       fov: this.camera.fov,
+      initialDist: Math.max(CAMERA_LIMITS.MIN_DIST_TO_TARGET, this.camera.position.distanceTo(this.controls.target)),
       autoAngle: Math.atan2(
         this.camera.position.x - this.controls.target.x,
         this.camera.position.z - this.controls.target.z
       ),
     };
+    this._motionElapsed = 0;
+    this._panAccumRad = 0;
+    this._orbitAccumRad = 0;
+    this._dollyAccumDist = 0;
+    this._craneAccumY = 0;
   }
 
   addKeyframe(label = '') {
@@ -307,63 +344,164 @@ export class CameraDirector {
     return rawT;
   }
 
+  /**
+   * Comprueba si una posición candidata de cámara colisiona con estructuras
+   * o baja por debajo de la altura segura sobre el terreno.
+   */
+  _isBlockedByObstacle(candidatePos) {
+    if (!this._getObstacleBoxes) return false;
+    const boxes = this._getObstacleBoxes();
+    if (!Array.isArray(boxes) || boxes.length === 0) return false;
+    const margin = CAMERA_LIMITS.OBSTACLE_MARGIN + (this.camera.near || 0.15);
+    for (const box of boxes) {
+      if (
+        candidatePos.x >= box.min.x - margin && candidatePos.x <= box.max.x + margin &&
+        candidatePos.y >= box.min.y - margin && candidatePos.y <= box.max.y + margin &&
+        candidatePos.z >= box.min.z - margin && candidatePos.z <= box.max.z + margin
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  _clampGroundAndNearPlane(pos) {
+    const minY = this._getGroundHeight
+      ? this._getGroundHeight(pos.x, pos.z) + CAMERA_LIMITS.MIN_GROUND_CLEARANCE
+      : CAMERA_LIMITS.MIN_GROUND_CLEARANCE;
+    if (pos.y < minY) pos.y = minY;
+  }
+
   _applyAutoMotionStep(dt) {
     const tgt = this.controls.target;
+    const prevPos = this.camera.position.clone();
+    const prevTgt = tgt.clone();
+
     const dx = this.camera.position.x - tgt.x;
     const dz = this.camera.position.z - tgt.z;
-    const radius = Math.max(4.0, Math.hypot(dx, dz));
+    const radius = Math.max(CAMERA_LIMITS.MIN_DIST_TO_TARGET, Math.hypot(dx, dz));
     const dir = this.motionDir;
     const spd = this.motionSpeed;
 
+    // Ease-in suave al arrancar el movimiento (evita saltos bruscos)
+    let easeFactor = 1.0;
+    if (dt > 0) {
+      this._motionElapsed += dt;
+      const tIn = Math.min(1, this._motionElapsed / CAMERA_LIMITS.EASE_IN_SEC);
+      easeFactor = tIn * tIn * (3 - 2 * tIn);
+    }
+    const effDt = dt * easeFactor;
+
     if (this.autoMotion === 'orbit') {
-      this.autoAngle += dt * 0.22 * spd * dir;
+      // Límite de órbita (~30-45° máx por toma) con desaceleración cerca del tope
+      const remain = Math.max(0, CAMERA_LIMITS.MAX_ORBIT_RAD - Math.abs(this._orbitAccumRad));
+      const easeOut = Math.min(1, remain / THREE.MathUtils.degToRad(10));
+      const rawStep = effDt * 0.18 * spd * dir * easeOut;
+      const clampedStep = THREE.MathUtils.clamp(
+        this._orbitAccumRad + rawStep,
+        -CAMERA_LIMITS.MAX_ORBIT_RAD,
+        CAMERA_LIMITS.MAX_ORBIT_RAD
+      ) - this._orbitAccumRad;
+      this._orbitAccumRad += clampedStep;
+      this.autoAngle += clampedStep;
       this.camera.position.x = tgt.x + Math.sin(this.autoAngle) * radius;
       this.camera.position.z = tgt.z + Math.cos(this.autoAngle) * radius;
     } else if (this.autoMotion === 'dolly') {
+      // Límite de travelling lateral para no salirse del encuadre compuesto
+      const remain = Math.max(0, CAMERA_LIMITS.MAX_DOLLY_OFFSET - Math.abs(this._dollyAccumDist));
+      const easeOut = Math.min(1, remain / 2.2);
       const forward = new THREE.Vector3().subVectors(tgt, this.camera.position).setY(0);
       if (forward.lengthSq() > 0.0001) {
         forward.normalize();
         const right = new THREE.Vector3(-forward.z, 0, forward.x);
-        const step = dt * 2.6 * spd * dir;
-        this.camera.position.addScaledVector(right, step);
-        this.controls.target.addScaledVector(right, step);
+        const rawStep = effDt * 2.1 * spd * dir * easeOut;
+        const clampedStep = THREE.MathUtils.clamp(
+          this._dollyAccumDist + rawStep,
+          -CAMERA_LIMITS.MAX_DOLLY_OFFSET,
+          CAMERA_LIMITS.MAX_DOLLY_OFFSET
+        ) - this._dollyAccumDist;
+        this._dollyAccumDist += clampedStep;
+        this.camera.position.addScaledVector(right, clampedStep);
+        this.controls.target.addScaledVector(right, clampedStep);
       }
     } else if (this.autoMotion === 'push') {
+      // Acercamiento controlado (~10-20% crecimiento) + distancia mínima anti-clipping
       const toTarget = new THREE.Vector3().subVectors(tgt, this.camera.position);
       const dist = toTarget.length();
+      const baseDist = this.motionOrigin?.initialDist || dist;
+      const minAllowedDist = Math.max(
+        CAMERA_LIMITS.MIN_DIST_TO_TARGET,
+        baseDist * (1 - CAMERA_LIMITS.MAX_PUSH_GROWTH)
+      );
+      const maxAllowedDist = baseDist * 1.45;
       if (dist > 0.001) {
         toTarget.divideScalar(dist);
-        const step = dt * 2.8 * spd * dir;
-        if (step > 0 && dist - step < 2.8) {
-          this.camera.position.addScaledVector(toTarget, step);
-          this.controls.target.addScaledVector(toTarget, step);
+        const step = effDt * 1.8 * spd * dir;
+        const nextDist = dist - step;
+        if (step > 0 && nextDist < minAllowedDist) {
+          const allowed = Math.max(0, dist - minAllowedDist);
+          this.camera.position.addScaledVector(toTarget, allowed);
+        } else if (step < 0 && nextDist > maxAllowedDist) {
+          const allowed = Math.max(0, maxAllowedDist - dist);
+          this.camera.position.addScaledVector(toTarget, -allowed);
         } else {
           this.camera.position.addScaledVector(toTarget, step);
         }
       }
     } else if (this.autoMotion === 'crane') {
-      const stepY = dt * 1.9 * spd * dir;
-      const nextY = this.camera.position.y + stepY;
-      if (nextY > 1.2 || stepY > 0) {
-        this.camera.position.y = nextY;
-        this.controls.target.y += stepY * 0.65;
-      }
+      // Grúa vertical con tope suave superior/inferior
+      const remain = Math.max(0, CAMERA_LIMITS.MAX_CRANE_OFFSET - Math.abs(this._craneAccumY));
+      const easeOut = Math.min(1, remain / 1.8);
+      const rawStepY = effDt * 1.6 * spd * dir * easeOut;
+      const clampedY = THREE.MathUtils.clamp(
+        this._craneAccumY + rawStepY,
+        -CAMERA_LIMITS.MAX_CRANE_OFFSET * 0.55,
+        CAMERA_LIMITS.MAX_CRANE_OFFSET
+      ) - this._craneAccumY;
+      this._craneAccumY += clampedY;
+      this.camera.position.y += clampedY;
+      this.controls.target.y += clampedY * 0.55;
     } else if (this.autoMotion === 'pan') {
+      // Paneo suave limitado a ~24° máx para no barrer hacia espacio vacío
+      const remain = Math.max(0, CAMERA_LIMITS.MAX_PAN_RAD - Math.abs(this._panAccumRad));
+      const easeOut = Math.min(1, remain / THREE.MathUtils.degToRad(6));
+      const rawAngle = -effDt * 0.16 * spd * dir * easeOut;
+      const clampedAngle = THREE.MathUtils.clamp(
+        this._panAccumRad + rawAngle,
+        -CAMERA_LIMITS.MAX_PAN_RAD,
+        CAMERA_LIMITS.MAX_PAN_RAD
+      ) - this._panAccumRad;
+      this._panAccumRad += clampedAngle;
       const offset = new THREE.Vector3().subVectors(tgt, this.camera.position);
-      const angle = -dt * 0.24 * spd * dir;
-      const cosA = Math.cos(angle);
-      const sinA = Math.sin(angle);
+      const cosA = Math.cos(clampedAngle);
+      const sinA = Math.sin(clampedAngle);
       const nx = offset.x * cosA + offset.z * sinA;
       const nz = -offset.x * sinA + offset.z * cosA;
       tgt.set(this.camera.position.x + nx, tgt.y, this.camera.position.z + nz);
     } else if (this.autoMotion === 'aerial') {
-      this.autoAngle += dt * 0.14 * spd * dir;
-      const aerialR = Math.max(18.0, radius);
+      const remain = Math.max(0, CAMERA_LIMITS.MAX_ORBIT_RAD - Math.abs(this._orbitAccumRad));
+      const easeOut = Math.min(1, remain / THREE.MathUtils.degToRad(10));
+      const rawStep = effDt * 0.12 * spd * dir * easeOut;
+      const clampedStep = THREE.MathUtils.clamp(
+        this._orbitAccumRad + rawStep,
+        -CAMERA_LIMITS.MAX_ORBIT_RAD,
+        CAMERA_LIMITS.MAX_ORBIT_RAD
+      ) - this._orbitAccumRad;
+      this._orbitAccumRad += clampedStep;
+      this.autoAngle += clampedStep;
+      const aerialR = Math.max(16.0, radius);
       this.camera.position.x = tgt.x + Math.sin(this.autoAngle) * aerialR;
       this.camera.position.z = tgt.z + Math.cos(this.autoAngle) * aerialR;
       if (dt > 0) {
-        this.camera.position.y = THREE.MathUtils.lerp(this.camera.position.y, tgt.y + 18.0, Math.min(1, dt * 1.4));
+        this.camera.position.y = THREE.MathUtils.lerp(this.camera.position.y, tgt.y + 18.0, Math.min(1, effDt * 1.2));
       }
+    }
+
+    // Guardia final anti-clipping contra estructuras y terreno
+    this._clampGroundAndNearPlane(this.camera.position);
+    if (this._isBlockedByObstacle(this.camera.position)) {
+      this.camera.position.copy(prevPos);
+      tgt.copy(prevTgt);
     }
   }
 

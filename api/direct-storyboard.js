@@ -125,12 +125,12 @@ MOVIMIENTOS DE CÁMARA ("autoMotion"):
 - "motionSpeed": 0.2 a 3.0
 - "handheldAmount": 0.0 a 1.0
 
-REGLAS CINEMATOGRÁFICAS:
-1. Crea una toma ("shot") por cada bloque del guion (entre 4 y 9 tomas máximo).
-2. Varía ángulos, distancias y movimientos entre tomas consecutivas (plano general aéreo -> travelling lateral -> plano cercano -> grúa/contrapicado) para que el corto sea dinámico en 9:16.
-3. Mantén coherencia de props dentro de un mismo escenario (y coloca el sujeto principal cerca de camera.target para que SIEMPRE sea visible en encuadre vertical 9:16).
-4. Si la escena incluye un personaje humano (protagonista/viajero), puedes usar "char_summer" con "animClip" ("idle" | "walk" | "wave" | "sit") y opcionalmente "walkPath": { "start": [x1, z1], "end": [x2, z2], "duration": 6 }.
-5. Si el guion requiere objetos o personajes específicos que NO están en el catálogo, NO inventes ids falsos en "props"; repórtalos en "missingAssets" indicando "complexity": "simple" o "complex" y en qué "shotIndex" se necesita.
+REGLAS CINEMATOGRÁFICAS (cinematografia-vertical 9:16):
+1. Crea una toma ("shot") por cada bloque del guion (4 a 9 tomas, 3 a 6s c/u).
+2. Alterna tamaños de plano (gancho cercano/detalle 0-2s -> plano general -> medio -> detalle/reacción -> cierre). NUNCA 3 planos iguales seguidos ni tomas fijas >5s.
+3. Distancia cámara-sujeto >=5m (sin atravesar estructuras), movimiento lento (motionSpeed 0.5-1.2), 22% inferior libre para subtítulos y "focalX" (-1..1, default 0) si el sujeto va descentrado.
+4. Presets por género: ciencia_datos (cortes secos, push-in en revelación), historia_origen (dissolve, general inicial), terror_misterio (estático/push-in lento, fade_black), ciencia_ficcion (aéreo/grúa/órbita), infantil_ghibli (centrado, suave, sin handheld).
+5. Usa "char_summer" (con "animClip" y "walkPath" opcional) si hay personaje humano. Si faltan objetos/personajes que NO están en el catálogo, NO inventes ids; repórtalos en "missingAssets" con "complexity": "simple" o "complex" y "shotIndex".
 ${memoryContext ? `\nPREFERENCIAS APRENDIDAS DEL DIRECTOR PARA ESTE GÉNERO (${genre}):\n${memoryContext}\n` : ''}
 
 Devuelve ÚNICAMENTE JSON válido con esta estructura:
@@ -155,6 +155,7 @@ Devuelve ÚNICAMENTE JSON válido con esta estructura:
       },
       "camera": {
         "aspect": "9:16",
+        "focalX": 0,
         "fov": 46,
         "position": [11, 8, 15],
         "target": [0, 3, -2],

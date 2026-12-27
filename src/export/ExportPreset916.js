@@ -1,7 +1,7 @@
 /**
- * Presets de exportación vertical 9:16 para Shorts / Reels / TikTok.
- * Incluye perfil seguro para PC con iGPU / Android (720p) y perfil HD (1080p),
- * además de zonas seguras de subtítulos para P0.2/P0.3.
+ * Presets de exportación vertical 9:16 para Instagram Reels / YouTube Shorts / TikTok.
+ * Prioriza MP4 (H.264) publicable (MediaRecorder MP4 nativo o WebCodecs + mp4-muxer),
+ * manteniendo WebM (VP9/VP8) solo como fallback de vista previa.
  */
 
 export const EXPORT_PRESETS_916 = {
@@ -29,40 +29,96 @@ export const EXPORT_PRESETS_916 = {
   },
 };
 
-// Zona segura vertical 9:16 (evita superponerse con UI de Reels/Shorts/TikTok)
+// Zona segura vertical 9:16 alineada con la skill cinematografia-vertical
 export const SAFE_ZONE_916 = {
-  topRatio: 0.13,
-  bottomRatio: 0.22,
-  sideRatio: 0.08,
-  subtitleYRatio: 0.74,
+  topRatio: 0.12,        // Evitar rostros arriba (UI/título plataforma)
+  bottomRatio: 0.22,     // Zona de subtítulos + UI inferior
+  sideRatio: 0.06,       // Margen lateral mínimo (6% cada lado)
+  subtitleYRatio: 0.76,  // Altura guía de subtítulos
 };
 
 /**
- * Selecciona el mejor contenedor/códec soportado por el navegador actual.
+ * Detecta si el navegador soporta grabación MP4 H.264 nativa vía MediaRecorder.
  */
-export function pickSupportedVideoMimeType({ withAudio = false } = {}) {
+export function pickNativeMp4MimeType({ withAudio = false } = {}) {
+  if (typeof MediaRecorder === 'undefined') return null;
+
+  const candidates = withAudio
+    ? [
+        { mimeType: 'video/mp4;codecs=avc1.640028,mp4a.40.2', codecLabel: 'MP4 H.264+AAC (Nativo)', ext: 'mp4' },
+        { mimeType: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', codecLabel: 'MP4 H.264+AAC (Nativo)', ext: 'mp4' },
+        { mimeType: 'video/mp4;codecs=avc1,mp4a.40.2', codecLabel: 'MP4 H.264+AAC (Nativo)', ext: 'mp4' },
+        { mimeType: 'video/mp4', codecLabel: 'MP4 (Nativo)', ext: 'mp4' },
+      ]
+    : [
+        { mimeType: 'video/mp4;codecs=avc1.640028', codecLabel: 'MP4 H.264 (Nativo)', ext: 'mp4' },
+        { mimeType: 'video/mp4;codecs=avc1.42E01E', codecLabel: 'MP4 H.264 (Nativo)', ext: 'mp4' },
+        { mimeType: 'video/mp4;codecs=avc1', codecLabel: 'MP4 H.264 (Nativo)', ext: 'mp4' },
+        { mimeType: 'video/mp4', codecLabel: 'MP4 (Nativo)', ext: 'mp4' },
+      ];
+
+  for (const c of candidates) {
+    try {
+      if (MediaRecorder.isTypeSupported(c.mimeType)) return c;
+    } catch { /* ignore */ }
+  }
+  return null;
+}
+
+/**
+ * Detecta la mejor configuración H.264 soportada por WebCodecs VideoEncoder.
+ */
+export async function pickWebCodecsH264Config(preset) {
+  if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') {
+    return null;
+  }
+  const codecs = [
+    { codec: 'avc1.640028', label: 'MP4 H.264 High (WebCodecs)' },
+    { codec: 'avc1.42001f', label: 'MP4 H.264 Baseline (WebCodecs)' },
+  ];
+  for (const c of codecs) {
+    const cfg = {
+      codec: c.codec,
+      width: preset.width,
+      height: preset.height,
+      bitrate: preset.videoBitsPerSecond,
+      framerate: preset.fps,
+      avc: { format: 'avc' },
+    };
+    try {
+      const support = await VideoEncoder.isConfigSupported(cfg);
+      if (support?.supported) {
+        return { config: cfg, codecLabel: c.label, ext: 'mp4', mimeType: 'video/mp4' };
+      }
+    } catch { /* try next codec */ }
+  }
+  return null;
+}
+
+/**
+ * Fallback WebM (vista previa) si el navegador no soporta MP4 nativo ni WebCodecs.
+ */
+export function pickSupportedWebmMimeType({ withAudio = false } = {}) {
   if (typeof MediaRecorder === 'undefined') {
     return { mimeType: '', codecLabel: 'unsupported', ext: 'webm' };
   }
 
   const candidates = withAudio
     ? [
-        { mimeType: 'video/webm;codecs=vp9,opus', codecLabel: 'VP9+Opus', ext: 'webm' },
-        { mimeType: 'video/webm;codecs=vp8,opus', codecLabel: 'VP8+Opus', ext: 'webm' },
-        { mimeType: 'video/webm', codecLabel: 'WebM', ext: 'webm' },
+        { mimeType: 'video/webm;codecs=vp9,opus', codecLabel: 'WebM VP9+Opus (Preview)', ext: 'webm' },
+        { mimeType: 'video/webm;codecs=vp8,opus', codecLabel: 'WebM VP8+Opus (Preview)', ext: 'webm' },
+        { mimeType: 'video/webm', codecLabel: 'WebM (Preview)', ext: 'webm' },
       ]
     : [
-        { mimeType: 'video/webm;codecs=vp9', codecLabel: 'VP9', ext: 'webm' },
-        { mimeType: 'video/webm;codecs=vp8', codecLabel: 'VP8', ext: 'webm' },
-        { mimeType: 'video/webm', codecLabel: 'WebM', ext: 'webm' },
+        { mimeType: 'video/webm;codecs=vp9', codecLabel: 'WebM VP9 (Preview)', ext: 'webm' },
+        { mimeType: 'video/webm;codecs=vp8', codecLabel: 'WebM VP8 (Preview)', ext: 'webm' },
+        { mimeType: 'video/webm', codecLabel: 'WebM (Preview)', ext: 'webm' },
       ];
 
   for (const c of candidates) {
-    if (MediaRecorder.isTypeSupported(c.mimeType)) {
-      return c;
-    }
+    if (MediaRecorder.isTypeSupported(c.mimeType)) return c;
   }
-  return { mimeType: '', codecLabel: 'WebM', ext: 'webm' };
+  return { mimeType: '', codecLabel: 'WebM (Preview)', ext: 'webm' };
 }
 
 export function getExportPreset(presetId = 'hd720') {

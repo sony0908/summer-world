@@ -679,6 +679,123 @@ input[type="range"] {
   border-color: rgba(181, 77, 50, 0.42);
   color: #7d2814;
 }
+
+/* ===== ZONA SEGURA 9:16 (cinematografia-vertical) ===== */
+.safe-zone-guide {
+  display: none;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+#frame-box.cropped.show-safe-zone .safe-zone-guide {
+  display: block;
+}
+.safe-zone-guide .sz-top {
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 12%;
+  background: rgba(181, 77, 50, 0.12);
+  border-bottom: 1px dashed rgba(255, 240, 210, 0.65);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 3px;
+}
+.safe-zone-guide .sz-bottom {
+  position: absolute;
+  bottom: 0; left: 0; right: 0;
+  height: 22%;
+  background: rgba(47, 125, 91, 0.14);
+  border-top: 1px dashed rgba(255, 248, 220, 0.72);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 4px;
+}
+.safe-zone-guide .sz-top span,
+.safe-zone-guide .sz-bottom span {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: rgba(255, 250, 240, 0.86);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
+  letter-spacing: 0.03em;
+}
+.safe-zone-guide .sz-sides {
+  position: absolute;
+  top: 12%;
+  bottom: 22%;
+  left: 6%;
+  right: 6%;
+  border-left: 1px dotted rgba(255, 250, 240, 0.42);
+  border-right: 1px dotted rgba(255, 250, 240, 0.42);
+}
+
+/* ===== INDICADOR DE CARGA / SPINNER PARA IA ===== */
+.ai-loader-pill {
+  position: fixed;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 65;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(34, 30, 25, 0.90);
+  color: #faf4e6;
+  border: 1px solid rgba(255, 244, 220, 0.28);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
+  backdrop-filter: blur(8px);
+  font-size: 12px;
+  font-weight: 700;
+  pointer-events: none;
+}
+.ai-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2.2px solid rgba(250, 244, 230, 0.25);
+  border-top-color: #7ee0b0;
+  animation: aiSpin 0.8s linear infinite;
+  flex-shrink: 0;
+}
+.ai-loader-time {
+  font-variant-numeric: tabular-nums;
+  color: #9be7c2;
+  font-size: 11px;
+}
+@keyframes aiSpin {
+  to { transform: rotate(360deg); }
+}
+
+/* ===== VALIDACIÓN CINEMATOGRÁFICA EN TIMELINE ===== */
+.cine-val-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: rgba(255, 252, 244, 0.92);
+  border: 1px solid rgba(146, 132, 110, 0.34);
+  font-size: 11px;
+  color: #3a332a;
+  max-height: 115px;
+  overflow-y: auto;
+}
+.cine-val-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 700;
+}
+.cine-val-item {
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+.cine-val-item.ok { color: #256a4c; }
+.cine-val-item.fix { color: #9c3a22; }
 .tl-strip {
   display: flex;
   gap: 6px;

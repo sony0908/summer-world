@@ -61,12 +61,11 @@ MOVIMIENTOS DE CÁMARA ("autoMotion"):
 - "motionSpeed": número entre 0.2 y 3.0
 - "handheldAmount": número entre 0.0 y 1.0
 
-REGLAS IMPORTANTES:
-1. Usa ÚNICAMENTE los ids EXACTOS del catálogo (por ejemplo: "coastal_house", "dormer_house", "porch_house", "l_house", "tower_house", "shed", "snowy_townhouse", "snowy_watermill", "wooden_walkway", "pine", "tree", "palm", "lamp", "bench", "birds").
-2. Coloca la estructura principal cerca de camera.target (ej. alrededor de x: 0..6, z: -6..0) y separa casas al menos 9 metros entre sí para que SIEMPRE aparezcan bien encuadradas.
-3. Coloca la cámara a 14–22 m frente a camera.target, mirando directamente hacia las casas/objetos que colocaste.
-4. Si el guion pide un plano secuencia complejo, incluye 2 o 3 "keyframes" suaves.
-5. Si el guion menciona elementos que NO existen en el catálogo (por ejemplo: puente, barco, tren, personaje, auto, fogata), NO inventes ids inválidos en "props"; repórtalos en "missingAssets" con nombre y sugerencia de cómo modelarlos en estilo Ghibli.
+REGLAS IMPORTANTES (cinematografia-vertical 9:16):
+1. Usa ÚNICAMENTE los ids EXACTOS del catálogo (incluye "char_summer" si hay personaje).
+2. Coloca la estructura/sujeto principal cerca de camera.target (x: 0..6, z: -6..0), separa casas >=9m y mantén la cámara a 12–22m (nunca <5m para evitar clipping).
+3. Deja libre el 22% inferior para subtítulos; usa "focalX" (-1..1, default 0) si descentras el sujeto y movimientos suaves (motionSpeed 0.5-1.2, sin handheld en ciencia/infantil).
+4. Si el guion pide plano secuencia, incluye 2-3 "keyframes". Si faltan elementos del catálogo, repórtalos en "missingAssets".
 ${memoryContext ? `\nPREFERENCIAS APRENDIDAS DEL DIRECTOR HUMANO (RESPÉTALAS PRIORITARIAMENTE):\n${memoryContext}\n` : ''}
 
 Devuelve ÚNICAMENTE un JSON válido con esta estructura exacta:
@@ -82,7 +81,8 @@ Devuelve ÚNICAMENTE un JSON válido con esta estructura exacta:
     "paperFilter": false
   },
   "camera": {
-    "aspect": "16:9",
+    "aspect": "9:16",
+    "focalX": 0,
     "fov": 48,
     "position": [12, 9, 16],
     "target": [0, 3, -4],

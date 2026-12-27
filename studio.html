@@ -13,7 +13,19 @@
   <div id="frame-overlay" aria-hidden="true">
     <div id="frame-box">
       <div class="thirds-grid"></div>
+      <div class="safe-zone-guide">
+        <div class="sz-top"><span>UI / Título (12%)</span></div>
+        <div class="sz-bottom"><span>Zona Subtítulos / UI (22%)</span></div>
+        <div class="sz-sides"></div>
+      </div>
     </div>
+  </div>
+
+  <!-- Indicador de carga flotante para operaciones IA -->
+  <div id="ai-loader-pill" class="ai-loader-pill hidden" role="status" aria-live="polite">
+    <span class="ai-spinner" aria-hidden="true"></span>
+    <span id="ai-loader-text">Modelo trabajando…</span>
+    <span id="ai-loader-time" class="ai-loader-time">0s</span>
   </div>
 
   <!-- Barra superior de Estudio -->
@@ -80,6 +92,9 @@
           <button type="button" class="opt-pill" data-aspect="1:1">1:1</button>
         </div>
         <label class="chk-row"><input type="checkbox" id="chk-thirds" /> Mostrar guías de tercios (3×3)</label>
+        <label class="chk-row"><input type="checkbox" id="chk-safe-zone" checked /> Mostrar zona segura 9:16 (subtítulos / UI)</label>
+        <div class="ctrl-head" style="margin-top:4px;"><span>Recorte horizontal (focalX)</span><strong id="val-focal-x">0.00</strong></div>
+        <input id="sl-focal-x" type="range" min="-1" max="1" step="0.05" value="0" title="Desplaza el recorte 9:16 a izquierda/derecha para mantener al personaje en cuadro" />
       </div>
 
       <div class="ctrl-group">
@@ -391,14 +406,16 @@
           <option value="fade_black">Fundido negro</option>
         </select>
         <button id="btn-tl-save-shot" class="tl-btn" type="button" title="Guardar tus cambios en esta toma">💾 Guardar toma</button>
+        <button id="btn-tl-validate" class="tl-btn" type="button" title="Validar reglas de cinematografía vertical 9:16">✅ Validar 9:16</button>
         <select id="sel-export-preset" class="tl-select" title="Calidad de exportación 9:16">
           <option value="hd720" selected>720p 9:16</option>
           <option value="fhd1080">1080p 9:16</option>
         </select>
-        <button id="btn-export-916" class="tl-btn export-btn" type="button" title="Exportar todo el Storyboard en formato vertical 9:16">🎬 Exportar 9:16</button>
+        <button id="btn-export-916" class="tl-btn export-btn" type="button" title="Exportar todo el Storyboard en MP4 9:16">🎬 Exportar MP4</button>
         <span id="tl-time" class="tl-time">0.0s / 0.0s</span>
       </div>
     </div>
+    <div id="cine-val-bar" class="cine-val-bar hidden" aria-live="polite"></div>
     <div id="export-status-bar" class="export-status hidden" aria-live="polite"></div>
     <div id="tl-strip" class="tl-strip"></div>
   </div>

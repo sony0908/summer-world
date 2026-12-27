@@ -33,6 +33,7 @@ export function serializeSceneState({
   isSnowy,
   paperEnabled,
   aspect = 'free',
+  focalX = 0,
   camera,
   controls,
   propManager,
@@ -55,6 +56,7 @@ export function serializeSceneState({
     },
     camera: {
       aspect,
+      focalX: round2(Math.max(-1, Math.min(1, Number(focalX) || 0))),
       fov: Math.round(camera.fov),
       position: [round2(camera.position.x), round2(camera.position.y), round2(camera.position.z)],
       target: [round2(controls.target.x), round2(controls.target.y), round2(controls.target.z)],
@@ -210,6 +212,10 @@ export async function applySceneRecipe(recipe, ctx) {
   const cam = recipe.camera || {};
   if (cam.aspect && setAspect) {
     setAspect(cam.aspect);
+  }
+  if (ctx.setFocalX) {
+    const fx = cam.focalX ?? recipe.focalX ?? 0;
+    ctx.setFocalX(Math.max(-1, Math.min(1, Number(fx) || 0)));
   }
   if (typeof cam.fov === 'number') {
     camera.fov = THREE.MathUtils.clamp(cam.fov, 24, 82);

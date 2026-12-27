@@ -21,10 +21,11 @@ function estimateSeconds(words) {
 }
 
 export class ScriptStudio {
-  constructor({ driveSync, showToast, onSendTo3D }) {
+  constructor({ driveSync, showToast, onSendTo3D, onBusyChange }) {
     this.driveSync = driveSync;
     this.showToast = showToast || (() => {});
     this.onSendTo3D = onSendTo3D || (() => {});
+    this.onBusyChange = onBusyChange || (() => {});
     this.blocks = [];
 
     // Referencias DOM
@@ -566,9 +567,10 @@ export class ScriptStudio {
     } catch { /* ignore */ }
   }
 
-  _setBusy(busy) {
+  _setBusy(busy, label = 'Gemini trabajando en tu guion…') {
     if (this.btnGenerate) this.btnGenerate.disabled = busy;
     if (this.btnAlt) this.btnAlt.disabled = busy;
     if (this.btnHooks) this.btnHooks.disabled = busy;
+    this.onBusyChange(busy, label);
   }
 }

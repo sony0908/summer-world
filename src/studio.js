@@ -19,6 +19,10 @@ import { StoryboardPlayer } from './studio/StoryboardPlayer.js';
 import { ScriptStudio } from './studio/ScriptStudio.js';
 import { VideoExporter } from './export/VideoExporter.js';
 import {
+  validateStoryboardCinematography,
+  applySafeCinematographyFixes,
+} from './studio/CinematographyValidator.js';
+import {
   serializeSceneState,
   applySceneRecipe,
   loadDirectorMemory,
@@ -113,6 +117,49 @@ let activeGetHeight = () => 0;
 
 const propManager = new ScenePropManager(scene, currentPreset);
 const director = new CameraDirector(camera, controls, renderer);
+
+// Conectar contexto anti-clipping (terreno + bounding boxes de estructuras colocadas)
+const _tmpObstacleBox = new THREE.Box3();
+director.setCollisionContext({
+  getGroundHeight: (x, z) => (activeGetHeight ? activeGetHeight(x, z) : 0),
+  getObstacleBoxes: () => {
+    const boxes = [];
+    for (const item of propManager.items) {
+      if (!item?.object || item.type === 'birds') continue;
+      const box = _tmpObstacleBox.setFromObject(item.object).clone();
+      if (!box.isEmpty()) boxes.push(box);
+    }
+    return boxes;
+  },
+});
+
+// Indicador de carga flotante (spinner + cronómetro) para todas las llamadas a IA
+const aiLoaderPill = document.getElementById('ai-loader-pill');
+const aiLoaderText = document.getElementById('ai-loader-text');
+const aiLoaderTime = document.getElementById('ai-loader-time');
+let aiLoaderTimer = null;
+let aiLoaderStartMs = 0;
+
+function setAiLoader(active, label = 'Gemini trabajando…') {
+  if (!aiLoaderPill) return;
+  if (active) {
+    aiLoaderStartMs = performance.now();
+    if (aiLoaderText) aiLoaderText.textContent = label;
+    if (aiLoaderTime) aiLoaderTime.textContent = '0s';
+    aiLoaderPill.classList.remove('hidden');
+    if (aiLoaderTimer) clearInterval(aiLoaderTimer);
+    aiLoaderTimer = setInterval(() => {
+      const sec = Math.floor((performance.now() - aiLoaderStartMs) / 1000);
+      if (aiLoaderTime) aiLoaderTime.textContent = `${sec}s`;
+    }, 500);
+  } else {
+    if (aiLoaderTimer) {
+      clearInterval(aiLoaderTimer);
+      aiLoaderTimer = null;
+    }
+    aiLoaderPill.classList.add('hidden');
+  }
+}
 const previewCanvas = document.getElementById('asset-preview-canvas');
 const assetPreviewer = previewCanvas ? new AssetPreviewer(previewCanvas, currentPreset) : null;
 let activeTab = 'camera';
@@ -321,14 +368,33 @@ document.querySelectorAll('.tab-btn').forEach((btn) => {
 
 document.getElementById('sel-location').addEventListener('change', (e) => loadLocation(e.target.value));
 
-// Encuadre cinematográfico (Libre / 16:9 / 9:16 / 1:1)
+// Encuadre cinematográfico (Libre / 16:9 / 9:16 / 1:1) + zona segura + focalX por toma
 let currentAspect = 'free';
+let currentFocalX = 0;
 const frameBox = document.getElementById('frame-box');
+const chkSafeZone = document.getElementById('chk-safe-zone');
+const slFocalX = document.getElementById('sl-focal-x');
+const valFocalX = document.getElementById('val-focal-x');
+
+function setCurrentFocalX(val, { syncActiveShot = false } = {}) {
+  currentFocalX = Math.max(-1, Math.min(1, Number(val) || 0));
+  if (slFocalX) slFocalX.value = String(currentFocalX);
+  if (valFocalX) valFocalX.textContent = currentFocalX.toFixed(2);
+  if (syncActiveShot && activeStoryboard?.shots?.[activeShotIndex]) {
+    if (!activeStoryboard.shots[activeShotIndex].camera) {
+      activeStoryboard.shots[activeShotIndex].camera = {};
+    }
+    activeStoryboard.shots[activeShotIndex].camera.focalX = Math.round(currentFocalX * 100) / 100;
+  }
+  updateAspectOverlay();
+}
+
 function updateAspectOverlay() {
   if (currentAspect === 'free') {
-    frameBox.classList.remove('cropped');
+    frameBox.classList.remove('cropped', 'show-safe-zone');
     frameBox.style.width = '100%';
     frameBox.style.height = '100%';
+    frameBox.style.transform = '';
     return;
   }
   const vw = window.innerWidth;
@@ -342,8 +408,14 @@ function updateAspectOverlay() {
     w = h * r;
   }
   frameBox.classList.add('cropped');
+  frameBox.classList.toggle('show-safe-zone', currentAspect === '9:16' && Boolean(chkSafeZone?.checked));
   frameBox.style.width = `${Math.round(w)}px`;
   frameBox.style.height = `${Math.round(h)}px`;
+
+  // Desplazamiento horizontal idéntico a VideoExporter._computeSourceCrop
+  const maxShiftPx = Math.max(0, (vw - w) * 0.5);
+  const shiftPx = Math.round(currentFocalX * maxShiftPx);
+  frameBox.style.transform = shiftPx !== 0 ? `translateX(${shiftPx}px)` : '';
 }
 
 document.querySelectorAll('.opt-pill').forEach((btn) => {
@@ -356,6 +428,8 @@ document.querySelectorAll('.opt-pill').forEach((btn) => {
 document.getElementById('chk-thirds').addEventListener('change', (e) => {
   frameBox.classList.toggle('show-thirds', e.target.checked);
 });
+chkSafeZone?.addEventListener('change', () => updateAspectOverlay());
+slFocalX?.addEventListener('input', (e) => setCurrentFocalX(e.target.value, { syncActiveShot: true }));
 
 // FOV y movimiento automático
 const slFov = document.getElementById('sl-fov');
@@ -887,6 +961,7 @@ function getCurrentSceneSnapshot() {
     isSnowy,
     paperEnabled: btnStPaper.classList.contains('active'),
     aspect: currentAspect,
+    focalX: currentFocalX,
     camera,
     controls,
     propManager,
@@ -925,6 +1000,7 @@ async function applyRecipeToStudio(recipe) {
       });
       updateAspectOverlay();
     },
+    setFocalX: (fx) => setCurrentFocalX(fx),
     camera,
     controls,
     propManager,
@@ -1094,37 +1170,104 @@ const videoExporter = new VideoExporter({
   },
 });
 
+const btnTlValidate = document.getElementById('btn-tl-validate');
+const cineValBar = document.getElementById('cine-val-bar');
+
+function renderCinematographyValidation({ showIfAllOk = true } = {}) {
+  if (!cineValBar || !activeStoryboard?.shots?.length) return null;
+  const report = validateStoryboardCinematography(activeStoryboard);
+  if (!showIfAllOk && report.issueCount === 0) {
+    cineValBar.classList.add('hidden');
+    return report;
+  }
+  cineValBar.classList.remove('hidden');
+  cineValBar.innerHTML = '';
+
+  const head = document.createElement('div');
+  head.className = 'cine-val-head';
+  head.innerHTML = `<span>🎬 Validación 9:16: ${report.okCount}/${report.total} tomas OK${report.issueCount ? ` · ${report.issueCount} por ajustar` : ''}</span>`;
+
+  const actions = document.createElement('div');
+  actions.style.display = 'flex';
+  actions.style.gap = '4px';
+
+  if (report.fixableCount > 0) {
+    const fixBtn = document.createElement('button');
+    fixBtn.type = 'button';
+    fixBtn.className = 'mini-btn';
+    fixBtn.textContent = `✨ Auto-corregir (${report.fixableCount})`;
+    fixBtn.addEventListener('click', async () => {
+      const fixed = applySafeCinematographyFixes(activeStoryboard);
+      if (fixed > 0) {
+        await storyboardPlayer.goToShot(activeShotIndex, { transition: 'cut', keepPlaying: false });
+        showToast(`Auto-corregidos ${fixed} ajustes técnicos seguros`);
+      }
+      renderCinematographyValidation({ showIfAllOk: true });
+    });
+    actions.appendChild(fixBtn);
+  }
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'mini-btn';
+  closeBtn.textContent = '×';
+  closeBtn.addEventListener('click', () => cineValBar.classList.add('hidden'));
+  actions.appendChild(closeBtn);
+  head.appendChild(actions);
+  cineValBar.appendChild(head);
+
+  for (const s of report.shots) {
+    const row = document.createElement('div');
+    row.className = `cine-val-item ${s.status === 'OK' ? 'ok' : 'fix'}`;
+    row.textContent = s.status === 'OK'
+      ? `✓ Toma #${s.shotNumber}: OK`
+      : `⚠ Toma #${s.shotNumber} (Ajustar): ${s.issues.join(' · ')}`;
+    cineValBar.appendChild(row);
+  }
+  return report;
+}
+
+btnTlValidate?.addEventListener('click', () => {
+  if (!storyboardPlayer.hasShots()) {
+    showToast('Crea o carga un Storyboard primero');
+    return;
+  }
+  renderCinematographyValidation({ showIfAllOk: true });
+});
+
 videoExporter.onStateChange(({ isExporting }) => {
   if (btnExport916) {
     btnExport916.classList.toggle('exporting', isExporting);
-    btnExport916.textContent = isExporting ? '⏹ Cancelar 9:16' : '🎬 Exportar 9:16';
+    btnExport916.textContent = isExporting ? '⏹ Cancelar MP4' : '🎬 Exportar MP4';
   }
   if (selExportPreset) selExportPreset.disabled = isExporting;
+  if (btnTlValidate) btnTlValidate.disabled = isExporting;
   if (btnTlPlay) btnTlPlay.disabled = isExporting;
   if (btnTlStop) btnTlStop.disabled = isExporting;
   if (btnTlPrev) btnTlPrev.disabled = isExporting;
   if (btnTlNext) btnTlNext.disabled = isExporting;
 });
 
-videoExporter.onProgress(({ percent, currentShot, totalShots, liveFps, elapsedSec }) => {
+videoExporter.onProgress(({ percent, currentShot, totalShots, liveFps, elapsedSec, codec }) => {
   if (!exportStatusBar) return;
   exportStatusBar.classList.remove('hidden');
   exportStatusBar.classList.add('running');
-  exportStatusBar.textContent = `🔴 Exportando 9:16 · Toma ${currentShot}/${totalShots} · ${percent.toFixed(0)}% · ${liveFps} fps · ${elapsedSec}s`;
+  exportStatusBar.textContent = `🔴 ${codec || 'MP4'} · Toma ${currentShot}/${totalShots} · ${percent.toFixed(0)}% · ${liveFps} fps · ${elapsedSec}s`;
 });
 
 videoExporter.onComplete(async ({ blob, filename, metrics }) => {
-  const summary = `✅ ${metrics.resolution} (${metrics.codec}) · ${metrics.avgFps} fps · ${metrics.elapsedSec}s export · ${metrics.sizeMB} MB`;
+  const summary = `✅ ${metrics.resolution} (${metrics.codec}) · ${metrics.avgFps} fps (mín ${metrics.minFps}) · ${metrics.elapsedSec}s · ${metrics.sizeMB} MB (${metrics.realMbps} Mbps)`;
   if (exportStatusBar) {
     exportStatusBar.classList.remove('hidden', 'running');
     exportStatusBar.textContent = summary;
   }
-  showToast(`Video 9:16 listo: ${metrics.avgFps} fps · ${metrics.sizeMB} MB`);
+  console.info('[VideoExporter 9:16]', metrics);
+  showToast(`MP4 listo: ${metrics.avgFps} fps · ${metrics.sizeMB} MB · ${metrics.codec}`);
 
   if (driveSync.isConnected() && chkDriveAutosave?.checked && blob) {
     try {
       showToast('Subiendo corto 9:16 a Google Drive…');
-      await driveSync.uploadBlob('videos', filename, blob, blob.type || 'video/webm');
+      await driveSync.uploadBlob('videos', filename, blob, blob.type || 'video/mp4');
       showToast(`Guardado en Drive: GhibliStudio/videos/${filename}`);
     } catch (err) {
       console.error(err);
@@ -1146,6 +1289,15 @@ btnExport916?.addEventListener('click', async () => {
   if (!storyboardPlayer.hasShots()) {
     showToast('Crea o carga un Storyboard primero');
     return;
+  }
+  // Ejecutar checklist cinematográfico pre-exportación (auto-corrige solo parámetros técnicos seguros si existen)
+  const preReport = renderCinematographyValidation({ showIfAllOk: false });
+  if (preReport && preReport.fixableCount > 0) {
+    const fixed = applySafeCinematographyFixes(activeStoryboard);
+    if (fixed > 0) {
+      showToast(`Ajustados ${fixed} límites anti-clipping/focalX antes de exportar`);
+      renderCinematographyValidation({ showIfAllOk: false });
+    }
   }
   try {
     const presetId = selExportPreset?.value || 'hd720';
@@ -1265,6 +1417,7 @@ btnAiScript?.addEventListener('click', async () => {
   const durationSec = Number(aiDurationEl?.value) || 45;
   btnAiScript.disabled = true;
   btnAiScript.textContent = '⏳ Redactando guion…';
+  setAiLoader(true, 'Gemini redactando guion…');
   try {
     let result = null;
     let apiErr = '';
@@ -1305,6 +1458,7 @@ btnAiScript?.addEventListener('click', async () => {
       }
     }
   } finally {
+    setAiLoader(false);
     btnAiScript.disabled = false;
     btnAiScript.textContent = '📝 1. Redactar guion narrativo';
   }
@@ -1316,6 +1470,7 @@ btnAiScript?.addEventListener('click', async () => {
 const scriptStudio = new ScriptStudio({
   driveSync,
   showToast,
+  onBusyChange: (busy, label) => setAiLoader(busy, label),
   onSendTo3D: ({ title, genre, scriptText }) => {
     if (aiGenreEl && genre) aiGenreEl.value = genre;
     if (aiIdeaEl && title) aiIdeaEl.value = title;
@@ -1344,22 +1499,31 @@ btnAiGenerate?.addEventListener('click', async () => {
   const title = (aiIdeaEl?.value?.trim() || script.slice(0, 50)).slice(0, 60);
   btnAiGenerate.disabled = true;
   btnAiGenerate.textContent = '⏳ Dirigiendo storyboard…';
+  setAiLoader(true, 'Gemini dirigiendo tomas 9:16…');
   try {
     let storyboard = null;
     let apiErr = '';
     try {
-      const res = await fetch('/api/direct-storyboard', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title,
-          genre,
-          script,
-          catalog: STUDIO_ASSET_CATALOG,
-          driveAssets: cachedDriveAssetNames,
-          memoryContext: buildMemoryPromptContext(directorMemory, genre),
-        }),
-      });
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 32000);
+      let res;
+      try {
+        res = await fetch('/api/direct-storyboard', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: ctrl.signal,
+          body: JSON.stringify({
+            title,
+            genre,
+            script,
+            catalog: STUDIO_ASSET_CATALOG,
+            driveAssets: cachedDriveAssetNames,
+            memoryContext: buildMemoryPromptContext(directorMemory, genre),
+          }),
+        });
+      } finally {
+        clearTimeout(timer);
+      }
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.storyboard) {
         storyboard = data.storyboard;
@@ -1368,7 +1532,9 @@ btnAiGenerate?.addEventListener('click', async () => {
         console.warn('direct-storyboard API:', apiErr);
       }
     } catch (err) {
-      apiErr = err?.message || 'Sin conexión a /api/direct-storyboard';
+      apiErr = err?.name === 'AbortError'
+        ? 'Tiempo agotado (>32s) esperando a Gemini'
+        : (err?.message || 'Sin conexión a /api/direct-storyboard');
     }
 
     if (!storyboard || !Array.isArray(storyboard.shots) || storyboard.shots.length === 0) {
@@ -1381,6 +1547,7 @@ btnAiGenerate?.addEventListener('click', async () => {
     activeStoryboard = storyboard;
     activeShotIndex = 0;
     await storyboardPlayer.setStoryboard(storyboard, { autoStartShot: 0 });
+    renderCinematographyValidation({ showIfAllOk: false });
     renderMissingAssets(storyboard.missingAssets);
 
     // Registrar activos faltantes automáticamente en wishlist (local + Drive)
@@ -1400,6 +1567,7 @@ btnAiGenerate?.addEventListener('click', async () => {
     console.error(err);
     showToast('No se pudo generar el storyboard');
   } finally {
+    setAiLoader(false);
     btnAiGenerate.disabled = false;
     btnAiGenerate.textContent = '🎬 2. Crear Storyboard (9:16)';
   }

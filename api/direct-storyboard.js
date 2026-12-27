@@ -95,7 +95,6 @@ ${driveList}
 LOCACIONES DISPONIBLES ("location"):
 - "diorama" (Escenario Diorama Explicativo: plataforma flotante con prado limpio, ideal para ciencia, datos curiosos y explicaciones; zona útil x: -10..10, z: -10..10)
 - "island" (Isla Costera con colinas, mar, playa y bosque; tierra firme ideal x: -10..16, z: -12..12)
-- "villa_san_pedro" (Villa San Pedro en Pucón, pueblo real con calles y casas; zona central x: -14..14, z: -14..14)
 - "clean" (Set Limpio de prado plano infinito; zona útil x: -18..18, z: -18..18)
 
 ILUMINACIÓN ("lightingIndex"):

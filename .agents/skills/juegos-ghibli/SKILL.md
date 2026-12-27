@@ -103,14 +103,13 @@ Cuando el usuario entregue una **fotografía** (una casa, calle, objeto, habitac
 - `shaders/rockMaterial.js` — 3 bandas cel-shaded + nieve superior (`uSnowAmount`) + niebla/rayos.
 - `shaders/bushMaterial.js`, `shaders/treeMaterial.js`, `shaders/grassMaterial.js` — Follaje Voronoi con viento (`uWindStrength`), fade por franjas horizontales al acercarse, nieve superior (`uSnowAmount`), niebla y rayos.
 
-### Modelos 3D, Atmósfera y Escáner de Mapas (`src/world/`, `src/map/`, `src/player/`)
+### Modelos 3D y Atmósfera (`src/world/`, `src/player/`)
 - **Terreno y jugador:** `TerrainBuilder.js` (con `aDepression`), `WorldManager.js`, `FirstPersonController.js` (colisiones BVH + joystick táctil flotante 360° con auto-sprint y cámara simultánea en celular).
 - **Naturaleza:** `RockBuilder.js` (5 arquetipos), `BushBuilder.js` (Voronoi 1,280 tris), `GrassBuilder.js` (~2,200 matas instanciadas), `TreeBuilder.js` (5 especies), `PineBuilder.js` (pino cónico oscuro ~6,520 tris), `PalmBuilder.js` (palmera estilizada), `BirdBuilder.js` (bandada GPU).
 - **Arquitectura hermética y Kit Modular:** `HouseBuilder.js` (7 tipos de casas), `ModularKit.js` (19 piezas armables, techos acanalados / tejas / 4 aguas nevado con margen de madera, persianas con lamas y tapaventanas de madera), `ModularAssembler.js` (cascos continuos sin costuras + Combinador modular), `WinterVillageKit.js` (11 piezas medievales nevadas + molino de agua + casa alpina).
 - **Mobiliario:** `PropBuilder.js` (farol curvo y banca de madera con opción `{ snowy: true }`).
 - **Clima dinámico:** `RainSystem.js` (4,200 gotas de tormenta vs 2,800 copos circulares de nieve mutuamente excluyentes), `LightningSystem.js` (rayos 3D ramificados), `LowMistSystem.js` (88 nubes bajas difuminadas entre los árboles).
-- **Escáner de Mapa Real Ghibli (`map.html`, `src/map/`):** `GeoDataLoader.js` (relieve satelital AWS Terrarium + OpenStreetMap), `VillaSanPedroMap.js` (plano exacto de Villa San Pedro, Pucón), `MapTerrainMaterial.js`, `RealMapWorld.js` (validación estricta contra caminos + minimapa en vivo).
-- **Estudio de Grabación 3D (`studio.html`, `src/studio/`):** `CameraDirector.js` (keyframes Catmull-Rom con suavizado cinematográfico, movimientos automáticos órbita/travelling/aéreo, guías `16:9`/`9:16`/`1:1` + tercios, grabación real WebM via `MediaRecorder` y capturas PNG), `ScenePropManager.js` (colocación/rotación/escala de casas, árboles, props, pájaros e importador de modelos `.glb`/`.gltf` con shader *cel-shaded gouache* + líneas a mano automáticas) y cambio en vivo entre locaciones (*Isla Costera*, *Villa San Pedro* y *Set Limpio*).
+- **Estudio de Grabación 3D (`studio.html`, `src/studio/`):** `CameraDirector.js` (keyframes Catmull-Rom con suavizado cinematográfico, movimientos automáticos órbita/travelling/aéreo, guías `16:9`/`9:16`/`1:1` + tercios, grabación real WebM via `MediaRecorder` y capturas PNG), `ScenePropManager.js` (colocación/rotación/escala de casas, árboles, props, pájaros e importador de modelos `.glb`/`.gltf` con shader *cel-shaded gouache* + líneas a mano automáticas) y cambio en vivo entre locaciones (*Isla Costera*, *Diorama Explicativo* y *Set Limpio*).
 - **Catálogo 3D interactivo:** `catalog.html` + `src/catalog.js` (órbita, combinador modular lateral desplegable, rotación `E`, filtro de papel `P` y modo nieve `N`).
 
 ---

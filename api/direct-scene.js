@@ -46,7 +46,7 @@ ${catalogList}
 
 LOCACIONES DISPONIBLES ("location"):
 - "island" (Isla Costera con colinas, mar, playa y árboles; tierra firme ideal alrededor de x: -12..18, z: -14..14)
-- "villa_san_pedro" (Villa San Pedro en Pucón, pueblo real con calles y casas; zona central alrededor de x: -16..16, z: -16..16)
+- "diorama" (Escenario Diorama Explicativo: plataforma flotante con prado limpio; zona central x: -10..10, z: -10..10)
 - "clean" (Set Limpio de prado plano infinito para armar desde cero; zona central x: -20..20, z: -20..20)
 
 ILUMINACIÓN ("lightingIndex"):
@@ -72,7 +72,7 @@ ${memoryContext ? `\nPREFERENCIAS APRENDIDAS DEL DIRECTOR HUMANO (RESPÉTALAS PR
 Devuelve ÚNICAMENTE un JSON válido con esta estructura exacta:
 {
   "title": "Nombre corto de la escena",
-  "location": "island" | "villa_san_pedro" | "clean",
+  "location": "island" | "diorama" | "clean",
   "atmosphere": {
     "lightingIndex": 0,
     "weather": 0.35,

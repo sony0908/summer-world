@@ -156,8 +156,8 @@ export async function applySceneRecipe(recipe, ctx) {
   } = ctx;
 
   if (recipe.location) {
-    const loc = recipe.location === 'pucon' ? 'villa_san_pedro' : recipe.location;
-    if (['island', 'villa_san_pedro', 'clean', 'diorama'].includes(loc)) {
+    const loc = (recipe.location === 'pucon' || recipe.location === 'villa_san_pedro') ? 'island' : recipe.location;
+    if (['island', 'clean', 'diorama'].includes(loc)) {
       await loadLocation(loc);
     }
   }
@@ -637,11 +637,10 @@ export function generateLocalRecipeFromScript(scriptText, memory = null) {
   const txt = (scriptText || '').toLowerCase();
 
   // 1. Locación
-  let location = 'clean';
-  if (/(pueblo|pucon|puc[oó]n|villa|calle|barrio|avenida)/.test(txt)) location = 'villa_san_pedro';
-  else if (/(isla|mar|playa|costa|colina|oceano|oc[eé]ano|acantilado)/.test(txt)) location = 'island';
+  let location = 'island';
+  if (/(isla|mar|playa|costa|colina|oceano|oc[eé]ano|acantilado)/.test(txt)) location = 'island';
   else if (/(set|vac[ií]o|estudio|prado)/.test(txt)) location = 'clean';
-  else location = 'island';
+  else if (/(diorama|explica|ciencia|dato|historia)/.test(txt)) location = 'diorama';
 
   // 2. Iluminación (0=Tarde, 1=Atardecer/Ocaso, 2=Mediodía, 3=Noche)
   let lightingIndex = 0; // Tarde

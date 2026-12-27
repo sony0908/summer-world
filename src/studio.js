@@ -11,9 +11,6 @@ import { WorldManager } from './world/WorldManager.js';
 import { createRainSystem } from './world/RainSystem.js';
 import { createLightningSystem } from './world/LightningSystem.js';
 import { createLowMistSystem } from './world/LowMistSystem.js';
-import { fetchElevationSampler } from './map/GeoDataLoader.js';
-import { getVillaSanPedroData } from './map/VillaSanPedroMap.js';
-import { RealMapWorld, MAP_WORLD_SIZE } from './map/RealMapWorld.js';
 import { CameraDirector } from './studio/CameraDirector.js';
 import { ScenePropManager, STUDIO_ASSET_CATALOG } from './studio/ScenePropManager.js';
 import { AssetPreviewer } from './studio/AssetPreviewer.js';
@@ -176,27 +173,6 @@ async function loadLocation(locId) {
     controls.target.set(sp.x, sp.y + 2, sp.z - 6);
     controls.update();
     showToast('Locación: Isla Costera');
-  } else if (locId === 'villa_san_pedro') {
-    showToast('Cargando Villa San Pedro, Pucón…');
-    const elev = await fetchElevationSampler(-39.2689, -71.7853, MAP_WORLD_SIZE);
-    const osm = getVillaSanPedroData();
-    const baseH = elev.getHeight(0, 10);
-    const heightFn = (x, z) => {
-      const raw = elev.getHeight(x, z);
-      const dx = Math.max(0, Math.abs(x - 10) - 96);
-      const dz = Math.max(0, Math.abs(z + 4) - 96);
-      const outer = Math.min(1, Math.hypot(dx, dz) / 48);
-      return baseH + (raw - baseH) * (0.14 + 0.86 * outer * outer);
-    };
-    const rw = new RealMapWorld(scene, currentPreset);
-    rw.buildFromGeoData({ getHeight: heightFn, osm, seed: 3926 });
-    activeWorld = rw;
-    activeGetHeight = rw.getHeight;
-    const sp = rw.getSpawnPoint();
-    camera.position.set(sp.x + 12, sp.y + 9, sp.z + 16);
-    controls.target.set(sp.x + 4, sp.y + 3, sp.z - 22);
-    controls.update();
-    showToast('Locación: Villa San Pedro, Pucón');
   } else if (locId === 'diorama') {
     // Escenario Diorama / Explicativo: plataforma flotante estilo Ghibli
     cleanSetGroup = new THREE.Group();

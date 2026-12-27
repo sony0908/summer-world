@@ -17,6 +17,7 @@ import { AssetPreviewer } from './studio/AssetPreviewer.js';
 import { GoogleDriveSync } from './studio/GoogleDriveSync.js';
 import { StoryboardPlayer } from './studio/StoryboardPlayer.js';
 import { ScriptStudio } from './studio/ScriptStudio.js';
+import { VideoExporter } from './export/VideoExporter.js';
 import {
   serializeSceneState,
   applySceneRecipe,
@@ -1057,6 +1058,105 @@ btnTlSaveShot?.addEventListener('click', () => {
   showToast(`Toma #${activeShotIndex + 1} actualizada 💾`);
 });
 
+// =========================================================================
+// 6B. EXPORTACIÓN SECUENCIAL 9:16 (P0.1 — VideoExporter + Métricas reales)
+// =========================================================================
+const selExportPreset = document.getElementById('sel-export-preset');
+const btnExport916 = document.getElementById('btn-export-916');
+const exportStatusBar = document.getElementById('export-status-bar');
+
+let prevAspectBeforeExport = 'free';
+let wasDrawerOpenBeforeExport = false;
+
+const videoExporter = new VideoExporter({
+  renderer,
+  storyboardPlayer,
+  onBeforeStart: () => {
+    prevAspectBeforeExport = currentAspect;
+    wasDrawerOpenBeforeExport = drawer.classList.contains('open');
+    // Forzar encuadre 9:16 y cerrar drawer para despejar pantalla durante exportación
+    currentAspect = '9:16';
+    document.querySelectorAll('.opt-pill').forEach((b) => b.classList.toggle('active', b.dataset.aspect === '9:16'));
+    updateAspectOverlay();
+    drawer.classList.remove('open');
+    toggleDrawerBtn.classList.remove('active');
+    propManager.selectItem(null);
+    propManager.resetPathsToStart(activeGetHeight);
+  },
+  onAfterStop: () => {
+    currentAspect = prevAspectBeforeExport;
+    document.querySelectorAll('.opt-pill').forEach((b) => b.classList.toggle('active', b.dataset.aspect === currentAspect));
+    updateAspectOverlay();
+    if (wasDrawerOpenBeforeExport && window.innerWidth > 900) {
+      drawer.classList.add('open');
+      toggleDrawerBtn.classList.add('active');
+    }
+  },
+});
+
+videoExporter.onStateChange(({ isExporting }) => {
+  if (btnExport916) {
+    btnExport916.classList.toggle('exporting', isExporting);
+    btnExport916.textContent = isExporting ? '⏹ Cancelar 9:16' : '🎬 Exportar 9:16';
+  }
+  if (selExportPreset) selExportPreset.disabled = isExporting;
+  if (btnTlPlay) btnTlPlay.disabled = isExporting;
+  if (btnTlStop) btnTlStop.disabled = isExporting;
+  if (btnTlPrev) btnTlPrev.disabled = isExporting;
+  if (btnTlNext) btnTlNext.disabled = isExporting;
+});
+
+videoExporter.onProgress(({ percent, currentShot, totalShots, liveFps, elapsedSec }) => {
+  if (!exportStatusBar) return;
+  exportStatusBar.classList.remove('hidden');
+  exportStatusBar.classList.add('running');
+  exportStatusBar.textContent = `🔴 Exportando 9:16 · Toma ${currentShot}/${totalShots} · ${percent.toFixed(0)}% · ${liveFps} fps · ${elapsedSec}s`;
+});
+
+videoExporter.onComplete(async ({ blob, filename, metrics }) => {
+  const summary = `✅ ${metrics.resolution} (${metrics.codec}) · ${metrics.avgFps} fps · ${metrics.elapsedSec}s export · ${metrics.sizeMB} MB`;
+  if (exportStatusBar) {
+    exportStatusBar.classList.remove('hidden', 'running');
+    exportStatusBar.textContent = summary;
+  }
+  showToast(`Video 9:16 listo: ${metrics.avgFps} fps · ${metrics.sizeMB} MB`);
+
+  if (driveSync.isConnected() && chkDriveAutosave?.checked && blob) {
+    try {
+      showToast('Subiendo corto 9:16 a Google Drive…');
+      await driveSync.uploadBlob('videos', filename, blob, blob.type || 'video/webm');
+      showToast(`Guardado en Drive: GhibliStudio/videos/${filename}`);
+    } catch (err) {
+      console.error(err);
+      showToast('Video descargado en PC, pero falló la subida a Drive');
+    }
+  }
+});
+
+btnExport916?.addEventListener('click', async () => {
+  if (videoExporter.isExporting) {
+    videoExporter.cancel();
+    if (exportStatusBar) {
+      exportStatusBar.classList.remove('running');
+      exportStatusBar.textContent = '⏹ Exportación 9:16 cancelada.';
+    }
+    showToast('Exportación 9:16 cancelada');
+    return;
+  }
+  if (!storyboardPlayer.hasShots()) {
+    showToast('Crea o carga un Storyboard primero');
+    return;
+  }
+  try {
+    const presetId = selExportPreset?.value || 'hd720';
+    const title = activeStoryboard?.title || 'corto-916';
+    await videoExporter.exportStoryboard({ presetId, title });
+  } catch (err) {
+    console.error(err);
+    showToast(err?.message || 'Error al exportar 9:16');
+  }
+});
+
 async function loadStoryboardShot(idx) {
   await storyboardPlayer.goToShot(idx, { transition: 'cut', keepPlaying: false });
 }
@@ -1685,8 +1785,9 @@ function animate() {
   sunLight.target.updateMatrixWorld();
 
   paperPost.render(scene, camera);
+  videoExporter.captureFrame();
 
-  if (assetPreviewer && drawer.classList.contains('open') && activeTab === 'scene' && !director.isRecording) {
+  if (assetPreviewer && drawer.classList.contains('open') && activeTab === 'scene' && !director.isRecording && !videoExporter.isExporting) {
     assetPreviewer.render(dt, elapsed);
   }
 }

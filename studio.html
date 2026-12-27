@@ -390,9 +390,15 @@
           <option value="fade_black">Fundido negro</option>
         </select>
         <button id="btn-tl-save-shot" class="tl-btn" type="button" title="Guardar tus cambios en esta toma">💾 Guardar toma</button>
+        <select id="sel-export-preset" class="tl-select" title="Calidad de exportación 9:16">
+          <option value="hd720" selected>720p 9:16</option>
+          <option value="fhd1080">1080p 9:16</option>
+        </select>
+        <button id="btn-export-916" class="tl-btn export-btn" type="button" title="Exportar todo el Storyboard en formato vertical 9:16">🎬 Exportar 9:16</button>
         <span id="tl-time" class="tl-time">0.0s / 0.0s</span>
       </div>
     </div>
+    <div id="export-status-bar" class="export-status hidden" aria-live="polite"></div>
     <div id="tl-strip" class="tl-strip"></div>
   </div>
 

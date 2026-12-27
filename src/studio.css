@@ -653,6 +653,32 @@ input[type="range"] {
   color: #5c5347;
   font-variant-numeric: tabular-nums;
 }
+.tl-btn.export-btn {
+  background: #b54d32;
+  border-color: #9e3f27;
+  color: #fffdf7;
+  font-weight: 700;
+}
+.tl-btn.export-btn.exporting {
+  background: #c93b2b;
+  border-color: #a62b1d;
+  animation: recPulse 1.1s infinite ease-in-out;
+}
+.export-status {
+  font-size: 11px;
+  font-weight: 700;
+  color: #2c2721;
+  background: rgba(47, 125, 91, 0.14);
+  border: 1px solid rgba(47, 125, 91, 0.35);
+  border-radius: 7px;
+  padding: 4px 9px;
+  font-variant-numeric: tabular-nums;
+}
+.export-status.running {
+  background: rgba(181, 77, 50, 0.14);
+  border-color: rgba(181, 77, 50, 0.42);
+  color: #7d2814;
+}
 .tl-strip {
   display: flex;
   gap: 6px;

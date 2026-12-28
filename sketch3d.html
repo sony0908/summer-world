@@ -4,65 +4,53 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2323252a'/%3E%3Cpath d='M8 22l3-9 11-5 2 2-5 11-9 3z' fill='%23f2efe8'/%3E%3C/svg%3E" />
-  <title>Sketch3D — Dibujo 3D estilo Feather</title>
+  <title>Sketch3D — Dibujo 3D</title>
 </head>
 <body>
   <!-- Lienzo 3D vacío protagonista + Overlay 2D de baja latencia -->
   <div id="sketch-stage"></div>
   <canvas id="sketch-overlay-2d" aria-hidden="true"></canvas>
 
-  <!-- Barra superior minimalista (cápsulas oscuras estilo Feather 3D) -->
+  <!-- Barra superior mínima (igual al reel de Feather 3D) -->
   <header id="sketch-topbar">
     <div class="tb-capsule">
       <a href="./studio.html" class="ic-btn" title="Volver al Estudio">⌂</a>
-      <button id="btn-sk-reset-cam" class="ic-btn" type="button" title="Centrar cámara">🎯</button>
-      <button id="btn-sk-clear" class="ic-btn danger" type="button" title="Limpiar trazos">🗑</button>
-      <span id="sk-stroke-count" class="cap-meta">0</span>
-    </div>
-
-    <div id="profile-mode-pill" class="tb-capsule" role="group" aria-label="Modo de perfil de guía">
-      <button type="button" class="ic-btn text-ic active" data-profile-mode="recto" title="Limpia líneas a segmentos rectos 0°/45°/90° (ideal arquitectura)">Recto</button>
-      <button type="button" class="ic-btn text-ic" data-profile-mode="suave" title="Suaviza la curva manteniendo forma orgánica">Suave</button>
-      <button type="button" class="ic-btn text-ic" data-profile-mode="libre" title="Usa el trazo crudo tal como lo dibujas">Libre</button>
+      <button id="btn-sk-reset-cam" class="ic-btn" type="button" title="Centrar vista">🎯</button>
+      <button id="btn-sk-clear" class="ic-btn danger" type="button" title="Limpiar lienzo">🗑</button>
     </div>
 
     <div class="tb-capsule">
-      <button id="btn-sk-guides" class="ic-btn text-ic" type="button" title="Ver, seleccionar o borrar Guías/Ejes 3D">📐 <span id="sk-guide-count">1</span></button>
-      <button id="btn-sk-guide-vis" class="ic-btn active" type="button" title="Mostrar / Ocultar Guía 3D">👁</button>
-      <button id="btn-sk-mirror" class="ic-btn" type="button" title="Simetría Espejo X">🪞</button>
+      <button id="btn-sk-mirror" class="ic-btn" type="button" title="Simetría espejo">🪞</button>
       <button id="btn-sk-dark" class="ic-btn" type="button" title="Modo oscuro / claro">🌙</button>
       <button id="btn-sk-lite" class="ic-btn" type="button" title="Modo liviano (Surface / 60fps)">⚡</button>
       <span id="sk-fps-pill" class="cap-fps">--</span>
-      <button id="btn-sk-pen-test" class="ic-btn" type="button" title="Panel de prueba Surface Pen">✒</button>
+      <button id="btn-sk-pen-test" class="ic-btn" type="button" title="Prueba Surface Pen">✒</button>
     </div>
   </header>
 
-  <!-- Barra vertical izquierda estilo Feather 3D (Color, Grosor, Opacidad %, Goma + Undo/Redo) -->
-  <nav id="sketch-dock" aria-label="Propiedades del pincel">
+  <!-- Barra fina izquierda (Color, Grosor, Opacidad %, Goma + Undo/Redo) -->
+  <nav id="sketch-dock" aria-label="Pincel">
     <div class="dock-capsule">
-      <button id="btn-sk-color" class="color-dot-btn" type="button" title="Elegir color" style="background:#2b241d"></button>
-
-      <div class="dock-metric" title="Grosor del trazo">
+      <button id="btn-sk-color" class="color-dot-btn" type="button" title="Color" style="background:#2b241d"></button>
+      <div class="dock-metric" title="Grosor">
         <button id="btn-w-toggle" class="ic-btn sm" type="button">●</button>
         <span id="val-sk-width" class="dock-num">32</span>
       </div>
-
-      <div class="dock-metric" title="Opacidad (%)">
+      <div class="dock-metric" title="Opacidad">
         <button id="btn-op-toggle" class="ic-btn sm" type="button">◐</button>
         <span id="val-sk-opacity" class="dock-num">100%</span>
       </div>
-
-      <button type="button" class="ic-btn" data-tool="eraser" title="Goma 3D (o extremo goma del Surface Pen)">🧹</button>
+      <button type="button" class="ic-btn" data-tool="eraser" title="Goma (o extremo goma del lápiz)">🧹</button>
     </div>
 
     <div class="dock-capsule">
-      <button type="button" id="btn-sk-undo" class="ic-btn" title="Deshacer (o tap 2 dedos)">↶</button>
-      <button type="button" id="btn-sk-redo" class="ic-btn" title="Rehacer (o tap 3 dedos)">↷</button>
+      <button type="button" id="btn-sk-undo" class="ic-btn" title="Deshacer (tap 2 dedos)">↶</button>
+      <button type="button" id="btn-sk-redo" class="ic-btn" title="Rehacer (tap 3 dedos)">↷</button>
     </div>
   </nav>
 
-  <!-- Popover compacto de Color / Grosor / Opacidad (aparece junto a la barra izquierda solo al tocar) -->
-  <div id="brush-popover" class="sk-popover hidden" aria-label="Color, grosor y opacidad">
+  <!-- Popover compacto de Color / Grosor / Opacidad (solo al tocar) -->
+  <div id="brush-popover" class="sk-popover hidden" aria-label="Color y pincel">
     <div class="swatch-grid" id="sk-swatches">
       <button type="button" class="swatch active" data-color="#2b241d" style="background:#2b241d" title="Tinta grafito"></button>
       <button type="button" class="swatch" data-color="#e8e2d5" style="background:#e8e2d5" title="Tiza crema"></button>
@@ -72,7 +60,7 @@
       <button type="button" class="swatch" data-color="#5d8ea8" style="background:#5d8ea8" title="Azul tejado"></button>
       <button type="button" class="swatch" data-color="#cf5444" style="background:#cf5444" title="Rojo taiyaki"></button>
       <button type="button" class="swatch" data-color="#d8a24a" style="background:#d8a24a" title="Ocre cálido"></button>
-      <input id="inp-sk-color" type="color" value="#2b241d" title="Color personalizado" />
+      <input id="inp-sk-color" type="color" value="#2b241d" title="Color libre" />
     </div>
     <div class="pop-slider-row">
       <span>Grosor</span>
@@ -84,42 +72,31 @@
     </div>
   </div>
 
-  <!-- Cápsula inferior central (Lápiz / Color / Mover / Nueva cara / Guía) -->
-  <div id="sketch-mode-pill" aria-label="Modo de dibujo">
-    <button type="button" class="mode-ic active" data-tool="ink" title="Lápiz 3D (1er trazo crea Guía + Rieles automáticamente)">✒ <span>Lápiz</span></button>
-    <button type="button" class="mode-ic" data-tool="paint" title="Color plano / Acuarela 3D">🎨 <span>Color</span></button>
-    <button type="button" class="mode-ic" data-tool="move" title="Joystick 3D: mover un trazo ya dibujado (separado de los rieles)">✥ <span>Mover</span></button>
-    <button type="button" id="btn-sk-new-face" class="mode-ic accent" title="Desactivar guía actual para crear nueva cara/guía con tu próximo trazo">✦ <span>Nueva cara</span></button>
-    <button type="button" class="mode-ic" data-tool="guide" title="Guías primitivas / manuales">📐 <span>Guía</span></button>
+  <!-- Cápsula contextual inferior (diminuta, igual al reel) -->
+  <div id="sketch-mode-pill" aria-label="Herramienta">
+    <button type="button" class="mode-ic active" data-tool="ink" title="Lápiz (mantén 400ms para enderezar)">✒</button>
+    <button type="button" class="mode-ic" data-tool="paint" title="Pintura acuarela / color plano">🎨</button>
+    <button type="button" class="mode-ic" data-tool="select" title="Seleccionar grupo para mover/rotar/escalar">✥</button>
+    <button type="button" class="mode-ic" data-tool="bend" title="Doblar guía (solo para formas redondas: pez, árbol, farol)">〰</button>
   </div>
 
-  <!-- Indicadores en pantalla: punto de snap a rieles + profundidad numérica al arrastrar flecha -->
-  <div id="snap-dot" class="snap-dot hidden" aria-hidden="true"></div>
-  <div id="rail-depth-tag" class="rail-depth-tag hidden" aria-hidden="true">3.8 m</div>
-
-  <!-- Sub-barra contextual de Guías 3D (solo cuando estás en modo Guía) -->
-  <div id="guide-subbar" class="hidden" aria-label="Opciones de Guía 3D">
-    <span class="sub-label">Traza una línea o agrega:</span>
-    <button type="button" class="mini-pill" data-guide-prim="plane_front">Frente</button>
-    <button type="button" class="mini-pill" data-guide-prim="plane_side">Lado</button>
-    <button type="button" class="mini-pill" data-guide-prim="plane_top">Piso</button>
-    <button type="button" class="mini-pill" data-guide-prim="sphere">Esfera</button>
-    <button type="button" class="mini-pill" data-guide-prim="cylinder">Cilindro</button>
-    <button type="button" class="mini-pill" data-guide-prim="cone">Cono</button>
-    <button type="button" class="mini-pill" data-guide-prim="torus">Aro</button>
-    <button type="button" class="mini-pill" id="btn-guide-rot" title="Rotar guía activa 15°">↻ 15°</button>
-    <button type="button" class="mini-pill" id="btn-guide-smaller" title="Achicar guía activa">−</button>
-    <button type="button" class="mini-pill" id="btn-guide-bigger" title="Agrandar guía activa">+</button>
-  </div>
-
-  <!-- Panel desplegable para seleccionar, ocultar o borrar Guías/Ejes 3D -->
-  <aside id="guides-popover" class="sk-popover hidden" aria-label="Lista de Guías y Ejes 3D">
-    <div class="guides-pop-head">
-      <strong>📐 Mis Guías / Ejes</strong>
-      <button type="button" id="btn-guides-clear-all" class="mini-btn danger-txt">Borrar todas</button>
+  <!-- Control remoto Joystick en el borde inferior derecho (solo visible al seleccionar un grupo; nunca tapa el dibujo) -->
+  <aside id="remote-joystick" class="sk-popover hidden" aria-label="Control remoto de grupo">
+    <div class="rj-head">
+      <span>Control de grupo</span>
+      <button type="button" id="btn-rj-close" class="mini-btn">×</button>
     </div>
-    <div id="guides-list" class="guides-list"></div>
-    <div class="guides-pop-hint">Toca una guía para dibujar sobre ella (turquesa = activa).</div>
+    <div id="rj-pad" class="rj-pad" title="Arrastra para mover X/Y">
+      <div id="rj-knob" class="rj-knob"></div>
+    </div>
+    <div class="rj-row">
+      <button type="button" class="mini-btn" id="btn-rj-zf">Z −</button>
+      <button type="button" class="mini-btn" id="btn-rj-zb">Z +</button>
+      <button type="button" class="mini-btn" id="btn-rj-rotl">↺</button>
+      <button type="button" class="mini-btn" id="btn-rj-rotr">↻</button>
+      <button type="button" class="mini-btn" id="btn-rj-sm">−</button>
+      <button type="button" class="mini-btn" id="btn-rj-lg">+</button>
+    </div>
   </aside>
 
   <!-- Popover colapsable del Panel de Prueba Surface Pen -->

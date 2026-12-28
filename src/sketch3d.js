@@ -5,26 +5,26 @@ import { LiteModeManager } from './sketch3d/LiteModeManager.js';
 import { PenTestPanel } from './sketch3d/PenTestPanel.js';
 import { Guide3DManager } from './sketch3d/Guide3DManager.js';
 import { Stroke3DManager } from './sketch3d/Stroke3DManager.js';
-import { SelectionJoystick3D } from './sketch3d/SelectionJoystick3D.js';
 
 const DARK_MODE_KEY = 'sketch3d_dark_mode_v1';
+const ORBIT_NEW_FACE_DEG = 16; // Ángulo mínimo de órbita para iniciar una nueva cara automáticamente
 
 // =========================================================================
-// 1. LIENZO 3D VACÍO ESTILO FEATHER 3D (CLARO / OSCURO)
+// 1. LIENZO 3D VACÍO ESTILO FEATHER 3D ("Dibuja de frente. Orbita. Dibuja.")
 // =========================================================================
 const stageEl = document.getElementById('sketch-stage');
 const overlay2D = document.getElementById('sketch-overlay-2d');
 const toastEl = document.getElementById('sk-toast');
 const versionEl = document.getElementById('sk-version');
-const strokeCountEl = document.getElementById('sk-stroke-count');
-const guideCountEl = document.getElementById('sk-guide-count');
 const fpsPillEl = document.getElementById('sk-fps-pill');
 const btnLiteEl = document.getElementById('btn-sk-lite');
 const btnDarkEl = document.getElementById('btn-sk-dark');
-const guideSubbar = document.getElementById('guide-subbar');
 const brushPopover = document.getElementById('brush-popover');
 const penTestPopover = document.getElementById('pen-test-popover');
 const btnPenTest = document.getElementById('btn-sk-pen-test');
+const remoteJoystickEl = document.getElementById('remote-joystick');
+const rjPadEl = document.getElementById('rj-pad');
+const rjKnobEl = document.getElementById('rj-knob');
 
 if (versionEl) {
   const tag = typeof __STUDIO_BUILD__ !== 'undefined' ? __STUDIO_BUILD__ : 'dev';
@@ -37,7 +37,7 @@ function showToast(msg) {
   toastEl.textContent = msg;
   toastEl.classList.add('show');
   if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2200);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1800);
 }
 
 const renderer = new THREE.WebGLRenderer({
@@ -63,7 +63,6 @@ const dirLight = new THREE.DirectionalLight(0xfff4df, 0.75);
 dirLight.position.set(6, 10, 8);
 scene.add(dirLight);
 
-// Rejilla de piso sutil (cambia color con Modo Oscuro)
 let floorGrid = null;
 function rebuildFloorGrid(isDark) {
   if (floorGrid) {
@@ -74,45 +73,40 @@ function rebuildFloorGrid(isDark) {
   floorGrid = new THREE.GridHelper(
     14,
     14,
-    isDark ? 0x3b404b : 0xbcb9b0,
-    isDark ? 0x2a2d35 : 0xd9d6ce
+    isDark ? 0x3b404b : 0xc2bfb7,
+    isDark ? 0x2a2d35 : 0xdcd9d1
   );
   floorGrid.position.y = 0;
   floorGrid.material.transparent = true;
-  floorGrid.material.opacity = isDark ? 0.55 : 0.48;
+  floorGrid.material.opacity = isDark ? 0.52 : 0.45;
   scene.add(floorGrid);
 }
 rebuildFloorGrid(false);
 
 // =========================================================================
-// 2. MODO LIVIANO (AUTO-DETECCIÓN SURFACE PRO 6 / INTEL UHD 620)
+// 2. MODO LIVIANO (SURFACE PRO 6 / INTEL UHD 620 — 0.58x)
 // =========================================================================
 const liteMode = new LiteModeManager({
   renderer,
   sunLight: dirLight,
   onResize: () => renderer.setSize(window.innerWidth, window.innerHeight),
 });
-
 if (liteMode.autoDetected) liteMode.setEnabled(true);
 btnLiteEl?.classList.toggle('active', liteMode.enabled);
 btnLiteEl?.addEventListener('click', () => {
   liteMode.setEnabled(!liteMode.enabled);
   btnLiteEl.classList.toggle('active', liteMode.enabled);
-  showToast(liteMode.enabled ? 'Modo liviano ON (0.58× · 60fps)' : 'Modo liviano OFF');
+  showToast(liteMode.enabled ? 'Modo liviano ON (0.58×)' : 'Modo liviano OFF');
 });
 
 // =========================================================================
-// 3. GUÍA 3D + TRAZOS 3D (LÁPIZ + COLOR/ACUARELA) + MODO OSCURO
+// 3. GUÍA SILENCIOSA + TRAZOS + HOLD-TO-CLEAN + MODO OSCURO
 // =========================================================================
 const guideManager = new Guide3DManager(scene);
 const strokeManager = new Stroke3DManager(scene, overlay2D, guideManager);
 strokeManager.resizeOverlay(window.innerWidth, window.innerHeight);
+strokeManager.onHoldClean((msg) => showToast(msg));
 
-strokeManager.onChange((count) => {
-  if (strokeCountEl) strokeCountEl.textContent = String(count);
-});
-
-// Modo Oscuro / Claro persistido en localStorage
 let isDarkMode = false;
 function setDarkMode(dark, { silent = false } = {}) {
   isDarkMode = Boolean(dark);
@@ -123,46 +117,51 @@ function setDarkMode(dark, { silent = false } = {}) {
   strokeManager.darkMode = isDarkMode;
   btnDarkEl?.classList.toggle('active', isDarkMode);
   if (btnDarkEl) btnDarkEl.textContent = isDarkMode ? '☀' : '🌙';
-
-  // Cambiar color por defecto automáticamente si estaba en el extremo opuesto
-  if (isDarkMode && strokeManager.color.toLowerCase() === '#2b241d') {
-    setBrushColor('#e8e2d5');
-  } else if (!isDarkMode && strokeManager.color.toLowerCase() === '#e8e2d5') {
-    setBrushColor('#2b241d');
-  }
-
+  if (isDarkMode && strokeManager.color.toLowerCase() === '#2b241d') setBrushColor('#e8e2d5');
+  else if (!isDarkMode && strokeManager.color.toLowerCase() === '#e8e2d5') setBrushColor('#2b241d');
   try { localStorage.setItem(DARK_MODE_KEY, isDarkMode ? '1' : '0'); } catch { /* ignore */ }
-  if (!silent) showToast(isDarkMode ? 'Modo oscuro activado 🌙' : 'Modo claro (papel) ☀');
+  if (!silent) showToast(isDarkMode ? 'Modo oscuro 🌙' : 'Modo claro ☀');
 }
-
 btnDarkEl?.addEventListener('click', () => setDarkMode(!isDarkMode));
 
-// Herramienta activa: 'ink' | 'paint' | 'guide' | 'eraser'
+// Herramienta activa: 'ink' | 'paint' | 'select' | 'bend' | 'eraser'
 let activeTool = 'ink';
+let selectedGroupId = null;
+
+function setSelectedGroup(groupId) {
+  selectedGroupId = groupId;
+  remoteJoystickEl?.classList.toggle('hidden', selectedGroupId === null);
+}
 
 function setActiveTool(tool) {
   activeTool = tool;
   document.querySelectorAll('[data-tool]').forEach((b) => {
     b.classList.toggle('active', b.dataset.tool === activeTool);
   });
-  guideSubbar?.classList.toggle('hidden', activeTool !== 'guide');
+
+  if (activeTool !== 'select') {
+    setSelectedGroup(null);
+  }
+
+  if (activeTool === 'bend') {
+    const lastPts = strokeManager.getLastStrokePoints();
+    if (!lastPts) {
+      showToast('Dibuja primero un trazo base para doblarlo');
+      setActiveTool('ink');
+      return;
+    }
+    guideManager.setBendMode(true, lastPts, camera);
+    showToast('Arrastra arriba/abajo para doblar la guía; luego vuelve a ✒ o 🎨');
+  } else {
+    guideManager.setBendMode(false);
+  }
 }
 
 document.querySelectorAll('[data-tool]').forEach((btn) => {
   btn.addEventListener('click', () => setActiveTool(btn.dataset.tool));
 });
 
-// Modo de limpieza de perfil de guía (Recto / Suave / Libre)
-document.querySelectorAll('[data-profile-mode]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    const mode = btn.dataset.profileMode;
-    guideManager.setProfileMode(mode);
-    document.querySelectorAll('[data-profile-mode]').forEach((b) => b.classList.toggle('active', b === btn));
-    showToast(`Perfil de guía: ${btn.textContent}`);
-  });
-});
-
-// Color, grosor y opacidad (barra izquierda estilo Feather)
+// Barra izquierda de pincel (Color / Grosor / Opacidad)
 const btnColorDot = document.getElementById('btn-sk-color');
 const inpColor = document.getElementById('inp-sk-color');
 const slWidth = document.getElementById('sl-sk-width');
@@ -207,113 +206,10 @@ slOpacity?.addEventListener('input', (e) => {
   if (valOpacity) valOpacity.textContent = `${Math.round(v * 100)}%`;
 });
 
-// =========================================================================
-// 4. PANEL DE GUÍAS / EJES 3D (SELECCIONAR, OCULTAR, BORRAR)
-// =========================================================================
-const btnGuides = document.getElementById('btn-sk-guides');
-const guidesPopover = document.getElementById('guides-popover');
-const guidesListEl = document.getElementById('guides-list');
-let guidesOpen = false;
-
-function renderGuidesList(guides, activeId) {
-  if (guideCountEl) guideCountEl.textContent = String(guides.length);
-  if (!guidesListEl) return;
-  guidesListEl.innerHTML = '';
-
-  if (guides.length === 0) {
-    guidesListEl.innerHTML = '<div class="guide-empty">Sin guías activas. Usa 📐 Guía para crear una.</div>';
-    return;
-  }
-
-  guides.forEach((g) => {
-    const row = document.createElement('div');
-    row.className = `guide-row${g.id === activeId ? ' active' : ''}`;
-
-    const label = document.createElement('span');
-    label.textContent = g.id === activeId ? `● ${g.name}` : g.name;
-    label.style.flex = '1';
-    row.appendChild(label);
-
-    const acts = document.createElement('div');
-    acts.className = 'guide-row-actions';
-
-    const visBtn = document.createElement('button');
-    visBtn.type = 'button';
-    visBtn.className = `mini-btn${g.visible ? ' active' : ''}`;
-    visBtn.textContent = g.visible ? '👁' : '🚫';
-    visBtn.title = g.visible ? 'Ocultar guía' : 'Mostrar guía';
-    visBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      guideManager.toggleGuideVisible(g.id);
-    });
-
-    const delBtn = document.createElement('button');
-    delBtn.type = 'button';
-    delBtn.className = 'mini-btn danger-txt';
-    delBtn.textContent = '×';
-    delBtn.title = 'Borrar esta guía';
-    delBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      guideManager.removeGuide(g.id);
-      showToast(`${g.name} eliminada`);
-    });
-
-    acts.appendChild(visBtn);
-    acts.appendChild(delBtn);
-    row.appendChild(acts);
-
-    row.addEventListener('click', () => {
-      guideManager.selectGuide(g.id);
-      showToast(`Activa: ${g.name}`);
-    });
-    guidesListEl.appendChild(row);
-  });
-}
-
-guideManager.onChange(renderGuidesList);
-renderGuidesList(guideManager.guides, guideManager.activeGuideId);
-
-btnGuides?.addEventListener('click', () => {
-  guidesOpen = !guidesOpen;
-  guidesPopover?.classList.toggle('hidden', !guidesOpen);
-  btnGuides.classList.toggle('active', guidesOpen);
-  if (guidesOpen && penTestOpen) {
-    penTestOpen = false;
-    penTestPopover?.classList.add('hidden');
-    btnPenTest?.classList.remove('active');
-    penTestPanel.setActive(false);
-  }
-});
-
-document.getElementById('btn-guides-clear-all')?.addEventListener('click', () => {
-  if (guideManager.guides.length === 0) return;
-  guideManager.clearAllGuides();
-  showToast('Todas las guías eliminadas');
-});
-
-document.querySelectorAll('[data-guide-prim]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    guideManager.addPrimitiveGuide(btn.dataset.guidePrim, pivot);
-    document.getElementById('btn-sk-guide-vis')?.classList.add('active');
-    showToast(`Agregada: ${btn.textContent}`);
-    setActiveTool('ink');
-  });
-});
-
-document.getElementById('btn-guide-rot')?.addEventListener('click', () => guideManager.rotateActiveGuideY(15));
-document.getElementById('btn-guide-smaller')?.addEventListener('click', () => guideManager.scaleActiveGuide(0.85));
-document.getElementById('btn-guide-bigger')?.addEventListener('click', () => guideManager.scaleActiveGuide(1.18));
-
-document.getElementById('btn-sk-guide-vis')?.addEventListener('click', (e) => {
-  const vis = guideManager.toggleVisible();
-  e.currentTarget.classList.toggle('active', vis);
-  showToast(vis ? 'Guías visibles' : 'Guías ocultas');
-});
-
 document.getElementById('btn-sk-mirror')?.addEventListener('click', (e) => {
   strokeManager.mirrorX = !strokeManager.mirrorX;
   e.currentTarget.classList.toggle('active', strokeManager.mirrorX);
-  showToast(strokeManager.mirrorX ? 'Espejo X ON 🪞' : 'Espejo X OFF');
+  showToast(strokeManager.mirrorX ? 'Espejo ON 🪞' : 'Espejo OFF');
 });
 
 document.getElementById('btn-sk-undo')?.addEventListener('click', () => {
@@ -323,56 +219,84 @@ document.getElementById('btn-sk-redo')?.addEventListener('click', () => {
   if (strokeManager.redo()) showToast('Rehacer');
 });
 
-const joystick3D = new SelectionJoystick3D(scene);
-const snapDotEl = document.getElementById('snap-dot');
-const railDepthTagEl = document.getElementById('rail-depth-tag');
-
-function hideSnapDot() {
-  snapDotEl?.classList.add('hidden');
-}
-
-function updateSnapIndicator(pt) {
-  const active = guideManager.getActiveGuide();
-  if (!active || !guideManager.visible || !active.visible || activeTool === 'move' || activeTool === 'guide' || activeTool === 'eraser') {
-    hideSnapDot();
-    return;
-  }
-  const hit = guideManager.projectScreenToGuide(pt.x, pt.y, window.innerWidth, window.innerHeight, camera, pivot);
-  if (!hit || !hit.hitGuide) {
-    hideSnapDot();
-    return;
-  }
-  const snap = guideManager.snapPointToActiveRails(hit.point, window.innerWidth, window.innerHeight, camera, 20);
-  if (snap && snapDotEl) {
-    snapDotEl.style.left = `${snap.screenX}px`;
-    snapDotEl.style.top = `${snap.screenY}px`;
-    snapDotEl.classList.remove('hidden');
-  } else {
-    hideSnapDot();
-  }
-}
-
-document.getElementById('btn-sk-new-face')?.addEventListener('click', () => {
-  joystick3D.detach();
-  guideManager.deactivateGuide();
-  hideSnapDot();
-  setActiveTool('ink');
-  showToast('Nueva cara lista: rota y dibuja para extruir nuevos rieles');
-});
-
 document.getElementById('btn-sk-clear')?.addEventListener('click', () => {
-  joystick3D.detach();
+  setSelectedGroup(null);
   strokeManager.clearAll();
-  guideManager.clearAllGuides();
-  hideSnapDot();
-  showToast('Lienzo vacío: tu primer trazo creará Guía + Rieles');
+  guideManager.clearBendGuide();
+  guideManager.hasFace = false;
+  pendingNewFace = true;
+  showToast('Lienzo en blanco');
 });
 
 document.getElementById('btn-sk-reset-cam')?.addEventListener('click', () => {
   pivot.set(0, 1.6, 0);
   camera.position.set(0, 2.4, 9.5);
   camera.lookAt(pivot);
+  pendingNewFace = true;
 });
+
+// =========================================================================
+// 4. CONTROL REMOTO JOYSTICK EN EL BORDE (MOVER / ROTAR / ESCALAR GRUPO)
+// =========================================================================
+document.getElementById('btn-rj-close')?.addEventListener('click', () => setSelectedGroup(null));
+document.getElementById('btn-rj-zf')?.addEventListener('click', () => {
+  if (selectedGroupId != null) strokeManager.transformGroup(selectedGroupId, { dz: -0.25 });
+});
+document.getElementById('btn-rj-zb')?.addEventListener('click', () => {
+  if (selectedGroupId != null) strokeManager.transformGroup(selectedGroupId, { dz: 0.25 });
+});
+document.getElementById('btn-rj-rotl')?.addEventListener('click', () => {
+  if (selectedGroupId != null) strokeManager.transformGroup(selectedGroupId, { rotY: -Math.PI / 18 });
+});
+document.getElementById('btn-rj-rotr')?.addEventListener('click', () => {
+  if (selectedGroupId != null) strokeManager.transformGroup(selectedGroupId, { rotY: Math.PI / 18 });
+});
+document.getElementById('btn-rj-sm')?.addEventListener('click', () => {
+  if (selectedGroupId != null) strokeManager.transformGroup(selectedGroupId, { scaleFactor: 0.92 });
+});
+document.getElementById('btn-rj-lg')?.addEventListener('click', () => {
+  if (selectedGroupId != null) strokeManager.transformGroup(selectedGroupId, { scaleFactor: 1.09 });
+});
+
+let rjDragging = false;
+let rjLastX = 0;
+let rjLastY = 0;
+rjPadEl?.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  rjDragging = true;
+  rjLastX = e.clientX;
+  rjLastY = e.clientY;
+  try { rjPadEl.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+});
+rjPadEl?.addEventListener('pointermove', (e) => {
+  if (!rjDragging || selectedGroupId == null) return;
+  const dx = e.clientX - rjLastX;
+  const dy = e.clientY - rjLastY;
+  rjLastX = e.clientX;
+  rjLastY = e.clientY;
+  // Mover en ejes de cámara (derecha / arriba)
+  const right = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 0);
+  const up = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 1);
+  const move = right.multiplyScalar(dx * 0.015).add(up.multiplyScalar(-dy * 0.015));
+  strokeManager.transformGroup(selectedGroupId, { dx: move.x, dy: move.y, dz: move.z });
+
+  if (rjKnobEl) {
+    const rect = rjPadEl.getBoundingClientRect();
+    const kx = THREE.MathUtils.clamp(((e.clientX - rect.left) / rect.width) * 100, 15, 85);
+    const ky = THREE.MathUtils.clamp(((e.clientY - rect.top) / rect.height) * 100, 18, 82);
+    rjKnobEl.style.left = `${kx}%`;
+    rjKnobEl.style.top = `${ky}%`;
+  }
+});
+const endRjDrag = () => {
+  rjDragging = false;
+  if (rjKnobEl) {
+    rjKnobEl.style.left = '50%';
+    rjKnobEl.style.top = '50%';
+  }
+};
+rjPadEl?.addEventListener('pointerup', endRjDrag);
+rjPadEl?.addEventListener('pointercancel', endRjDrag);
 
 // =========================================================================
 // 5. PANEL DE PRUEBA SURFACE PEN (COLAPSABLE)
@@ -384,27 +308,31 @@ btnPenTest?.addEventListener('click', () => {
   penTestPopover?.classList.toggle('hidden', !penTestOpen);
   btnPenTest.classList.toggle('active', penTestOpen);
   penTestPanel.setActive(penTestOpen);
-  if (penTestOpen && guidesOpen) {
-    guidesOpen = false;
-    guidesPopover?.classList.add('hidden');
-    btnGuides?.classList.remove('active');
-  }
 });
 
-// Restaurar preferencia de Modo Oscuro guardada
 try {
-  if (localStorage.getItem(DARK_MODE_KEY) === '1') {
-    setDarkMode(true, { silent: true });
-  }
+  if (localStorage.getItem(DARK_MODE_KEY) === '1') setDarkMode(true, { silent: true });
 } catch { /* ignore */ }
 
 // =========================================================================
-// 6. ENTRADA SURFACE PEN + GESTOS TÁCTILES + RIELES + JOYSTICK 3D
+// 6. MECÁNICA CORE FEATHER: "ORBITAR = NUEVA CARA AUTOMÁTICA"
 // =========================================================================
 const _orbitOffset = new THREE.Vector3();
 const _orbitSpherical = new THREE.Spherical();
 const _panRight = new THREE.Vector3();
 const _panUp = new THREE.Vector3();
+const _lastFaceViewDir = new THREE.Vector3(0, 0, -1);
+const _curViewDir = new THREE.Vector3();
+let pendingNewFace = true;
+
+function markOrbitCameraChanged() {
+  camera.getWorldDirection(_curViewDir).normalize();
+  const dot = THREE.MathUtils.clamp(_curViewDir.dot(_lastFaceViewDir), -1, 1);
+  const angleDeg = THREE.MathUtils.radToDeg(Math.acos(dot));
+  if (angleDeg >= ORBIT_NEW_FACE_DEG) {
+    pendingNewFace = true;
+  }
+}
 
 function applyOrbit(dx, dy) {
   _orbitOffset.copy(camera.position).sub(pivot);
@@ -414,6 +342,7 @@ function applyOrbit(dx, dy) {
   _orbitOffset.setFromSpherical(_orbitSpherical);
   camera.position.copy(pivot).add(_orbitOffset);
   camera.lookAt(pivot);
+  markOrbitCameraChanged();
 }
 
 function applyPinchPan(scaleDelta, dx, dy) {
@@ -432,8 +361,7 @@ function applyPinchPan(scaleDelta, dx, dy) {
 }
 
 let isErasingDrag = false;
-let draggingRailArrow = null; // { guide, railStart }
-let draggingJoystick = false;
+let bendDragY = 0;
 
 const penInput = new SurfacePenInput(renderer.domElement, {
   onTelemetry: (t) => {
@@ -444,31 +372,20 @@ const penInput = new SurfacePenInput(renderer.domElement, {
   onStrokeStart: (pt) => {
     brushPopover?.classList.add('hidden');
 
-    // 1) Prioridad: arrastrar punta de flecha de un riel para ajustar profundidad
-    const railHit = guideManager.pickActiveRailArrow(pt.x, pt.y, window.innerWidth, window.innerHeight, camera);
-    if (railHit) {
-      draggingRailArrow = railHit;
-      if (railDepthTagEl) {
-        railDepthTagEl.textContent = `${railHit.guide.depth.toFixed(1)} m`;
-        railDepthTagEl.style.left = `${pt.x}px`;
-        railDepthTagEl.style.top = `${pt.y}px`;
-        railDepthTagEl.classList.remove('hidden');
-      }
+    // 1) Modo Doblar guía (solo bajo demanda para formas redondas)
+    if (activeTool === 'bend') {
+      bendDragY = pt.y;
       return;
     }
 
-    // 2) Modo Joystick 3D (mover trazos ya dibujados, separado de los rieles)
-    if (activeTool === 'move') {
-      if (joystick3D.tryBeginDrag(pt.x, pt.y, window.innerWidth, window.innerHeight, camera)) {
-        draggingJoystick = true;
-        return;
-      }
+    // 2) Modo Seleccionar grupo -> abre Joystick remoto en el borde
+    if (activeTool === 'select') {
       const picked = strokeManager.pickStrokeAtScreen(pt.x, pt.y, window.innerWidth, window.innerHeight, camera);
       if (picked) {
-        joystick3D.attach(picked.mesh);
-        showToast('Trazo seleccionado: arrastra un eje X/Y/Z');
+        setSelectedGroup(picked.groupId);
+        showToast('Grupo seleccionado (usa el control abajo a la derecha)');
       } else {
-        joystick3D.detach();
+        setSelectedGroup(null);
       }
       return;
     }
@@ -480,70 +397,48 @@ const penInput = new SurfacePenInput(renderer.domElement, {
       return;
     }
 
-    // 4) Dibujo normal (Lápiz / Color / Guía manual)
-    joystick3D.detach();
+    // 4) Regla core: si orbitaste con los dedos, el próximo trazo inicia automáticamente
+    //    una nueva cara mirando a tu nueva vista, anclada al dibujo existente (cero botones)
+    if (pendingNewFace && !guideManager.bendGuide) {
+      const anchor = strokeManager.findAnchorPointOnExistingStrokes(
+        pt.x, pt.y, window.innerWidth, window.innerHeight, camera, pivot
+      );
+      guideManager.alignFaceToView(camera, anchor);
+      camera.getWorldDirection(_lastFaceViewDir).normalize();
+      if (strokeManager.strokes.length > 0) strokeManager.startNewGroup();
+      pendingNewFace = false;
+    }
+
     isErasingDrag = false;
-    strokeManager.beginStroke(pt, activeTool);
-    updateSnapIndicator(pt);
+    strokeManager.beginStroke(pt, activeTool === 'paint' ? 'paint' : 'ink');
   },
   onStrokePoint: (pt) => {
-    if (draggingRailArrow) {
-      const nextDepth = guideManager.computeDepthFromDrag(
-        pt.x, pt.y, window.innerWidth, window.innerHeight, camera,
-        draggingRailArrow.railStart, draggingRailArrow.guide.extrudeDir
-      );
-      if (nextDepth != null) {
-        guideManager.setActiveGuideDepth(nextDepth);
-        if (railDepthTagEl) {
-          railDepthTagEl.textContent = `${nextDepth.toFixed(1)} m`;
-          railDepthTagEl.style.left = `${pt.x}px`;
-          railDepthTagEl.style.top = `${pt.y}px`;
-        }
-      }
+    if (activeTool === 'bend') {
+      const dyNorm = (bendDragY - pt.y) / Math.max(120, window.innerHeight * 0.4);
+      bendDragY = pt.y;
+      guideManager.applyBendFromDrag(dyNorm);
       return;
     }
-    if (draggingJoystick) {
-      joystick3D.updateDrag(pt.x, pt.y, window.innerWidth, window.innerHeight, camera);
-      return;
-    }
+    if (activeTool === 'select') return;
     if (isErasingDrag || pt.isEraser || activeTool === 'eraser') {
       strokeManager.eraseAtScreen(pt.x, pt.y, window.innerWidth, window.innerHeight, camera);
       return;
     }
     strokeManager.appendPoint(pt);
-    updateSnapIndicator(pt);
   },
   onStrokeEnd: () => {
-    hideSnapDot();
-    if (draggingRailArrow) {
-      draggingRailArrow = null;
-      railDepthTagEl?.classList.add('hidden');
-      return;
-    }
-    if (draggingJoystick) {
-      draggingJoystick = false;
-      joystick3D.endDrag();
-      return;
-    }
+    if (activeTool === 'bend' || activeTool === 'select') return;
     if (isErasingDrag) {
       isErasingDrag = false;
       return;
     }
-    const res = strokeManager.endStroke(window.innerWidth, window.innerHeight, camera, pivot);
-    if (res?.kind === 'guide') {
-      showToast('Guía + Rieles creados ✨ Rota y dibuja encima');
-      setActiveTool('ink');
-    } else if (res?.autoGuide) {
-      showToast('Guía + Rieles automáticos ✨ Rota para dibujar otra cara');
-    } else if (res?.snappedCount > 0) {
-      showToast('Esquina imantada al riel ✓');
-    }
+    strokeManager.endStroke(window.innerWidth, window.innerHeight, camera, pivot);
   },
   onUndo: () => {
-    if (strokeManager.undo()) showToast('Deshacer (2 dedos)');
+    if (strokeManager.undo()) showToast('Deshacer');
   },
   onRedo: () => {
-    if (strokeManager.redo()) showToast('Rehacer (3 dedos)');
+    if (strokeManager.redo()) showToast('Rehacer');
   },
 });
 penInput.attach();
@@ -590,20 +485,25 @@ window.addEventListener('resize', () => {
 });
 
 // =========================================================================
-// 7. BUCLE DE RENDER + FPS EN VIVO
+// 7. BUCLE DE RENDER + FADE SUAVE DE GUÍA + FPS EN VIVO
 // =========================================================================
 let fpsFrames = 0;
 let fpsStart = performance.now();
+let lastFrameMs = performance.now();
 
 function animate() {
   requestAnimationFrame(animate);
+  const now = performance.now();
+  const dt = Math.min(0.05, (now - lastFrameMs) / 1000);
+  lastFrameMs = now;
+
+  guideManager.update(dt);
   renderer.render(scene, camera);
 
   fpsFrames++;
-  const now = performance.now();
-  const dt = (now - fpsStart) / 1000;
-  if (dt >= 0.5) {
-    const fps = Math.round(fpsFrames / dt);
+  const fpsDt = (now - fpsStart) / 1000;
+  if (fpsDt >= 0.5) {
+    const fps = Math.round(fpsFrames / fpsDt);
     if (fpsPillEl) fpsPillEl.textContent = `${fps}`;
     fpsFrames = 0;
     fpsStart = now;

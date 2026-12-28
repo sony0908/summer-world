@@ -135,7 +135,19 @@ let selectedGroupId = null;
 
 function setSelectedGroup(groupId) {
   selectedGroupId = groupId;
+  strokeManager.setSelectedGroupHighlight(selectedGroupId);
   remoteJoystickEl?.classList.toggle('hidden', selectedGroupId === null);
+}
+
+function autoSelectLatestGroupIfNeeded() {
+  if (selectedGroupId !== null) return;
+  if (strokeManager.strokes.length > 0) {
+    const last = strokeManager.strokes[strokeManager.strokes.length - 1];
+    setSelectedGroup(last.groupId);
+    showToast('Último grupo seleccionado · Arrastra con el lápiz o usa el control abajo a la derecha');
+  } else {
+    showToast('Dibuja algún trazo primero para poder moverlo');
+  }
 }
 
 function clearLoftSelection() {
@@ -177,6 +189,7 @@ function setGuideCreateMode(mode) {
 
   if (guideCreateMode !== 'loft') clearLoftSelection();
   if (guideCreateMode !== 'primitive') guideManager.clearPreview();
+  if (guideCreateMode !== 'select') setSelectedGroup(null);
 
   if (guideCreateMode === 'loft') {
     if (strokeManager.strokes.length < 2) {
@@ -186,6 +199,8 @@ function setGuideCreateMode(mode) {
     }
   } else if (guideCreateMode === 'primitive') {
     updatePrimitivePreview();
+  } else if (guideCreateMode === 'select') {
+    autoSelectLatestGroupIfNeeded();
   }
 }
 
@@ -293,7 +308,11 @@ function setActiveTool(tool) {
     b.classList.toggle('active', b.dataset.tool === activeTool);
   });
 
-  if (activeTool !== 'select') setSelectedGroup(null);
+  if (activeTool === 'select') {
+    autoSelectLatestGroupIfNeeded();
+  } else {
+    setSelectedGroup(null);
+  }
   if (activeTool === 'bend' && guideManager.hasGuide) {
     if (guideManager.activeGuide?.kind !== 'extrude') {
       showToast('Doblar solo aplica a Guías 3D extruidas');
@@ -705,6 +724,13 @@ function applyPinchPan(scaleDelta, dx, dy) {
 
 let isErasingDrag = false;
 let bendDragY = 0;
+let isMoveDragging = false;
+let moveLastX = 0;
+let moveLastY = 0;
+
+function isSelectMoveMode() {
+  return (!guideManager.hasGuide && guideCreateMode === 'select') || (guideManager.hasGuide && activeTool === 'select');
+}
 
 function runEraserAt(x, y) {
   if (eraserMode === 'vacuum') {
@@ -745,6 +771,22 @@ const penInput = new SurfacePenInput(renderer.domElement, {
       return;
     }
 
+    // Modo Mover / Seleccionar grupo (funciona con o sin Guía 3D abierta)
+    if (isSelectMoveMode()) {
+      const picked = strokeManager.pickStrokeAtScreen(pt.x, pt.y, window.innerWidth, window.innerHeight, camera);
+      if (picked) {
+        setSelectedGroup(picked.groupId);
+      }
+      if (selectedGroupId !== null) {
+        isMoveDragging = true;
+        moveLastX = pt.x;
+        moveLastY = pt.y;
+      } else {
+        showToast('Toca un trazo para seleccionarlo');
+      }
+      return;
+    }
+
     // PASO 1 (sin Guía 3D abierta): Draw / Loft / Primitiva
     if (!guideManager.hasGuide) {
       if (guideCreateMode === 'loft') {
@@ -770,22 +812,30 @@ const penInput = new SurfacePenInput(renderer.domElement, {
       bendDragY = pt.y;
       return;
     }
-    if (activeTool === 'select') {
-      const picked = strokeManager.pickStrokeAtScreen(pt.x, pt.y, window.innerWidth, window.innerHeight, camera);
-      if (picked) {
-        setSelectedGroup(picked.groupId);
-        showToast('Grupo seleccionado (control abajo a la derecha)');
-      } else {
-        setSelectedGroup(null);
-      }
-      return;
-    }
 
     isErasingDrag = false;
     strokeManager.beginStroke(pt, strokeManager.brushType);
   },
   onStrokePoint: (pt) => {
     if (eyedropperActive) return;
+    if (isSelectMoveMode()) {
+      if (isMoveDragging && selectedGroupId !== null) {
+        const dx = pt.x - moveLastX;
+        const dy = pt.y - moveLastY;
+        moveLastX = pt.x;
+        moveLastY = pt.y;
+        const dist = camera.position.distanceTo(pivot);
+        const scale = dist * 0.0014;
+        const right = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 0).multiplyScalar(dx * scale);
+        const up = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 1).multiplyScalar(-dy * scale);
+        strokeManager.transformGroup(selectedGroupId, {
+          dx: right.x + up.x,
+          dy: right.y + up.y,
+          dz: right.z + up.z,
+        });
+      }
+      return;
+    }
     if (!guideManager.hasGuide && guideCreateMode !== 'draw') return;
     if (guideManager.hasGuide && activeTool === 'bend') {
       const dyNorm = (bendDragY - pt.y) / Math.max(120, window.innerHeight * 0.4);
@@ -793,7 +843,6 @@ const penInput = new SurfacePenInput(renderer.domElement, {
       guideManager.applyBendFromDrag(dyNorm);
       return;
     }
-    if (guideManager.hasGuide && activeTool === 'select') return;
     if (isErasingDrag || pt.isEraser || (guideManager.hasGuide && activeTool === 'eraser')) {
       runEraserAt(pt.x, pt.y);
       return;
@@ -802,8 +851,13 @@ const penInput = new SurfacePenInput(renderer.domElement, {
   },
   onStrokeEnd: () => {
     if (eyedropperActive) return;
+    if (isMoveDragging) {
+      isMoveDragging = false;
+      return;
+    }
+    if (isSelectMoveMode()) return;
     if (!guideManager.hasGuide && guideCreateMode !== 'draw') return;
-    if (guideManager.hasGuide && (activeTool === 'bend' || activeTool === 'select')) return;
+    if (guideManager.hasGuide && activeTool === 'bend') return;
     if (isErasingDrag) {
       isErasingDrag = false;
       return;

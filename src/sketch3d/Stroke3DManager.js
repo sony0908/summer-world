@@ -152,10 +152,24 @@ export class Stroke3DManager {
     if (!this._isDrawing || this._bufCount >= MAX_ACTIVE_POINTS) return;
     const idx = this._bufCount;
 
+    // Si ya se activó Hold-to-clean, mantener la forma perfecta siguiendo la punta del lápiz (QuickShape)
     if (this._cleaned2D) {
-      const moveFromHold = Math.hypot(pt.x - this._holdAnchorX, pt.y - this._holdAnchorY);
-      if (moveFromHold <= HOLD_MOVE_PX + 2) return;
-      this._cleaned2D = null;
+      if (this._cleaned2D.kind === 'line') {
+        const { x0, y0, avgP, avgT } = this._cleaned2D;
+        const rawRad = Math.atan2(pt.y - y0, pt.x - x0);
+        const snappedRad = snapAngleRad(rawRad, 5);
+        const len = Math.max(8, Math.hypot(pt.x - x0, pt.y - y0));
+        const nx1 = x0 + Math.cos(snappedRad) * len;
+        const ny1 = y0 + Math.sin(snappedRad) * len;
+        this._cleaned2D.pts = this._buildCleanLinePoints(x0, y0, nx1, ny1, avgP, avgT);
+        this._redrawCleanOverlay(this._cleaned2D.pts, true);
+      } else if (this._cleaned2D.kind === 'circle') {
+        const { cx, cy, ratioY, avgP, avgT } = this._cleaned2D;
+        const r = Math.max(10, Math.hypot(pt.x - cx, pt.y - cy));
+        this._cleaned2D.pts = this._buildCleanCirclePoints(cx, cy, r, r * ratioY, avgP, avgT);
+        this._redrawCleanOverlay(this._cleaned2D.pts, false);
+      }
+      return;
     }
 
     // Estabilizador de pulso (Stable Strokes): filtro EMA suave sin asignaciones
@@ -207,7 +221,37 @@ export class Stroke3DManager {
     }
   }
 
-  _drawOverlaySegment(x0, y0, x1, y1, pressure, tiltMag) {
+  _buildCleanLinePoints(x0, y0, x1, y1, avgP, avgT) {
+    const pts = [];
+    const steps = 16;
+    for (let i = 0; i <= steps; i++) {
+      const f = i / steps;
+      pts.push({
+        x: x0 + (x1 - x0) * f,
+        y: y0 + (y1 - y0) * f,
+        p: avgP,
+        t: avgT,
+      });
+    }
+    return pts;
+  }
+
+  _buildCleanCirclePoints(cx, cy, rx, ry, avgP, avgT) {
+    const pts = [];
+    const steps = 32;
+    for (let i = 0; i <= steps; i++) {
+      const a = (i / steps) * Math.PI * 2;
+      pts.push({
+        x: cx + Math.cos(a) * rx,
+        y: cy + Math.sin(a) * ry,
+        p: avgP,
+        t: avgT,
+      });
+    }
+    return pts;
+  }
+
+  _drawOverlaySegment(x0, y0, x1, y1, pressure, tiltMag, widthScale = 1.0) {
     const ctx = this.overlayCtx;
     if (!ctx) return;
     ctx.save();
@@ -220,15 +264,15 @@ export class Stroke3DManager {
     } else if (this._activeMode === 'flat') {
       ctx.globalAlpha = Math.max(0.14, this.opacity * (0.35 + pressure * 0.65));
       ctx.strokeStyle = this.color;
-      ctx.lineWidth = Math.max(8, (12 + tiltMag * 22) * (this.baseWidth / 0.055));
+      ctx.lineWidth = Math.max(8, (12 + tiltMag * 22) * (this.baseWidth / 0.055)) * widthScale;
     } else if (this._activeMode === 'tube') {
       ctx.globalAlpha = this.opacity;
       ctx.strokeStyle = this.color;
-      ctx.lineWidth = Math.max(3.5, (3.0 + pressure * 5.0) * (this.baseWidth / 0.035));
+      ctx.lineWidth = Math.max(3.5, (3.0 + pressure * 5.0) * (this.baseWidth / 0.035)) * widthScale;
     } else {
       ctx.globalAlpha = this.opacity;
       ctx.strokeStyle = this.color;
-      ctx.lineWidth = Math.max(1.0, (1.0 + pressure * 4.5) * (this.baseWidth / 0.035));
+      ctx.lineWidth = Math.max(0.8, (1.0 + pressure * 4.5) * (this.baseWidth / 0.035) * widthScale);
     }
     ctx.beginPath();
     ctx.moveTo(x0, y0);
@@ -276,19 +320,9 @@ export class Stroke3DManager {
       const finalRx = isAlmostCircle ? (rx + ry) * 0.5 : rx;
       const finalRy = isAlmostCircle ? (rx + ry) * 0.5 : ry;
 
-      const pts = [];
-      const steps = 32;
-      for (let i = 0; i <= steps; i++) {
-        const a = (i / steps) * Math.PI * 2;
-        pts.push({
-          x: cx + Math.cos(a) * finalRx,
-          y: cy + Math.sin(a) * finalRy,
-          p: avgP,
-          t: avgT,
-        });
-      }
-      this._cleaned2D = { kind: 'circle', pts };
-      this._redrawCleanOverlay(pts);
+      const pts = this._buildCleanCirclePoints(cx, cy, finalRx, finalRy, avgP, avgT);
+      this._cleaned2D = { kind: 'circle', cx, cy, ratioY: finalRy / Math.max(1, finalRx), avgP, avgT, pts };
+      this._redrawCleanOverlay(pts, false);
       this._onHoldClean(this._activeMode === 'guide' ? 'Guía circular ✓' : (isAlmostCircle ? 'Círculo limpio ✓' : 'Óvalo limpio ✓'));
       return;
     }
@@ -299,26 +333,23 @@ export class Stroke3DManager {
     const nx1 = x0 + Math.cos(snappedRad) * len;
     const ny1 = y0 + Math.sin(snappedRad) * len;
 
-    const pts = [];
-    const steps = 10;
-    for (let i = 0; i <= steps; i++) {
-      const f = i / steps;
-      pts.push({
-        x: x0 + (nx1 - x0) * f,
-        y: y0 + (ny1 - y0) * f,
-        p: avgP,
-        t: avgT,
-      });
-    }
-    this._cleaned2D = { kind: 'line', pts };
-    this._redrawCleanOverlay(pts);
-    this._onHoldClean(this._activeMode === 'guide' ? 'Guía plana ✓' : 'Línea recta ✓');
+    const pts = this._buildCleanLinePoints(x0, y0, nx1, ny1, avgP, avgT);
+    this._cleaned2D = { kind: 'line', x0, y0, avgP, avgT, pts };
+    this._redrawCleanOverlay(pts, true);
+    this._onHoldClean(this._activeMode === 'guide' ? 'Guía plana ✓ · Arrastra para ajustar' : 'Línea recta ✓ · Arrastra para ajustar');
   }
 
-  _redrawCleanOverlay(pts) {
+  _redrawCleanOverlay(pts, tapered = false) {
     this.clearOverlay();
+    const total = Math.max(1, pts.length - 1);
     for (let i = 1; i < pts.length; i++) {
-      this._drawOverlaySegment(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, pts[i].p, pts[i].t);
+      let scale = 1.0;
+      if (tapered && this._activeMode === 'ink') {
+        const f = (i - 0.5) / total;
+        // Perfil caligráfico estilo Feather: más grueso al centro, fino en las puntas
+        scale = 0.2 + 0.95 * Math.pow(Math.sin(f * Math.PI), 0.55);
+      }
+      this._drawOverlaySegment(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, pts[i].p, pts[i].t, scale);
     }
   }
 
@@ -388,8 +419,7 @@ export class Stroke3DManager {
     const effWidth = isFlat ? Math.max(0.12, this.baseWidth * 3.8) : this.baseWidth;
     const effOpacity = isFlat ? Math.min(0.88, this.opacity) : this.opacity;
     const capOpts = {
-      noStartTaper: !isFlat && wasCleanLine,
-      noEndTaper: !isFlat && wasCleanLine,
+      calligraphicLine: !isFlat && wasCleanLine,
     };
 
     const entry = this._createStrokeEntry({
@@ -444,9 +474,9 @@ export class Stroke3DManager {
     }
 
     // Pincel Cinta (Tinta o Plano ancho / Acuarela)
-    const segs = Math.min(96, Math.max(8, points.length * 3));
+    const { calligraphicLine = false } = capOpts;
+    const segs = calligraphicLine ? 48 : Math.min(96, Math.max(8, points.length * 3));
     const sampled = curve.getPoints(segs);
-    const { noStartTaper = false, noEndTaper = false } = capOpts;
 
     const positions = new Float32Array((segs + 1) * 2 * 3);
     const indices = [];
@@ -469,13 +499,18 @@ export class Stroke3DManager {
       if (side.lengthSq() < 0.0001) side.set(-tangent.z, 0, tangent.x);
       side.normalize();
 
-      const startFactor = noStartTaper ? 1.0 : Math.sin(Math.min(1, t * 6) * Math.PI * 0.5);
-      const endFactor = noEndTaper ? 1.0 : Math.sin(Math.min(1, (1 - t) * 6) * Math.PI * 0.5);
-      const endTaper = startFactor * endFactor;
-
-      const halfW = isFlat
-        ? baseWidth * (0.65 + tilt * 1.15) * Math.max(0.38, endTaper)
-        : baseWidth * (0.28 + press * 1.15) * Math.max(noStartTaper || noEndTaper ? 0.88 : 0.18, endTaper);
+      let halfW;
+      if (isFlat) {
+        const endTaper = Math.sin(Math.min(1, t * 6) * Math.PI * 0.5) * Math.sin(Math.min(1, (1 - t) * 6) * Math.PI * 0.5);
+        halfW = baseWidth * (0.65 + tilt * 1.15) * Math.max(0.38, endTaper);
+      } else if (calligraphicLine) {
+        // Perfil caligráfico pulido estilo Feather 3D: más grueso al centro, fino y elegante en los extremos
+        const bell = Math.pow(Math.sin(t * Math.PI), 0.55);
+        halfW = baseWidth * (0.35 + press * 0.95) * (0.12 + 1.08 * bell);
+      } else {
+        const endTaper = Math.sin(Math.min(1, t * 6) * Math.PI * 0.5) * Math.sin(Math.min(1, (1 - t) * 6) * Math.PI * 0.5);
+        halfW = baseWidth * (0.28 + press * 1.15) * Math.max(0.18, endTaper);
+      }
 
       const v = i * 2;
       positions[v * 3] = pWork.x - side.x * halfW;
@@ -541,7 +576,7 @@ export class Stroke3DManager {
     };
   }
 
-  pickStrokeAtScreen(x, y, viewW, viewH, camera) {
+  pickStrokeAtScreen(x, y, viewW, viewH, camera, fallbackRadiusPx = 28) {
     if (this.strokes.length === 0) return null;
     const ndc = new THREE.Vector2((x / Math.max(1, viewW)) * 2 - 1, -(y / Math.max(1, viewH)) * 2 + 1);
     const raycaster = new THREE.Raycaster();
@@ -551,8 +586,47 @@ export class Stroke3DManager {
       if (s.mesh.visible) targets.push(s.mesh);
     }
     const hits = raycaster.intersectObjects(targets, false);
-    if (hits.length === 0) return null;
-    return this.strokes.find((s) => s.mesh === hits[0].object) || null;
+    if (hits.length > 0) {
+      return this.strokes.find((s) => s.mesh === hits[0].object) || null;
+    }
+
+    // Fallback en espacio de pantalla (28px) para seleccionar fácilmente trazos finos con lápiz o dedo
+    let bestStroke = null;
+    let bestDist = fallbackRadiusPx;
+    for (const s of this.strokes) {
+      if (!s.mesh.visible || s.points.length < 2) continue;
+      s.mesh.updateMatrixWorld();
+      const mat = s.mesh.matrixWorld;
+      const step = Math.max(1, Math.floor(s.points.length / 12));
+      for (let i = 0; i < s.points.length; i += step) {
+        this._worldVec.copy(s.points[i]).applyMatrix4(mat);
+        this._projVec.copy(this._worldVec).project(camera);
+        if (this._projVec.z < -1 || this._projVec.z > 1) continue;
+        const sx = (this._projVec.x * 0.5 + 0.5) * viewW;
+        const sy = (-this._projVec.y * 0.5 + 0.5) * viewH;
+        const d = Math.hypot(sx - x, sy - y);
+        if (d < bestDist) {
+          bestDist = d;
+          bestStroke = s;
+        }
+      }
+    }
+    return bestStroke;
+  }
+
+  setSelectedGroupHighlight(groupId) {
+    for (const s of this.strokes) {
+      const isSel = groupId !== null && s.groupId === groupId;
+      for (const obj of [s.mesh, s.mirrorMesh]) {
+        if (!obj?.material) continue;
+        if (obj.material.emissive) {
+          obj.material.emissive.setHex(isSel ? 0x2a7a8c : 0x000000);
+          obj.material.emissiveIntensity = isSel ? 0.65 : 0;
+        } else if (obj.material.color) {
+          obj.material.color.set(isSel ? '#38b2c4' : s.color);
+        }
+      }
+    }
   }
 
   /**
@@ -567,14 +641,33 @@ export class Stroke3DManager {
     const members = this.strokes.filter((s) => s.groupId === groupId);
     if (members.length === 0) return;
 
+    // Calcular centro real del grupo para rotar y escalar en su lugar (sin saltar al origen 0,0,0)
+    const box = new THREE.Box3();
+    for (const m of members) {
+      if (m.mesh.visible) box.expandByObject(m.mesh);
+    }
+    const center = new THREE.Vector3();
+    if (!box.isEmpty()) box.getCenter(center);
+
+    const rotAxis = new THREE.Vector3(0, 1, 0);
     for (const m of members) {
       for (const obj of [m.mesh, m.mirrorMesh]) {
         if (!obj) continue;
+        if (rotY !== 0) {
+          obj.position.sub(center);
+          obj.position.applyAxisAngle(rotAxis, rotY);
+          obj.position.add(center);
+          obj.rotation.y += rotY;
+        }
+        if (scaleFactor !== 1) {
+          obj.position.sub(center);
+          obj.position.multiplyScalar(scaleFactor);
+          obj.position.add(center);
+          obj.scale.multiplyScalar(scaleFactor);
+        }
         obj.position.x += dx;
         obj.position.y += dy;
         obj.position.z += dz;
-        if (rotY !== 0) obj.rotation.y += rotY;
-        if (scaleFactor !== 1) obj.scale.multiplyScalar(scaleFactor);
       }
     }
   }

@@ -31,6 +31,7 @@ export default defineConfig({
         main: resolve(import.meta.dirname, 'index.html'),
         catalog: resolve(import.meta.dirname, 'catalog.html'),
         studio: resolve(import.meta.dirname, 'studio.html'),
+        sketch3d: resolve(import.meta.dirname, 'sketch3d.html'),
       },
     },
   },

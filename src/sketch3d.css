@@ -252,6 +252,71 @@ html, body {
   color: #fffdf7;
 }
 
+/* Panel desplegable de Guías / Ejes 3D */
+#guides-popover {
+  position: fixed;
+  top: 56px;
+  right: 12px;
+  width: min(290px, calc(100vw - 24px));
+  max-height: 55vh;
+  overflow-y: auto;
+  z-index: 28;
+  background: rgba(252, 248, 238, 0.96);
+  border: 1px solid rgba(72, 168, 178, 0.45);
+  border-radius: 14px;
+  padding: 10px;
+  box-shadow: 0 12px 32px rgba(24, 20, 14, 0.20);
+  backdrop-filter: blur(8px);
+}
+.guides-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+.guides-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.guide-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: #fffdf7;
+  border: 1.5px solid rgba(146, 132, 110, 0.28);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.guide-row.active {
+  border-color: #3d9aa5;
+  background: rgba(77, 181, 194, 0.16);
+  color: #1f5c63;
+}
+.guide-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.guide-empty {
+  font-size: 11px;
+  color: #706556;
+  padding: 6px 2px;
+}
+.guides-pop-hint {
+  font-size: 10px;
+  color: #706556;
+  margin-top: 7px;
+}
+.danger-txt {
+  color: #a83728;
+}
+
 /* Popover de Prueba Surface Pen */
 #pen-test-popover {
   position: fixed;

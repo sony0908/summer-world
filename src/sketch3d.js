@@ -114,13 +114,95 @@ document.querySelectorAll('[data-tool]').forEach((btn) => {
   btn.addEventListener('click', () => setActiveTool(btn.dataset.tool));
 });
 
+// Panel de gestión de Guías / Ejes 3D (seleccionar, ocultar o borrar cada guía)
+const btnGuides = document.getElementById('btn-sk-guides');
+const guidesPopover = document.getElementById('guides-popover');
+const guidesListEl = document.getElementById('guides-list');
+let guidesOpen = false;
+
+function renderGuidesList(guides, activeId) {
+  if (btnGuides) btnGuides.textContent = `📐 Guías (${guides.length})`;
+  if (!guidesListEl) return;
+  guidesListEl.innerHTML = '';
+
+  if (guides.length === 0) {
+    guidesListEl.innerHTML = '<div class="guide-empty">Sin guías activas. Usa 📐 Guía 3D para crear una.</div>';
+    return;
+  }
+
+  guides.forEach((g) => {
+    const row = document.createElement('div');
+    row.className = `guide-row${g.id === activeId ? ' active' : ''}`;
+
+    const label = document.createElement('span');
+    label.textContent = g.id === activeId ? `● ${g.name}` : g.name;
+    label.style.flex = '1';
+    row.appendChild(label);
+
+    const acts = document.createElement('div');
+    acts.className = 'guide-row-actions';
+
+    const visBtn = document.createElement('button');
+    visBtn.type = 'button';
+    visBtn.className = `mini-btn${g.visible ? ' active' : ''}`;
+    visBtn.textContent = g.visible ? '👁' : '🚫';
+    visBtn.title = g.visible ? 'Ocultar esta guía' : 'Mostrar esta guía';
+    visBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      guideManager.toggleGuideVisible(g.id);
+    });
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'mini-btn danger-txt';
+    delBtn.textContent = '×';
+    delBtn.title = 'Borrar esta guía';
+    delBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      guideManager.removeGuide(g.id);
+      showToast(`${g.name} eliminada`);
+    });
+
+    acts.appendChild(visBtn);
+    acts.appendChild(delBtn);
+    row.appendChild(acts);
+
+    row.addEventListener('click', () => {
+      guideManager.selectGuide(g.id);
+      showToast(`Activa: ${g.name}`);
+    });
+    guidesListEl.appendChild(row);
+  });
+}
+
+guideManager.onChange(renderGuidesList);
+renderGuidesList(guideManager.guides, guideManager.activeGuideId);
+
+btnGuides?.addEventListener('click', () => {
+  guidesOpen = !guidesOpen;
+  guidesPopover?.classList.toggle('hidden', !guidesOpen);
+  btnGuides.classList.toggle('active', guidesOpen);
+  if (guidesOpen && penTestOpen) {
+    penTestOpen = false;
+    penTestPopover?.classList.add('hidden');
+    btnPenTest?.classList.remove('active');
+    penTestPanel.setActive(false);
+  }
+});
+
+document.getElementById('btn-guides-clear-all')?.addEventListener('click', () => {
+  if (guideManager.guides.length === 0) return;
+  guideManager.clearAllGuides();
+  showToast('Todas las guías eliminadas');
+});
+
 // Opciones de Guía 3D (primitivas + rotar/escalar)
 document.querySelectorAll('[data-guide-prim]').forEach((btn) => {
   btn.addEventListener('click', () => {
     const kind = btn.dataset.guidePrim;
-    guideManager.setPrimitiveGuide(kind, pivot);
+    guideManager.addPrimitiveGuide(kind, pivot);
     document.getElementById('btn-sk-guide-vis')?.classList.add('active');
-    showToast(`Guía 3D: ${btn.textContent}`);
+    showToast(`Agregada: ${btn.textContent}`);
     setActiveTool('ink');
   });
 });

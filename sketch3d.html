@@ -25,6 +25,7 @@
         <span>⚡ Liviano</span>
       </label>
       <span id="sk-fps-pill" class="sk-fps-pill">-- fps</span>
+      <button id="btn-sk-guides" class="sk-pill" type="button" title="Ver, seleccionar o borrar tus Guías/Ejes 3D">📐 Guías (1)</button>
       <button id="btn-sk-pen-test" class="sk-pill" type="button" title="Abrir/cerrar panel de prueba de Surface Pen">✒ Test Pen</button>
       <button id="btn-sk-reset-cam" class="sk-pill" type="button" title="Centrar cámara">🎯</button>
       <button id="btn-sk-clear" class="sk-pill danger" type="button" title="Limpiar todos los trazos">🗑</button>
@@ -76,7 +77,7 @@
 
   <!-- Sub-barra contextual de Guías 3D (primitivas + rotar/escalar guía) -->
   <div id="guide-subbar" class="hidden" aria-label="Opciones de Guía 3D">
-    <span class="sub-label">Dibuja una curva para extruir guía, o elige:</span>
+    <span class="sub-label">Dibuja una curva para extruir guía, o agrega:</span>
     <button type="button" class="mini-pill" data-guide-prim="plane_front">Frente</button>
     <button type="button" class="mini-pill" data-guide-prim="plane_side">Lado</button>
     <button type="button" class="mini-pill" data-guide-prim="plane_top">Piso</button>
@@ -84,10 +85,20 @@
     <button type="button" class="mini-pill" data-guide-prim="cylinder">Cilindro</button>
     <button type="button" class="mini-pill" data-guide-prim="cone">Cono</button>
     <button type="button" class="mini-pill" data-guide-prim="torus">Aro</button>
-    <button type="button" class="mini-pill" id="btn-guide-rot" title="Rotar guía 15°">↻ 15°</button>
-    <button type="button" class="mini-pill" id="btn-guide-smaller" title="Achicar guía">−</button>
-    <button type="button" class="mini-pill" id="btn-guide-bigger" title="Agrandar guía">+</button>
+    <button type="button" class="mini-pill" id="btn-guide-rot" title="Rotar guía activa 15°">↻ 15°</button>
+    <button type="button" class="mini-pill" id="btn-guide-smaller" title="Achicar guía activa">−</button>
+    <button type="button" class="mini-pill" id="btn-guide-bigger" title="Agrandar guía activa">+</button>
   </div>
+
+  <!-- Panel desplegable para seleccionar, ocultar o borrar Guías/Ejes 3D -->
+  <aside id="guides-popover" class="hidden" aria-label="Lista de Guías y Ejes 3D">
+    <div class="guides-pop-head">
+      <strong>📐 Mis Guías / Ejes 3D</strong>
+      <button type="button" id="btn-guides-clear-all" class="mini-btn danger-txt" title="Borrar todas las guías">Borrar todas</button>
+    </div>
+    <div id="guides-list" class="guides-list"></div>
+    <div class="guides-pop-hint">Toca una guía para dibujar sobre ella (turquesa = activa).</div>
+  </aside>
 
   <!-- Popover colapsable del Panel de Prueba Surface Pen -->
   <aside id="pen-test-popover" class="hidden" aria-label="Panel de prueba Surface Pen">

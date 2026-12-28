@@ -113,18 +113,21 @@ export class Stroke3DManager {
     const count = this._bufCount;
     if (count < 2) return null;
 
-    // 1) Si era un trazo de Guía 3D: proyectar sobre el piso/vista y extruir en superficie guía
+    // 1) Si era un trazo de Guía 3D: proyectar sobre plano limpio frente a cámara (o piso si vista cenital)
     if (this._activeMode === 'guide') {
+      const { plane, extrudeDir, mode } = this.guideManager.getGuideDrawPlaneAndExtrudeDir(camera, pivot);
       const pts3D = [];
       for (let i = 0; i < count; i++) {
-        const hit = this.guideManager.projectScreenToGuide(
-          this._bufX[i], this._bufY[i], viewW, viewH, camera, pivot,
-          { forceFloorOrView: true }
+        const pt3 = this.guideManager.projectScreenToPlane(
+          this._bufX[i], this._bufY[i], viewW, viewH, camera, plane, pivot
         );
-        if (hit) pts3D.push(hit.point);
+        if (pt3) pts3D.push(pt3);
       }
       if (pts3D.length >= 2) {
-        return { kind: 'guide', guide: this.guideManager.createExtrudedGuideFromPoints(pts3D) };
+        return {
+          kind: 'guide',
+          guide: this.guideManager.createExtrudedGuideFromPoints(pts3D, { extrudeDir, mode }),
+        };
       }
       return null;
     }

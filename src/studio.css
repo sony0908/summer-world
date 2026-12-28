@@ -796,6 +796,152 @@ input[type="range"] {
 }
 .cine-val-item.ok { color: #256a4c; }
 .cine-val-item.fix { color: #9c3a22; }
+
+/* ===== MODO SKETCH3D + PANEL DE PRUEBA SURFACE PEN ===== */
+.mode-switch {
+  display: inline-flex;
+  background: rgba(250, 244, 230, 0.92);
+  border: 1px solid rgba(154, 140, 118, 0.38);
+  border-radius: 999px;
+  padding: 2px;
+  gap: 2px;
+  box-shadow: 0 3px 10px rgba(34, 42, 52, 0.14);
+}
+.mode-btn {
+  border: none;
+  background: transparent;
+  color: #4a4339;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.mode-btn.active {
+  background: #2f7d5b;
+  color: #fffdf7;
+}
+#sketch3d-drawer {
+  position: fixed;
+  top: 60px;
+  right: 12px;
+  width: min(326px, calc(100vw - 24px));
+  max-height: calc(100vh - 76px);
+  overflow-y: auto;
+  background: rgba(250, 244, 230, 0.95);
+  border: 1px solid rgba(154, 140, 118, 0.36);
+  border-radius: 14px;
+  padding: 12px;
+  box-shadow: 0 12px 32px rgba(24, 30, 38, 0.24);
+  backdrop-filter: blur(8px);
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: #3a332a;
+}
+.sketch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+}
+.sketch-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(47, 125, 91, 0.15);
+  color: #256a4c;
+}
+.sketch-card {
+  background: #fffdf7;
+  border: 1px solid rgba(146, 132, 110, 0.28);
+  border-radius: 10px;
+  padding: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sketch-meta {
+  font-size: 10.5px;
+  color: #6b6052;
+  font-variant-numeric: tabular-nums;
+}
+.sketch-stage-note {
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: #5c5347;
+  background: rgba(244, 236, 218, 0.72);
+}
+.pen-test-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+}
+.pen-fps-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #23201b;
+  color: #9be7c2;
+  font-variant-numeric: tabular-nums;
+}
+.pen-telemetry-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 5px;
+  font-size: 10.5px;
+}
+.pen-telemetry-grid > div {
+  background: rgba(244, 236, 218, 0.65);
+  border-radius: 6px;
+  padding: 4px 6px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.pen-telemetry-grid span { color: #6e6354; }
+.pen-telemetry-grid strong { color: #2b251e; font-variant-numeric: tabular-nums; }
+.pen-press-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(146, 132, 110, 0.22);
+  overflow: hidden;
+}
+.pen-press-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #2f7d5b, #d06b3e);
+  transition: width 0.04s linear;
+}
+.pen-tool-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.pen-tool-row .mini-btn.active {
+  background: #2f7d5b;
+  color: #fffdf7;
+  border-color: #256a4c;
+}
+.pen-test-canvas {
+  width: 100%;
+  height: 150px;
+  border-radius: 8px;
+  border: 1.5px solid rgba(130, 118, 100, 0.42);
+  touch-action: none;
+  cursor: crosshair;
+  display: block;
+}
+.pen-hint {
+  font-size: 9.8px;
+  color: #706556;
+  line-height: 1.3;
+}
 .tl-strip {
   display: flex;
   gap: 6px;

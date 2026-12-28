@@ -40,6 +40,10 @@
         <option value="diorama">🎯 Escenario Diorama</option>
         <option value="clean_set">🎬 Set Limpio (Prado)</option>
       </select>
+      <div id="mode-switch" class="mode-switch" role="group" aria-label="Modo del Estudio">
+        <button type="button" class="mode-btn active" data-studio-mode="record">🎬 Grabar</button>
+        <button type="button" class="mode-btn" data-studio-mode="sketch3d">✏ Dibujar 3D</button>
+      </div>
     </div>
 
     <div class="bar-right">
@@ -71,6 +75,29 @@
       </button>
     </div>
   </header>
+
+  <!-- Panel lateral aislado para Modo Sketch3D (Etapa 1: Entrada Surface Pen + Modo Liviano + Prueba) -->
+  <aside id="sketch3d-drawer" class="hidden" aria-label="Panel Sketch3D">
+    <div class="sketch-head">
+      <strong>✏ Modo Dibujar 3D (Etapa 1)</strong>
+      <span id="sketch-gesture-badge" class="sketch-badge">Listo</span>
+    </div>
+
+    <div class="ctrl-group sketch-card">
+      <label class="chk-row" style="font-weight:700;">
+        <input type="checkbox" id="chk-lite-mode" />
+        ⚡ Modo liviano (Surface / GPU integrada)
+      </label>
+      <div id="lite-mode-info" class="sketch-meta">Escala 1.0× · Sombras ON · Pintura 1024px</div>
+    </div>
+
+    <div id="pen-test-panel-mount" class="sketch-card"></div>
+
+    <div class="sketch-card sketch-stage-note">
+      <strong>Verificación Etapa 1:</strong>
+      Prueba presión, inclinación, goma trasera, botón lateral (órbita en el escenario 3D), palm rejection y tap 2/3 dedos (Undo/Redo) antes de pasar a Etapa 2 (planos y trazos 3D).
+    </div>
+  </aside>
 
   <!-- Panel lateral derecho desplegable -->
   <aside id="studio-drawer" class="open" aria-label="Panel de control del Estudio 3D">

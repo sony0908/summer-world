@@ -22,6 +22,9 @@ import {
   validateStoryboardCinematography,
   applySafeCinematographyFixes,
 } from './studio/CinematographyValidator.js';
+import { SurfacePenInput } from './sketch3d/SurfacePenInput.js';
+import { LiteModeManager } from './sketch3d/LiteModeManager.js';
+import { PenTestPanel } from './sketch3d/PenTestPanel.js';
 import {
   serializeSceneState,
   applySceneRecipe,
@@ -1882,6 +1885,173 @@ window.addEventListener('resize', () => {
   updateAspectOverlay();
 });
 
+// =========================================================================
+// 7B. MODO SKETCH3D — ETAPA 1 (AISLADO Y ADITIVO: NO AFECTA GRABAR/EXPORTAR)
+// =========================================================================
+let studioMode = 'record'; // 'record' | 'sketch3d'
+let liteModeManager = null;
+let penTestPanel = null;
+let stagePenInput = null;
+
+try {
+  const sketchDrawer = document.getElementById('sketch3d-drawer');
+  const chkLiteMode = document.getElementById('chk-lite-mode');
+  const liteModeInfo = document.getElementById('lite-mode-info');
+  const penTestMount = document.getElementById('pen-test-panel-mount');
+  const sketchGestureBadge = document.getElementById('sketch-gesture-badge');
+  const modeButtons = document.querySelectorAll('[data-studio-mode]');
+
+  liteModeManager = new LiteModeManager({
+    renderer,
+    sunLight,
+    rainSystem,
+    lowMistSystem,
+    lightningSystem,
+    onResize: () => {
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      paperPost.resize();
+    },
+  });
+
+  const updateLiteInfo = ({ enabled, autoDetected, renderScale, paintSize, gpu }) => {
+    if (chkLiteMode) chkLiteMode.checked = enabled;
+    if (!liteModeInfo) return;
+    const tag = autoDetected ? ' · Auto Surface/iGPU' : '';
+    const gpuShort = gpu ? ` · ${gpu.slice(0, 26)}` : '';
+    liteModeInfo.textContent = enabled
+      ? `Escala ${renderScale.toFixed(2)}× · Sombras OFF · Clima OFF · Pintura ${paintSize}px${tag}`
+      : `Escala ${renderScale.toFixed(2)}× · Sombras ON · Pintura ${paintSize}px${gpuShort}`;
+  };
+
+  liteModeManager.onChange(updateLiteInfo);
+  updateLiteInfo({
+    enabled: false,
+    autoDetected: liteModeManager.autoDetected,
+    renderScale: renderer.getPixelRatio(),
+    paintSize: liteModeManager.getPaintCanvasSize(),
+    gpu: liteModeManager.gpuRendererString,
+  });
+
+  chkLiteMode?.addEventListener('change', (e) => {
+    liteModeManager.setEnabled(e.target.checked);
+    showToast(e.target.checked ? 'Modo liviano ON (Surface / 60fps)' : 'Modo liviano OFF (calidad completa)');
+  });
+
+  penTestPanel = new PenTestPanel(penTestMount);
+
+  // Órbita/zoom/pan manual para 1/2 dedos táctiles y botón lateral del Surface Pen en el escenario 3D
+  const _orbitOffset = new THREE.Vector3();
+  const _orbitSpherical = new THREE.Spherical();
+  const _panRight = new THREE.Vector3();
+  const _panUp = new THREE.Vector3();
+
+  function applyTouchOrbit(dx, dy) {
+    _orbitOffset.copy(camera.position).sub(controls.target);
+    _orbitSpherical.setFromVector3(_orbitOffset);
+    _orbitSpherical.theta -= dx * 0.0055;
+    _orbitSpherical.phi = THREE.MathUtils.clamp(_orbitSpherical.phi - dy * 0.0055, 0.08, Math.PI * 0.49);
+    _orbitOffset.setFromSpherical(_orbitSpherical);
+    camera.position.copy(controls.target).add(_orbitOffset);
+    camera.lookAt(controls.target);
+  }
+
+  function applyTouchPinchPan(scaleDelta, dx, dy) {
+    // Zoom (pinch)
+    _orbitOffset.copy(camera.position).sub(controls.target);
+    const dist = _orbitOffset.length();
+    const nextDist = THREE.MathUtils.clamp(dist / Math.max(0.5, Math.min(2, scaleDelta)), 2.5, 110);
+    _orbitOffset.setLength(nextDist);
+    camera.position.copy(controls.target).add(_orbitOffset);
+
+    // Pan suave
+    const panScale = nextDist * 0.0016;
+    _panRight.setFromMatrixColumn(camera.matrix, 0).multiplyScalar(-dx * panScale);
+    _panUp.setFromMatrixColumn(camera.matrix, 1).multiplyScalar(dy * panScale);
+    camera.position.add(_panRight).add(_panUp);
+    controls.target.add(_panRight).add(_panUp);
+    camera.lookAt(controls.target);
+  }
+
+  stagePenInput = new SurfacePenInput(renderer.domElement, {
+    onTelemetry: (t) => penTestPanel?.updateTelemetry(t),
+    onOrbitDelta: (dx, dy) => {
+      applyTouchOrbit(dx, dy);
+      if (sketchGestureBadge) sketchGestureBadge.textContent = 'Órbita 3D';
+    },
+    onPinchPan: (scaleDelta, dx, dy) => {
+      applyTouchPinchPan(scaleDelta, dx, dy);
+      if (sketchGestureBadge) sketchGestureBadge.textContent = 'Zoom / Pan';
+    },
+    onBarrelOrbitChange: (held) => {
+      if (sketchGestureBadge) sketchGestureBadge.textContent = held ? 'Órbita (botón)' : 'Listo';
+    },
+    onStrokeStart: (pt) => {
+      if (sketchGestureBadge) {
+        sketchGestureBadge.textContent = pt.isEraser ? 'Goma (3D)' : `Lápiz (${pt.pressure.toFixed(2)})`;
+      }
+    },
+    onStrokeEnd: () => {
+      if (sketchGestureBadge) sketchGestureBadge.textContent = 'Listo';
+    },
+    onUndo: () => {
+      if (sketchGestureBadge) sketchGestureBadge.textContent = 'Undo (2 dedos)';
+      showToast('Gesto Undo (tap 2 dedos) detectado');
+    },
+    onRedo: () => {
+      if (sketchGestureBadge) sketchGestureBadge.textContent = 'Redo (3 dedos)';
+      showToast('Gesto Redo (tap 3 dedos) detectado');
+    },
+  });
+
+  let wasRecordDrawerOpen = true;
+
+  function setStudioMode(nextMode) {
+    if (nextMode === studioMode) return;
+    if (nextMode === 'sketch3d' && (director.isRecording || videoExporter.isExporting)) {
+      showToast('Detén la grabación/exportación antes de entrar a Dibujar 3D');
+      return;
+    }
+
+    studioMode = nextMode;
+    modeButtons.forEach((b) => b.classList.toggle('active', b.dataset.studioMode === studioMode));
+
+    if (studioMode === 'sketch3d') {
+      wasRecordDrawerOpen = drawer.classList.contains('open');
+      drawer.classList.remove('open');
+      toggleDrawerBtn.classList.remove('active');
+      sketchDrawer?.classList.remove('hidden');
+      controls.enabled = false;
+      stagePenInput.attach();
+      penTestPanel.setActive(true);
+      // Auto-activar Modo liviano en Surface Pro 6 / Intel UHD 620
+      if (liteModeManager.autoDetected && !liteModeManager.enabled) {
+        liteModeManager.setEnabled(true);
+      }
+      showToast('Modo Dibujar 3D activo (Surface Pen listo)');
+    } else {
+      stagePenInput.detach();
+      penTestPanel.setActive(false);
+      sketchDrawer?.classList.add('hidden');
+      controls.enabled = true;
+      // Restaurar calidad completa al volver a Grabar
+      if (liteModeManager.enabled) {
+        liteModeManager.setEnabled(false);
+      }
+      if (wasRecordDrawerOpen) {
+        drawer.classList.add('open');
+        toggleDrawerBtn.classList.add('active');
+      }
+      showToast('Modo Grabar activo');
+    }
+  }
+
+  modeButtons.forEach((btn) => {
+    btn.addEventListener('click', () => setStudioMode(btn.dataset.studioMode));
+  });
+} catch (err) {
+  console.error('[Sketch3D Etapa 1] Error aislado:', err);
+}
+
 // Cargar locación inicial
 loadLocation('island');
 
@@ -1921,7 +2091,7 @@ function animate() {
 
   storyboardPlayer.update(dt);
   director.update(dt);
-  controls.update();
+  if (controls.enabled) controls.update();
 
   if (director.isRecording) {
     recTimer.textContent = director.getRecordingElapsedText();
@@ -1931,39 +2101,48 @@ function animate() {
   if (cleanTerrainMat) cleanTerrainMat.uniforms.uTime.value = elapsed;
   propManager.update(elapsed, dt, activeGetHeight);
 
-  const flash = lightningSystem.update(dt, camera.position, currentWeather >= 0.85);
-  skyDome.material.uniforms.uLightning.value = flash;
-  if (activeWorld) activeWorld.setLightningFlash(flash);
-  if (cleanTerrainMat) cleanTerrainMat.uniforms.uLightning.value = flash;
-  propManager.setLightningFlash(flash);
+  const isLite = Boolean(liteModeManager?.enabled);
+  if (!isLite) {
+    const flash = lightningSystem.update(dt, camera.position, currentWeather >= 0.85);
+    skyDome.material.uniforms.uLightning.value = flash;
+    if (activeWorld) activeWorld.setLightningFlash(flash);
+    if (cleanTerrainMat) cleanTerrainMat.uniforms.uLightning.value = flash;
+    propManager.setLightningFlash(flash);
 
-  rainSystem.update(elapsed, camera.position, currentWeather, currentWind, isSnowy ? 1 : 0, flash);
+    rainSystem.update(elapsed, camera.position, currentWeather, currentWind, isSnowy ? 1 : 0, flash);
 
-  const targetWet = isSnowy ? 0.0 : Math.max(0, Math.min(1, (currentWeather - 0.56) / 0.34));
-  currentWetness += (targetWet - currentWetness) * Math.min(1, dt * 0.45);
-  if (activeWorld) activeWorld.setRainWetness(currentWetness);
-  if (cleanTerrainMat) cleanTerrainMat.uniforms.uRainWetness.value = currentWetness;
+    const targetWet = isSnowy ? 0.0 : Math.max(0, Math.min(1, (currentWeather - 0.56) / 0.34));
+    currentWetness += (targetWet - currentWetness) * Math.min(1, dt * 0.45);
+    if (activeWorld) activeWorld.setRainWetness(currentWetness);
+    if (cleanTerrainMat) cleanTerrainMat.uniforms.uRainWetness.value = currentWetness;
 
-  lowMistSystem.update(elapsed, currentFog, currentWind, flash);
+    lowMistSystem.update(elapsed, currentFog, currentWind, flash);
+  }
 
   skyDome.position.copy(camera.position);
   skyDome.material.uniforms.uTime.value = elapsed;
 
-  // Centrar sombras en el objetivo de cámara (texel-snapped)
-  const texelWorld = (SHADOW_EXTENT * 2) / SHADOW_SIZE;
-  const fx = Math.round(controls.target.x / texelWorld) * texelWorld;
-  const fy = Math.round(controls.target.y / texelWorld) * texelWorld;
-  const fz = Math.round(controls.target.z / texelWorld) * texelWorld;
-  sunLight.target.position.set(fx, fy, fz);
-  sunLight.position.set(
-    fx + currentPreset.sunDir.x * 75,
-    fy + currentPreset.sunDir.y * 75,
-    fz + currentPreset.sunDir.z * 75
-  );
-  sunLight.target.updateMatrixWorld();
+  // Centrar sombras en el objetivo de cámara (texel-snapped) solo cuando sombras están activas
+  if (!isLite) {
+    const texelWorld = (SHADOW_EXTENT * 2) / SHADOW_SIZE;
+    const fx = Math.round(controls.target.x / texelWorld) * texelWorld;
+    const fy = Math.round(controls.target.y / texelWorld) * texelWorld;
+    const fz = Math.round(controls.target.z / texelWorld) * texelWorld;
+    sunLight.target.position.set(fx, fy, fz);
+    sunLight.position.set(
+      fx + currentPreset.sunDir.x * 75,
+      fy + currentPreset.sunDir.y * 75,
+      fz + currentPreset.sunDir.z * 75
+    );
+    sunLight.target.updateMatrixWorld();
+  }
 
   paperPost.render(scene, camera);
   videoExporter.captureFrame();
+
+  if (studioMode === 'sketch3d' && penTestPanel) {
+    penTestPanel.tickFps();
+  }
 
   if (assetPreviewer && drawer.classList.contains('open') && activeTab === 'scene' && !director.isRecording && !videoExporter.isExporting) {
     assetPreviewer.render(dt, elapsed);

@@ -1,56 +1,295 @@
 import * as THREE from 'three';
+import { Line2 } from 'three/examples/jsm/lines/Line2.js';
+import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js';
+import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
+import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 
 /**
- * Gestor de "3D Guide" con rieles de extrusión punteados (estilo Feather 3D):
- * - Al dibujar el primer trazo (sin guía activa), se extruye automáticamente a lo largo
- *   de la dirección de mirada (hacia el fondo) creando una superficie guía subdividida
- *   (N×M segmentos, lista para doblado/bend en v2) con relleno muy sutil (6-8% alpha).
- * - Borde de origen resaltado en NARANJA (#f08a3c) sobre el trazo original.
- * - Rieles punteados (LineDashedMaterial, depthTest: false) en extremos + esquinas clave,
- *   con puntas de flecha arrastrables para extender o acortar la profundidad en vivo.
- * - Solo la guía ACTIVA muestra rieles; las inactivas muestran contorno tenue o se ocultan.
- * - Snap magnético a rieles y esquinas para cerrar paredes y techos sin adivinar profundidad.
+ * Gestor de "3D Guide" con rieles 100% procedurales (geometría de máquina, nunca trazos a mano):
+ * - Superficie reglada pura: P(u, t) = Pi + D * (t * L), t en [0, 1], subdividida para bend en v2.
+ * - Rieles: LineSegments2 con grosor constante en píxeles de pantalla (2px), exactamente 2 puntos
+ *   por riel (Pi -> Pi + D*L), patrón punteado fijo idéntico (dash 0.08m, gap 0.05m) y color plano.
+ * - Limpieza de perfil de guía:
+ *   - 'recto' (default arquitectura): Ramer-Douglas-Peucker + snap de ángulos a 0°/45°/90° (±7°).
+ *   - 'suave': remuestreo uniforme + CatmullRomCurve3.
+ *   - 'libre': trazo crudo sin modificar.
+ * - Puntas de flecha cónicas idénticas orientadas exactamente a lo largo de D.
  */
 
-const DEPTH_SEGMENTS = 6; // Subdivisión en profundidad para soportar bend en v2
+const DEPTH_SEGMENTS = 6;
+const RAIL_DASH_SIZE = 0.08;
+const RAIL_GAP_SIZE = 0.05;
+const RAIL_LINEWIDTH_PX = 2.0;
+const ORIGIN_LINEWIDTH_PX = 2.6;
+const MAX_RAILS = 8;
 
-/**
- * Detecta índices clave de una polilínea (extremos + esquinas donde el ángulo cambia > 28°).
- * Así un cuadrado genera rieles exactamente en sus 4 esquinas.
- */
-function findKeyCornerIndices(pts) {
-  if (pts.length <= 2) return pts.map((_, i) => i);
-  const keys = [0];
-  const v1 = new THREE.Vector3();
-  const v2 = new THREE.Vector3();
+// =========================================================================
+// UTILIDADES DE LIMPIEZA DE PERFIL (RDP + SNAP 0/45/90° + ARCO UNIFORME)
+// =========================================================================
+
+function perpDist2D(p, a, b) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-8) return Math.hypot(p.x - a.x, p.y - a.y);
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+function rdp2D(pts, epsilon) {
+  if (pts.length <= 2) return pts.slice();
+  let maxDist = 0;
+  let splitIdx = 0;
+  const first = pts[0];
+  const last = pts[pts.length - 1];
   for (let i = 1; i < pts.length - 1; i++) {
-    v1.subVectors(pts[i], pts[i - 1]);
-    v2.subVectors(pts[i + 1], pts[i]);
-    if (v1.lengthSq() < 1e-5 || v2.lengthSq() < 1e-5) continue;
-    v1.normalize();
-    v2.normalize();
-    const dot = THREE.MathUtils.clamp(v1.dot(v2), -1, 1);
-    const angleDeg = THREE.MathUtils.radToDeg(Math.acos(dot));
-    if (angleDeg > 28 && i - keys[keys.length - 1] >= 1) {
-      keys.push(i);
+    const d = perpDist2D(pts[i], first, last);
+    if (d > maxDist) {
+      maxDist = d;
+      splitIdx = i;
     }
   }
-  const last = pts.length - 1;
-  if (keys[keys.length - 1] !== last) keys.push(last);
+  if (maxDist > epsilon) {
+    const left = rdp2D(pts.slice(0, splitIdx + 1), epsilon);
+    const right = rdp2D(pts.slice(splitIdx), epsilon);
+    return left.slice(0, -1).concat(right);
+  }
+  return [first, last];
+}
 
-  // Si es una curva suave sin esquinas marcadas, añadir punto medio para referencia visual
-  if (keys.length === 2 && pts.length >= 5) {
-    keys.splice(1, 0, Math.floor(pts.length / 2));
+function snapAngleDeg(angleDeg, toleranceDeg = 7) {
+  // Snap a múltiplos de 45° (0, 45, 90, 135, 180, -45, -90, -135, -180) si cae dentro de ±toleranceDeg
+  const snapped = Math.round(angleDeg / 45) * 45;
+  if (Math.abs(angleDeg - snapped) <= toleranceDeg) {
+    return snapped;
   }
-  // Limitar a máximo 8 rieles para mantener la vista ultra limpia
-  if (keys.length > 8) {
-    const reduced = [keys[0]];
-    const step = (keys.length - 1) / 6;
-    for (let k = 1; k < 6; k++) reduced.push(keys[Math.round(k * step)]);
-    reduced.push(keys[keys.length - 1]);
-    return reduced;
+  return angleDeg;
+}
+
+/**
+ * Intersección de dos rectas 2D dadas por (p1, dir1) y (p2, dir2).
+ */
+function intersectLines2D(p1, d1, p2, d2) {
+  const cross = d1.x * d2.y - d1.y * d2.x;
+  if (Math.abs(cross) < 1e-4) return null;
+  const dx = p2.x - p1.x;
+  const dy = p2.y - p1.y;
+  const t = (dx * d2.y - dy * d2.x) / cross;
+  return { x: p1.x + d1.x * t, y: p1.y + d1.y * t };
+}
+
+/**
+ * Construye una base 2D ortonormal (origin, axisU, axisV) alineada al plano perpendicular a extrudeDir.
+ */
+function buildPlaneBasis(points3D, extrudeDir) {
+  const n = extrudeDir.clone().normalize();
+  const worldUp = Math.abs(n.y) > 0.92 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
+  const axisU = new THREE.Vector3().crossVectors(worldUp, n).normalize();
+  const axisV = new THREE.Vector3().crossVectors(n, axisU).normalize();
+  const origin = points3D[0].clone();
+  return { origin, axisU, axisV };
+}
+
+/**
+ * Limpia el perfil 3D según el modo elegido: 'recto' | 'suave' | 'libre'.
+ * Devuelve { points: Vector3[], closed: boolean, cornerIndices: number[], cornerAnglesDeg: number[] }.
+ */
+export function cleanGuideProfile(points3D, extrudeDir, mode = 'recto') {
+  if (!points3D || points3D.length < 2) {
+    return { points: points3D || [], closed: false, cornerIndices: [0], cornerAnglesDeg: [] };
   }
-  return keys;
+
+  // Modo LIBRE: trazo crudo tal como se dibujó
+  if (mode === 'libre') {
+    const raw = points3D.map((p) => p.clone());
+    return {
+      points: raw,
+      closed: raw[0].distanceTo(raw[raw.length - 1]) < 0.35,
+      cornerIndices: pickArcSpacedRailIndices(raw, MAX_RAILS),
+      cornerAnglesDeg: [],
+    };
+  }
+
+  // Modo SUAVE: remuestreo uniforme + CatmullRomCurve3
+  if (mode === 'suave') {
+    const clean = [points3D[0].clone()];
+    for (let i = 1; i < points3D.length; i++) {
+      if (points3D[i].distanceTo(clean[clean.length - 1]) >= 0.08) clean.push(points3D[i].clone());
+    }
+    if (clean.length < 2) clean.push(points3D[points3D.length - 1].clone());
+    const curve = new THREE.CatmullRomCurve3(clean);
+    const segs = Math.min(36, Math.max(10, clean.length * 2));
+    const sampled = curve.getPoints(segs);
+    const closed = sampled[0].distanceTo(sampled[sampled.length - 1]) < 0.35;
+    return {
+      points: sampled,
+      closed,
+      cornerIndices: pickArcSpacedRailIndices(sampled, MAX_RAILS),
+      cornerAnglesDeg: [],
+    };
+  }
+
+  // Modo RECTO (default arquitectura): RDP + snap de ángulos a 0°/45°/90° (±7°)
+  const { origin, axisU, axisV } = buildPlaneBasis(points3D, extrudeDir);
+  const tmp = new THREE.Vector3();
+  const pts2D = points3D.map((p) => {
+    tmp.subVectors(p, origin);
+    return { x: tmp.dot(axisU), y: tmp.dot(axisV) };
+  });
+
+  // Medir tamaño de la figura para tolerancia adaptativa
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const p of pts2D) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+  const diag = Math.hypot(maxX - minX, maxY - minY) || 1;
+  const closed = Math.hypot(pts2D[0].x - pts2D[pts2D.length - 1].x, pts2D[0].y - pts2D[pts2D.length - 1].y) < Math.max(0.45, diag * 0.18);
+
+  // Si es cerrado, simplificar el contorno abierto y cerrar limpiamente
+  const eps = Math.max(0.16, diag * 0.055);
+  let simp = rdp2D(pts2D, eps);
+  if (closed && simp.length >= 3) {
+    // Quitar el último punto si duplica el primero
+    if (Math.hypot(simp[0].x - simp[simp.length - 1].x, simp[0].y - simp[simp.length - 1].y) < eps * 1.5) {
+      simp = simp.slice(0, -1);
+    }
+  }
+
+  // Fusionar segmentos colineales (< 14° de cambio)
+  const merged = [];
+  const nRaw = simp.length;
+  for (let i = 0; i < nRaw; i++) {
+    const prev = simp[(i - 1 + nRaw) % nRaw];
+    const cur = simp[i];
+    const next = simp[(i + 1) % nRaw];
+    if (!closed && (i === 0 || i === nRaw - 1)) {
+      merged.push(cur);
+      continue;
+    }
+    const a1 = Math.atan2(cur.y - prev.y, cur.x - prev.x);
+    const a2 = Math.atan2(next.y - cur.y, next.x - cur.x);
+    let diff = Math.abs(THREE.MathUtils.radToDeg(a2 - a1)) % 360;
+    if (diff > 180) diff = 360 - diff;
+    if (diff >= 14) merged.push(cur);
+  }
+  const baseVerts = merged.length >= 2 ? merged : simp;
+
+  // Snap de cada segmento a 0° / 45° / 90° (±7°, o ±14° si es polígono cerrado de 4 lados tipo fachada)
+  const snapTol = closed && baseVerts.length === 4 ? 16 : 7;
+  const segCount = closed ? baseVerts.length : baseVerts.length - 1;
+  const snappedLines = [];
+
+  for (let i = 0; i < segCount; i++) {
+    const a = baseVerts[i];
+    const b = baseVerts[(i + 1) % baseVerts.length];
+    const mid = { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 };
+    const rawDeg = THREE.MathUtils.radToDeg(Math.atan2(b.y - a.y, b.x - a.x));
+    const finalDeg = snapAngleDeg(rawDeg, snapTol);
+    const rad = THREE.MathUtils.degToRad(finalDeg);
+    snappedLines.push({
+      mid,
+      dir: { x: Math.cos(rad), y: Math.sin(rad) },
+      deg: finalDeg,
+      a,
+      b,
+    });
+  }
+
+  // Reconstruir vértices exactos en las intersecciones de los segmentos rectos
+  let final2D = [];
+  if (closed && snappedLines.length >= 3) {
+    for (let i = 0; i < snappedLines.length; i++) {
+      const lPrev = snappedLines[(i - 1 + snappedLines.length) % snappedLines.length];
+      const lCur = snappedLines[i];
+      const inter = intersectLines2D(lPrev.mid, lPrev.dir, lCur.mid, lCur.dir);
+      final2D.push(inter || baseVerts[i]);
+    }
+    // Cerrar el polígono repitiendo el vértice 0 al final
+    final2D.push({ ...final2D[0] });
+  } else {
+    final2D.push(baseVerts[0]);
+    for (let i = 1; i < snappedLines.length; i++) {
+      const lPrev = snappedLines[i - 1];
+      const lCur = snappedLines[i];
+      const inter = intersectLines2D(lPrev.mid, lPrev.dir, lCur.mid, lCur.dir);
+      final2D.push(inter || baseVerts[i]);
+    }
+    // Proyectar punto final sobre la dirección del último segmento
+    if (snappedLines.length >= 1) {
+      const lastL = snappedLines[snappedLines.length - 1];
+      const prevV = final2D[final2D.length - 1];
+      const origEnd = baseVerts[baseVerts.length - 1];
+      const projLen = (origEnd.x - prevV.x) * lastL.dir.x + (origEnd.y - prevV.y) * lastL.dir.y;
+      final2D.push({ x: prevV.x + lastL.dir.x * projLen, y: prevV.y + lastL.dir.y * projLen });
+    }
+  }
+
+  // Reproyectar a 3D exacto en el plano de la guía
+  const final3D = final2D.map((p) =>
+    origin.clone().addScaledVector(axisU, p.x).addScaledVector(axisV, p.y)
+  );
+
+  // Calcular ángulos en las esquinas para auditoría numérica
+  const cornerAnglesDeg = [];
+  const uniqueVerts = closed ? final2D.slice(0, -1) : final2D;
+  for (let i = 0; i < uniqueVerts.length; i++) {
+    if (!closed && (i === 0 || i === uniqueVerts.length - 1)) continue;
+    const prev = uniqueVerts[(i - 1 + uniqueVerts.length) % uniqueVerts.length];
+    const cur = uniqueVerts[i];
+    const next = uniqueVerts[(i + 1) % uniqueVerts.length];
+    const v1x = prev.x - cur.x, v1y = prev.y - cur.y;
+    const v2x = next.x - cur.x, v2y = next.y - cur.y;
+    const l1 = Math.hypot(v1x, v1y) || 1;
+    const l2 = Math.hypot(v2x, v2y) || 1;
+    const dot = THREE.MathUtils.clamp((v1x * v2x + v1y * v2y) / (l1 * l2), -1, 1);
+    cornerAnglesDeg.push(Number(THREE.MathUtils.radToDeg(Math.acos(dot)).toFixed(1)));
+  }
+
+  // En modo Recto, los rieles van exactamente en cada vértice/esquina único (máx MAX_RAILS)
+  const railIndices = [];
+  const countUnique = closed ? final3D.length - 1 : final3D.length;
+  for (let i = 0; i < countUnique && railIndices.length < MAX_RAILS; i++) {
+    railIndices.push(i);
+  }
+
+  return {
+    points: final3D,
+    closed,
+    cornerIndices: railIndices,
+    cornerAnglesDeg,
+  };
+}
+
+/**
+ * Selecciona hasta maxCount índices espaciados uniformemente por longitud de arco (para curvas sin esquinas).
+ */
+function pickArcSpacedRailIndices(pts, maxCount = MAX_RAILS) {
+  if (pts.length <= maxCount) return pts.map((_, i) => i);
+  const cumLen = [0];
+  for (let i = 1; i < pts.length; i++) {
+    cumLen.push(cumLen[i - 1] + pts[i].distanceTo(pts[i - 1]));
+  }
+  const total = cumLen[cumLen.length - 1] || 1;
+  const targetCount = Math.min(maxCount, 6);
+  const indices = [0];
+  for (let k = 1; k < targetCount - 1; k++) {
+    const targetDist = (k / (targetCount - 1)) * total;
+    let best = 1;
+    for (let i = 1; i < cumLen.length; i++) {
+      if (cumLen[i] >= targetDist) {
+        best = i;
+        break;
+      }
+    }
+    if (best !== indices[indices.length - 1]) indices.push(best);
+  }
+  const last = pts.length - 1;
+  if (indices[indices.length - 1] !== last) indices.push(last);
+  return indices;
 }
 
 const PRIMITIVE_LABELS = {
@@ -70,14 +309,16 @@ export class Guide3DManager {
     this.group.name = 'Sketch3D_Guides';
     this.scene.add(this.group);
 
-    this.guides = []; // { id, name, kind, root, surfaceMesh, railsGroup, originLine, arrowheads, originPoints, extrudeDir, depth, keyIndices, visible }
+    this.guides = [];
     this.activeGuideId = null;
     this.visible = true;
     this.isDark = false;
+    this.profileMode = 'recto'; // 'recto' | 'suave' | 'libre'
     this._nextId = 1;
     this._onChange = () => {};
+    this._resolution = new THREE.Vector2(window.innerWidth || 1280, window.innerHeight || 720);
 
-    // Superficie guía casi invisible (6-8% alpha) para no estorbar el dibujo
+    // Superficie reglada muy sutil (6-8% alpha)
     this._activeSurfaceMat = new THREE.MeshBasicMaterial({
       color: 0x5caab8,
       transparent: true,
@@ -88,40 +329,53 @@ export class Guide3DManager {
     this._inactiveSurfaceMat = new THREE.MeshBasicMaterial({
       color: 0x8c969a,
       transparent: true,
-      opacity: 0.025,
+      opacity: 0.02,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
 
-    // Borde de origen naranja (marca desde dónde extruye/dobla la guía)
-    this._originLineMat = new THREE.LineBasicMaterial({
+    // Borde de origen naranja (LineMaterial en píxeles de pantalla, 100% separado de trazos a mano)
+    this._originLineMat = new LineMaterial({
       color: 0xf08a3c,
+      linewidth: ORIGIN_LINEWIDTH_PX,
+      worldUnits: false,
+      dashed: false,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.95,
       depthTest: false,
+      resolution: this._resolution,
     });
-    this._inactiveOriginMat = new THREE.LineBasicMaterial({
+    this._inactiveOriginMat = new LineMaterial({
       color: 0x9aa0a6,
+      linewidth: 1.2,
+      worldUnits: false,
+      dashed: false,
       transparent: true,
       opacity: 0.25,
       depthTest: true,
+      resolution: this._resolution,
     });
 
-    // Rieles punteados siempre visibles a través del objeto (solo guía activa)
-    this._railLineMat = new THREE.LineDashedMaterial({
-      color: 0x3b424c,
-      dashSize: 0.16,
-      gapSize: 0.11,
+    // Rieles punteados procedurales: grosor constante 2px en pantalla, dash uniforme fijo
+    this._railLineMat = new LineMaterial({
+      color: 0x2d343e,
+      linewidth: RAIL_LINEWIDTH_PX,
+      worldUnits: false,
+      dashed: true,
+      dashScale: 1.0,
+      dashSize: RAIL_DASH_SIZE,
+      gapSize: RAIL_GAP_SIZE,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.85,
       depthTest: false,
+      resolution: this._resolution,
     });
 
-    // Puntas de flecha arrastrables en los extremos de los rieles
+    // Puntas de flecha cónicas idénticas en todos los rieles
     this._arrowMat = new THREE.MeshBasicMaterial({
       color: 0xf08a3c,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.95,
       depthTest: false,
     });
 
@@ -133,9 +387,22 @@ export class Guide3DManager {
     this._normalOut = new THREE.Vector3(0, 0, 1);
   }
 
+  setResolution(w, h) {
+    this._resolution.set(Math.max(1, w), Math.max(1, h));
+    this._originLineMat.resolution.copy(this._resolution);
+    this._inactiveOriginMat.resolution.copy(this._resolution);
+    this._railLineMat.resolution.copy(this._resolution);
+  }
+
+  setProfileMode(mode) {
+    if (['recto', 'suave', 'libre'].includes(mode)) {
+      this.profileMode = mode;
+    }
+  }
+
   setDarkMode(isDark) {
     this.isDark = Boolean(isDark);
-    this._railLineMat.color.setHex(this.isDark ? 0xd8e0e8 : 0x333942);
+    this._railLineMat.color.setHex(this.isDark ? 0xdde5ee : 0x2d343e);
     this._activeSurfaceMat.color.setHex(this.isDark ? 0x76cedc : 0x5caab8);
     this._activeSurfaceMat.opacity = this.isDark ? 0.09 : 0.075;
   }
@@ -170,7 +437,6 @@ export class Guide3DManager {
       if (g.originLine) {
         g.originLine.material = isActive ? this._originLineMat : this._inactiveOriginMat;
       }
-      // Regla estricta: SOLO la guía activa muestra rieles punteados y flechas
       if (g.railsGroup) {
         g.railsGroup.visible = show && isActive;
       }
@@ -235,9 +501,6 @@ export class Guide3DManager {
     return this.visible;
   }
 
-  /**
-   * Plano perpendicular a la cámara pasando por pivot + dirección de extrusión hacia el fondo.
-   */
   getGuideDrawPlaneAndExtrudeDir(camera, pivot) {
     const viewDir = new THREE.Vector3();
     camera.getWorldDirection(viewDir).normalize();
@@ -247,11 +510,10 @@ export class Guide3DManager {
   }
 
   /**
-   * Construye la malla subdividida + borde naranja + rieles punteados + puntas de flecha
-   * para una guía extruida (reutilizable al cambiar depth arrastrando las flechas).
+   * Construye la superficie reglada P(i,t) = Pi + D*(t*L), borde de origen naranja (Line2),
+   * rieles rectos procedurales (LineSegments2, 2 puntos exactos por riel) y flechas cónicas idénticas.
    */
   _rebuildExtrudedGeometry(entry) {
-    // Limpiar hijos anteriores
     while (entry.root.children.length > 0) {
       const child = entry.root.children[0];
       this._disposeGuideRoot(child);
@@ -259,12 +521,12 @@ export class Guide3DManager {
     }
 
     const pts = entry.originPoints;
-    const dir = entry.extrudeDir;
-    const depth = entry.depth;
+    const dir = entry.extrudeDir; // Vector unitario único D
+    const depth = entry.depth;    // Longitud exacta L
     const uCount = pts.length;
     const vCount = DEPTH_SEGMENTS + 1;
 
-    // 1) Malla subdividida (uCount × vCount) preparada para bend futuro en v2
+    // 1) Superficie reglada subdividida (sin ruido, sin temblor)
     const positions = new Float32Array(uCount * vCount * 3);
     const uvs = new Float32Array(uCount * vCount * 2);
     const indices = [];
@@ -282,7 +544,6 @@ export class Guide3DManager {
         uvs[idx * 2 + 1] = v;
       }
     }
-
     for (let iu = 0; iu < uCount - 1; iu++) {
       for (let iv = 0; iv < DEPTH_SEGMENTS; iv++) {
         const a = iu * vCount + iv;
@@ -304,19 +565,24 @@ export class Guide3DManager {
     entry.root.add(surfaceMesh);
     entry.surfaceMesh = surfaceMesh;
 
-    // 2) Borde de origen resaltado en NARANJA (trazo inicial)
-    const originGeo = new THREE.BufferGeometry().setFromPoints(pts);
-    const originLine = new THREE.Line(originGeo, this._originLineMat);
+    // 2) Borde de origen naranja (Line2 uniforme)
+    const originCoords = [];
+    for (const p of pts) originCoords.push(p.x, p.y, p.z);
+    const originGeo = new LineGeometry();
+    originGeo.setPositions(originCoords);
+    const originLine = new Line2(originGeo, this._originLineMat);
+    originLine.computeLineDistances();
     originLine.renderOrder = 4;
     entry.root.add(originLine);
     entry.originLine = originLine;
 
-    // 3) Rieles punteados + puntas de flecha en extremos y esquinas clave
+    // 3) Rieles rectos procedurales (LineSegments2: exactamente 2 puntos por riel)
     const railsGroup = new THREE.Group();
     const arrowheads = [];
-    const railSegments = []; // [{ start, end }] para snap magnético
+    const railSegments = [];
+    const railFlatCoords = [];
 
-    const coneGeo = new THREE.ConeGeometry(0.11, 0.28, 10);
+    const coneGeo = new THREE.ConeGeometry(0.095, 0.25, 10);
     const arrowQuat = new THREE.Quaternion().setFromUnitVectors(
       new THREE.Vector3(0, 1, 0),
       dir.clone().normalize()
@@ -326,14 +592,9 @@ export class Guide3DManager {
       const startP = pts[kIdx].clone();
       const endP = startP.clone().addScaledVector(dir, depth);
       railSegments.push({ start: startP, end: endP });
+      // Exactamente 2 extremos por segmento (cero puntos intermedios)
+      railFlatCoords.push(startP.x, startP.y, startP.z, endP.x, endP.y, endP.z);
 
-      const rGeo = new THREE.BufferGeometry().setFromPoints([startP, endP]);
-      const rLine = new THREE.Line(rGeo, this._railLineMat);
-      rLine.computeLineDistances();
-      rLine.renderOrder = 5;
-      railsGroup.add(rLine);
-
-      // Punta de flecha arrastrable en el extremo del riel
       const arrow = new THREE.Mesh(coneGeo.clone(), this._arrowMat);
       arrow.position.copy(endP);
       arrow.quaternion.copy(arrowQuat);
@@ -343,56 +604,58 @@ export class Guide3DManager {
       arrowheads.push(arrow);
     }
 
-    // Borde lejano punteado conectando los extremos de los rieles para delimitar la hoja
-    const farPts = pts.map((p) => p.clone().addScaledVector(dir, depth));
-    const farGeo = new THREE.BufferGeometry().setFromPoints(farPts);
-    const farLine = new THREE.Line(farGeo, this._railLineMat);
-    farLine.computeLineDistances();
-    farLine.renderOrder = 5;
-    railsGroup.add(farLine);
+    // Borde lejano uniendo las puntas de los segmentos del perfil para delimitar la hoja
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i].clone().addScaledVector(dir, depth);
+      const b = pts[i + 1].clone().addScaledVector(dir, depth);
+      railFlatCoords.push(a.x, a.y, a.z, b.x, b.y, b.z);
+    }
+
+    const segGeo = new LineSegmentsGeometry();
+    segGeo.setPositions(railFlatCoords);
+    const railsLines = new LineSegments2(segGeo, this._railLineMat);
+    railsLines.computeLineDistances();
+    railsLines.renderOrder = 5;
+    railsGroup.add(railsLines);
 
     entry.root.add(railsGroup);
     entry.railsGroup = railsGroup;
     entry.arrowheads = arrowheads;
     entry.railSegments = railSegments;
-    entry.farPoints = farPts;
   }
 
   /**
-   * Crea una nueva Guía 3D extruida desde un trazo del usuario (automático en el 1er trazo).
+   * Crea una nueva Guía 3D extruida desde un trazo, aplicando limpieza de perfil (Recto/Suave/Libre)
+   * y emitiendo auditoría numérica exacta en consola.
    */
-  createExtrudedGuideFromPoints(points3D, { depth = 3.8, extrudeDir = new THREE.Vector3(0, 0, -1) } = {}) {
-    if (!points3D || points3D.length < 2) return null;
+  createExtrudedGuideFromPoints(rawPoints3D, { depth = 3.8, extrudeDir = new THREE.Vector3(0, 0, -1), mode = null } = {}) {
+    if (!rawPoints3D || rawPoints3D.length < 2) return null;
 
-    // Simplificar puntos redundantes manteniendo esquinas limpias
-    const clean = [points3D[0].clone()];
-    for (let i = 1; i < points3D.length; i++) {
-      if (points3D[i].distanceTo(clean[clean.length - 1]) >= 0.14) {
-        clean.push(points3D[i].clone());
-      }
-    }
-    if (clean.length < 2) clean.push(points3D[points3D.length - 1].clone());
+    const useMode = mode || this.profileMode;
+    const D = extrudeDir.clone().normalize();
+    const cleaned = cleanGuideProfile(rawPoints3D, D, useMode);
+    if (!cleaned.points || cleaned.points.length < 2) return null;
 
-    const keyIndices = findKeyCornerIndices(clean);
     const root = new THREE.Group();
     this.group.add(root);
 
     const id = this._nextId++;
     const entry = {
       id,
-      name: `Guía #${id} (Rieles)`,
+      name: `Guía #${id} (${useMode})`,
       kind: 'extruded',
+      profileMode: useMode,
       root,
       surfaceMesh: null,
       originLine: null,
       railsGroup: null,
       arrowheads: [],
       railSegments: [],
-      farPoints: [],
-      originPoints: clean,
-      extrudeDir: extrudeDir.clone().normalize(),
+      originPoints: cleaned.points,
+      extrudeDir: D,
       depth,
-      keyIndices,
+      keyIndices: cleaned.cornerIndices,
+      cornerAnglesDeg: cleaned.cornerAnglesDeg,
       visible: true,
     };
 
@@ -403,12 +666,48 @@ export class Guide3DManager {
     this.group.visible = true;
     this._refreshVisuals();
     this._emit();
+
+    // Auditoría numérica verificable en consola (direcciones == D, longitudes == L, dash uniforme)
+    const railDirections = [];
+    const railLengths = [];
+    let maxDirError = 0;
+    let maxLengthError = 0;
+    for (const seg of entry.railSegments) {
+      const v = seg.end.clone().sub(seg.start);
+      const len = v.length();
+      const dirN = v.clone().divideScalar(len || 1);
+      const dirErr = dirN.distanceTo(D);
+      const lenErr = Math.abs(len - depth);
+      if (dirErr > maxDirError) maxDirError = dirErr;
+      if (lenErr > maxLengthError) maxLengthError = lenErr;
+      railDirections.push([Number(dirN.x.toFixed(4)), Number(dirN.y.toFixed(4)), Number(dirN.z.toFixed(4))]);
+      railLengths.push(Number(len.toFixed(4)));
+    }
+    const audit = {
+      guideId: id,
+      mode: useMode,
+      closed: cleaned.closed,
+      profileSegments: cleaned.points.length - 1,
+      cornerAnglesDeg: cleaned.cornerAnglesDeg,
+      railCount: entry.railSegments.length,
+      depthL: Number(depth.toFixed(4)),
+      extrudeDirD: [Number(D.x.toFixed(4)), Number(D.y.toFixed(4)), Number(D.z.toFixed(4))],
+      railDirections,
+      maxDirError: Number(maxDirError.toFixed(6)),
+      railLengths,
+      maxLengthError: Number(maxLengthError.toFixed(6)),
+      dashParams: {
+        dashSize: RAIL_DASH_SIZE,
+        gapSize: RAIL_GAP_SIZE,
+        linewidthPx: RAIL_LINEWIDTH_PX,
+        worldUnits: false,
+      },
+    };
+    console.info('[Guide3D Rails Audit]', JSON.stringify(audit));
+
     return entry;
   }
 
-  /**
-   * Actualiza la profundidad de la guía activa en vivo (arrastrando una punta de flecha).
-   */
   setActiveGuideDepth(newDepth) {
     const active = this.getActiveGuide();
     if (!active || active.kind !== 'extruded') return null;
@@ -418,9 +717,6 @@ export class Guide3DManager {
     return active.depth;
   }
 
-  /**
-   * Detecta si el puntero tocó una punta de flecha de un riel de la guía activa.
-   */
   pickActiveRailArrow(x, y, viewW, viewH, camera) {
     const active = this.getActiveGuide();
     if (!active || !this.visible || !active.visible || !active.arrowheads?.length) return null;
@@ -438,14 +734,10 @@ export class Guide3DManager {
     return null;
   }
 
-  /**
-   * Calcula la nueva profundidad proyectando el puntero sobre el eje del riel arrastrado.
-   */
   computeDepthFromDrag(x, y, viewW, viewH, camera, railStart, extrudeDir) {
     this._ndc.set((x / Math.max(1, viewW)) * 2 - 1, -(y / Math.max(1, viewH)) * 2 + 1);
     this._raycaster.setFromCamera(this._ndc, camera);
     const ray = this._raycaster.ray;
-    // Punto más cercano entre el rayo de cámara y la recta (railStart + t * extrudeDir)
     const w0 = ray.origin.clone().sub(railStart);
     const a = ray.direction.dot(ray.direction);
     const b = ray.direction.dot(extrudeDir);
@@ -458,10 +750,6 @@ export class Guide3DManager {
     return THREE.MathUtils.clamp(tRail, 0.5, 16.0);
   }
 
-  /**
-   * Snap magnético a esquinas y rieles de la guía activa (para cerrar esquinas limpiamente).
-   * Devuelve { point, normal, screenX, screenY } si hay snap dentro del umbral en píxeles.
-   */
   snapPointToActiveRails(worldPoint, viewW, viewH, camera, thresholdPx = 18) {
     const active = this.getActiveGuide();
     if (!active || !this.visible || !active.visible || !active.railSegments?.length) return null;
@@ -483,7 +771,6 @@ export class Guide3DManager {
     const seg = new THREE.Line3();
     const closest = new THREE.Vector3();
 
-    // 1) Prioridad a esquinas exactas (inicio y fin de cada riel)
     for (const r of active.railSegments) {
       for (const corner of [r.start, r.end]) {
         const s = toScreen(corner);
@@ -496,7 +783,6 @@ export class Guide3DManager {
       }
     }
 
-    // 2) Si no tocó esquina exacta, probar snap sobre la línea del riel
     if (!bestPoint) {
       for (const r of active.railSegments) {
         seg.set(r.start, r.end);
@@ -512,16 +798,9 @@ export class Guide3DManager {
     }
 
     if (!bestPoint) return null;
-    return {
-      point: bestPoint,
-      screenX: bestScr.sx,
-      screenY: bestScr.sy,
-    };
+    return { point: bestPoint, screenX: bestScr.sx, screenY: bestScr.sy };
   }
 
-  /**
-   * Añade una guía primitiva (Esfera, Cilindro, Cono, Aro, Planos) como ayuda opcional.
-   */
   addPrimitiveGuide(kind = 'plane_front', center = new THREE.Vector3(0, 1.8, 0)) {
     let geo = null;
     const pos = center.clone();
@@ -556,8 +835,12 @@ export class Guide3DManager {
     surfaceMesh.renderOrder = 1;
     root.add(surfaceMesh);
 
-    const wireGeo = new THREE.EdgesGeometry(geo);
-    const originLine = new THREE.LineSegments(wireGeo, this._originLineMat);
+    const edges = new THREE.EdgesGeometry(geo);
+    const edgePos = edges.attributes.position.array;
+    const segGeo = new LineSegmentsGeometry();
+    segGeo.setPositions(Array.from(edgePos));
+    edges.dispose();
+    const originLine = new LineSegments2(segGeo, this._originLineMat);
     originLine.renderOrder = 4;
     root.add(originLine);
 
@@ -598,10 +881,6 @@ export class Guide3DManager {
     active.root.scale.setScalar(s);
   }
 
-  /**
-   * Proyecta un punto de pantalla sobre la Guía 3D activa (prioridad absoluta sobre el fondo).
-   * Devuelve también UV local de la guía para que trazos puedan seguir futuros bend/movimientos.
-   */
   projectScreenToGuide(x, y, viewW, viewH, camera, pivot) {
     this._ndc.set((x / Math.max(1, viewW)) * 2 - 1, -(y / Math.max(1, viewH)) * 2 + 1);
     this._raycaster.setFromCamera(this._ndc, camera);
@@ -628,7 +907,6 @@ export class Guide3DManager {
       }
     }
 
-    // Si no hay guía activa o el rayo está fuera de ella: plano perpendicular a la cámara
     camera.getWorldDirection(this._planeNormal).negate();
     this._fallbackPlane.setFromNormalAndCoplanarPoint(this._planeNormal, pivot);
     if (this._raycaster.ray.intersectPlane(this._fallbackPlane, this._hitOut)) {

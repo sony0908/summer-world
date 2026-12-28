@@ -152,6 +152,16 @@ document.querySelectorAll('[data-tool]').forEach((btn) => {
   btn.addEventListener('click', () => setActiveTool(btn.dataset.tool));
 });
 
+// Modo de limpieza de perfil de guía (Recto / Suave / Libre)
+document.querySelectorAll('[data-profile-mode]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const mode = btn.dataset.profileMode;
+    guideManager.setProfileMode(mode);
+    document.querySelectorAll('[data-profile-mode]').forEach((b) => b.classList.toggle('active', b === btn));
+    showToast(`Perfil de guía: ${btn.textContent}`);
+  });
+});
+
 // Color, grosor y opacidad (barra izquierda estilo Feather)
 const btnColorDot = document.getElementById('btn-sk-color');
 const inpColor = document.getElementById('inp-sk-color');
@@ -576,6 +586,7 @@ window.addEventListener('resize', () => {
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
   strokeManager.resizeOverlay(window.innerWidth, window.innerHeight);
+  guideManager.setResolution(window.innerWidth, window.innerHeight);
 });
 
 // =========================================================================

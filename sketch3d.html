@@ -3,81 +3,91 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232f7d5b'/%3E%3Cpath d='M8 22l3-9 11-5 2 2-5 11-9 3z' fill='%23faf4e6'/%3E%3C/svg%3E" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2323252a'/%3E%3Cpath d='M8 22l3-9 11-5 2 2-5 11-9 3z' fill='%23f2efe8'/%3E%3C/svg%3E" />
   <title>Sketch3D — Dibujo 3D estilo Feather</title>
 </head>
 <body>
-  <!-- Lienzo 3D vacío al centro (protagonista) + Overlay 2D de baja latencia para Surface Pen -->
+  <!-- Lienzo 3D vacío protagonista + Overlay 2D de baja latencia -->
   <div id="sketch-stage"></div>
   <canvas id="sketch-overlay-2d" aria-hidden="true"></canvas>
 
-  <!-- Barra superior minimalista -->
+  <!-- Barra superior minimalista (cápsulas oscuras estilo Feather 3D) -->
   <header id="sketch-topbar">
-    <div class="tb-group">
-      <a href="./studio.html" class="sk-pill" title="Volver al Estudio de Grabación">← Estudio</a>
-      <span class="sk-title">✏ Sketch3D</span>
-      <span id="sk-stroke-count" class="sk-meta-pill">0 trazos</span>
+    <div class="tb-capsule">
+      <a href="./studio.html" class="ic-btn" title="Volver al Estudio">⌂</a>
+      <button id="btn-sk-reset-cam" class="ic-btn" type="button" title="Centrar cámara">🎯</button>
+      <button id="btn-sk-clear" class="ic-btn danger" type="button" title="Limpiar trazos">🗑</button>
+      <span id="sk-stroke-count" class="cap-meta">0</span>
     </div>
 
-    <div class="tb-group">
-      <label class="sk-pill sk-toggle" title="Modo liviano para Surface Pro 6 / GPU integrada">
-        <input type="checkbox" id="chk-sk-lite" />
-        <span>⚡ Liviano</span>
-      </label>
-      <span id="sk-fps-pill" class="sk-fps-pill">-- fps</span>
-      <button id="btn-sk-guides" class="sk-pill" type="button" title="Ver, seleccionar o borrar tus Guías/Ejes 3D">📐 Guías (1)</button>
-      <button id="btn-sk-pen-test" class="sk-pill" type="button" title="Abrir/cerrar panel de prueba de Surface Pen">✒ Test Pen</button>
-      <button id="btn-sk-reset-cam" class="sk-pill" type="button" title="Centrar cámara">🎯</button>
-      <button id="btn-sk-clear" class="sk-pill danger" type="button" title="Limpiar todos los trazos">🗑</button>
+    <div class="tb-capsule">
+      <button id="btn-sk-guides" class="ic-btn text-ic" type="button" title="Ver, seleccionar o borrar Guías/Ejes 3D">📐 <span id="sk-guide-count">1</span></button>
+      <button id="btn-sk-guide-vis" class="ic-btn active" type="button" title="Mostrar / Ocultar Guía 3D">👁</button>
+      <button id="btn-sk-mirror" class="ic-btn" type="button" title="Simetría Espejo X">🪞</button>
+      <button id="btn-sk-dark" class="ic-btn" type="button" title="Modo oscuro / claro">🌙</button>
+      <button id="btn-sk-lite" class="ic-btn" type="button" title="Modo liviano (Surface / 60fps)">⚡</button>
+      <span id="sk-fps-pill" class="cap-fps">--</span>
+      <button id="btn-sk-pen-test" class="ic-btn" type="button" title="Panel de prueba Surface Pen">✒</button>
     </div>
   </header>
 
-  <!-- Barra vertical minimalista izquierda (estilo Feather 3D) -->
-  <nav id="sketch-dock" aria-label="Herramientas de Sketch3D">
-    <button type="button" class="tool-btn active" data-tool="ink" title="Tinta 3D sobre la Guía (Lápiz)">
-      <span>✒</span><small>Tinta</small>
-    </button>
-    <button type="button" class="tool-btn" data-tool="guide" title="Dibujar Guía 3D (extruye tu curva en un lienzo 3D)">
-      <span>📐</span><small>Guía 3D</small>
-    </button>
-    <button type="button" class="tool-btn" data-tool="eraser" title="Goma 3D (o usa la goma trasera del lápiz)">
-      <span>🧹</span><small>Goma</small>
-    </button>
-    <div class="dock-sep"></div>
-    <button type="button" id="btn-sk-mirror" class="tool-btn" title="Simetría Espejo X">
-      <span>🪞</span><small>Espejo</small>
-    </button>
-    <button type="button" id="btn-sk-guide-vis" class="tool-btn active" title="Mostrar / Ocultar Guía 3D">
-      <span>👁</span><small>Guía</small>
-    </button>
-    <div class="dock-sep"></div>
-    <button type="button" id="btn-sk-undo" class="tool-btn" title="Deshacer (o tap 2 dedos)">
-      <span>↶</span><small>Undo</small>
-    </button>
-    <button type="button" id="btn-sk-redo" class="tool-btn" title="Rehacer (o tap 3 dedos)">
-      <span>↷</span><small>Redo</small>
-    </button>
+  <!-- Barra vertical izquierda estilo Feather 3D (Color, Grosor, Opacidad %, Goma + Undo/Redo) -->
+  <nav id="sketch-dock" aria-label="Propiedades del pincel">
+    <div class="dock-capsule">
+      <button id="btn-sk-color" class="color-dot-btn" type="button" title="Elegir color" style="background:#2b241d"></button>
+
+      <div class="dock-metric" title="Grosor del trazo">
+        <button id="btn-w-toggle" class="ic-btn sm" type="button">●</button>
+        <span id="val-sk-width" class="dock-num">32</span>
+      </div>
+
+      <div class="dock-metric" title="Opacidad (%)">
+        <button id="btn-op-toggle" class="ic-btn sm" type="button">◐</button>
+        <span id="val-sk-opacity" class="dock-num">100%</span>
+      </div>
+
+      <button type="button" class="ic-btn" data-tool="eraser" title="Goma 3D (o extremo goma del Surface Pen)">🧹</button>
+    </div>
+
+    <div class="dock-capsule">
+      <button type="button" id="btn-sk-undo" class="ic-btn" title="Deshacer (o tap 2 dedos)">↶</button>
+      <button type="button" id="btn-sk-redo" class="ic-btn" title="Rehacer (o tap 3 dedos)">↷</button>
+    </div>
   </nav>
 
-  <!-- Sub-barra flotante de Tinta / Color (compacta abajo al centro) -->
-  <div id="sketch-bottom-bar" aria-label="Color y grosor de trazo">
-    <div class="swatch-row" id="sk-swatches">
-      <button type="button" class="swatch active" data-color="#2b241d" style="background:#2b241d" title="Tinta oscura"></button>
-      <button type="button" class="swatch" data-color="#4e3829" style="background:#4e3829" title="Madera cálida"></button>
-      <button type="button" class="swatch" data-color="#c94b3b" style="background:#c94b3b" title="Rojo taiyaki"></button>
-      <button type="button" class="swatch" data-color="#3a6b8a" style="background:#3a6b8a" title="Azul tejado"></button>
-      <button type="button" class="swatch" data-color="#4d8b6b" style="background:#4d8b6b" title="Verde menta"></button>
-      <button type="button" class="swatch" data-color="#d69c42" style="background:#d69c42" title="Ocre cálido"></button>
+  <!-- Popover compacto de Color / Grosor / Opacidad (aparece junto a la barra izquierda solo al tocar) -->
+  <div id="brush-popover" class="sk-popover hidden" aria-label="Color, grosor y opacidad">
+    <div class="swatch-grid" id="sk-swatches">
+      <button type="button" class="swatch active" data-color="#2b241d" style="background:#2b241d" title="Tinta grafito"></button>
+      <button type="button" class="swatch" data-color="#e8e2d5" style="background:#e8e2d5" title="Tiza crema"></button>
+      <button type="button" class="swatch" data-color="#c9965b" style="background:#c9965b" title="Madera clara"></button>
+      <button type="button" class="swatch" data-color="#6b5239" style="background:#6b5239" title="Madera sombra"></button>
+      <button type="button" class="swatch" data-color="#9ad1c2" style="background:#9ad1c2" title="Verde menta"></button>
+      <button type="button" class="swatch" data-color="#5d8ea8" style="background:#5d8ea8" title="Azul tejado"></button>
+      <button type="button" class="swatch" data-color="#cf5444" style="background:#cf5444" title="Rojo taiyaki"></button>
+      <button type="button" class="swatch" data-color="#d8a24a" style="background:#d8a24a" title="Ocre cálido"></button>
+      <input id="inp-sk-color" type="color" value="#2b241d" title="Color personalizado" />
     </div>
-    <label class="width-ctrl" title="Grosor base del trazo">
+    <div class="pop-slider-row">
       <span>Grosor</span>
-      <input id="sl-sk-width" type="range" min="0.02" max="0.14" step="0.005" value="0.055" />
-    </label>
+      <input id="sl-sk-width" type="range" min="0.015" max="0.14" step="0.005" value="0.032" />
+    </div>
+    <div class="pop-slider-row">
+      <span>Opacidad</span>
+      <input id="sl-sk-opacity" type="range" min="0.15" max="1" step="0.05" value="1" />
+    </div>
   </div>
 
-  <!-- Sub-barra contextual de Guías 3D (primitivas + rotar/escalar guía) -->
+  <!-- Cápsula inferior central de 3 modos (igual a Feather 3D) -->
+  <div id="sketch-mode-pill" aria-label="Modo de dibujo">
+    <button type="button" class="mode-ic active" data-tool="ink" title="Lápiz / Tinta 3D">✒ <span>Lápiz</span></button>
+    <button type="button" class="mode-ic" data-tool="paint" title="Color plano / Acuarela 3D">🎨 <span>Color</span></button>
+    <button type="button" class="mode-ic" data-tool="guide" title="Crear Guía 3D (extruye tu curva o elige primitiva)">📐 <span>Guía</span></button>
+  </div>
+
+  <!-- Sub-barra contextual de Guías 3D (solo cuando estás en modo Guía) -->
   <div id="guide-subbar" class="hidden" aria-label="Opciones de Guía 3D">
-    <span class="sub-label">Dibuja una curva para extruir guía, o agrega:</span>
+    <span class="sub-label">Traza una línea o agrega:</span>
     <button type="button" class="mini-pill" data-guide-prim="plane_front">Frente</button>
     <button type="button" class="mini-pill" data-guide-prim="plane_side">Lado</button>
     <button type="button" class="mini-pill" data-guide-prim="plane_top">Piso</button>
@@ -91,17 +101,17 @@
   </div>
 
   <!-- Panel desplegable para seleccionar, ocultar o borrar Guías/Ejes 3D -->
-  <aside id="guides-popover" class="hidden" aria-label="Lista de Guías y Ejes 3D">
+  <aside id="guides-popover" class="sk-popover hidden" aria-label="Lista de Guías y Ejes 3D">
     <div class="guides-pop-head">
-      <strong>📐 Mis Guías / Ejes 3D</strong>
-      <button type="button" id="btn-guides-clear-all" class="mini-btn danger-txt" title="Borrar todas las guías">Borrar todas</button>
+      <strong>📐 Mis Guías / Ejes</strong>
+      <button type="button" id="btn-guides-clear-all" class="mini-btn danger-txt">Borrar todas</button>
     </div>
     <div id="guides-list" class="guides-list"></div>
     <div class="guides-pop-hint">Toca una guía para dibujar sobre ella (turquesa = activa).</div>
   </aside>
 
   <!-- Popover colapsable del Panel de Prueba Surface Pen -->
-  <aside id="pen-test-popover" class="hidden" aria-label="Panel de prueba Surface Pen">
+  <aside id="pen-test-popover" class="sk-popover hidden" aria-label="Panel de prueba Surface Pen">
     <div id="pen-test-mount"></div>
   </aside>
 

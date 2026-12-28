@@ -6,17 +6,22 @@ import { PenTestPanel } from './sketch3d/PenTestPanel.js';
 import { Guide3DManager } from './sketch3d/Guide3DManager.js';
 import { Stroke3DManager } from './sketch3d/Stroke3DManager.js';
 
+const DARK_MODE_KEY = 'sketch3d_dark_mode_v1';
+
 // =========================================================================
-// 1. LIENZO 3D VACÍO ESTILO FEATHER 3D (PROTAGONISTA CENTRAL, CERO ISLA)
+// 1. LIENZO 3D VACÍO ESTILO FEATHER 3D (CLARO / OSCURO)
 // =========================================================================
 const stageEl = document.getElementById('sketch-stage');
 const overlay2D = document.getElementById('sketch-overlay-2d');
 const toastEl = document.getElementById('sk-toast');
 const versionEl = document.getElementById('sk-version');
 const strokeCountEl = document.getElementById('sk-stroke-count');
+const guideCountEl = document.getElementById('sk-guide-count');
 const fpsPillEl = document.getElementById('sk-fps-pill');
-const chkLiteEl = document.getElementById('chk-sk-lite');
+const btnLiteEl = document.getElementById('btn-sk-lite');
+const btnDarkEl = document.getElementById('btn-sk-dark');
 const guideSubbar = document.getElementById('guide-subbar');
+const brushPopover = document.getElementById('brush-popover');
 const penTestPopover = document.getElementById('pen-test-popover');
 const btnPenTest = document.getElementById('btn-sk-pen-test');
 
@@ -44,27 +49,39 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 stageEl.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-// Fondo papel crema cálido de ilustración (sin cielo ni isla)
-scene.background = new THREE.Color('#f5efe0');
+scene.background = new THREE.Color('#eceae4');
 
 const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 200);
 const pivot = new THREE.Vector3(0, 1.6, 0);
 camera.position.set(0, 2.4, 9.5);
 camera.lookAt(pivot);
 
-// Iluminación suave neutra para volumen limpio
 const hemiLight = new THREE.HemisphereLight(0xfff9ee, 0xd8cbb8, 1.15);
 scene.add(hemiLight);
 const dirLight = new THREE.DirectionalLight(0xfff4df, 0.75);
 dirLight.position.set(6, 10, 8);
 scene.add(dirLight);
 
-// Referencia de piso mínima y sutil (cruz + cuadrícula tenue para no perder el horizonte)
-const floorGrid = new THREE.GridHelper(12, 12, 0xc4b59c, 0xded3be);
-floorGrid.position.y = 0;
-floorGrid.material.transparent = true;
-floorGrid.material.opacity = 0.45;
-scene.add(floorGrid);
+// Rejilla de piso sutil (cambia color con Modo Oscuro)
+let floorGrid = null;
+function rebuildFloorGrid(isDark) {
+  if (floorGrid) {
+    scene.remove(floorGrid);
+    floorGrid.geometry?.dispose?.();
+    floorGrid.material?.dispose?.();
+  }
+  floorGrid = new THREE.GridHelper(
+    14,
+    14,
+    isDark ? 0x3b404b : 0xbcb9b0,
+    isDark ? 0x2a2d35 : 0xd9d6ce
+  );
+  floorGrid.position.y = 0;
+  floorGrid.material.transparent = true;
+  floorGrid.material.opacity = isDark ? 0.55 : 0.48;
+  scene.add(floorGrid);
+}
+rebuildFloorGrid(false);
 
 // =========================================================================
 // 2. MODO LIVIANO (AUTO-DETECCIÓN SURFACE PRO 6 / INTEL UHD 620)
@@ -72,34 +89,54 @@ scene.add(floorGrid);
 const liteMode = new LiteModeManager({
   renderer,
   sunLight: dirLight,
-  onResize: () => {
-    renderer.setSize(window.innerWidth, window.innerHeight);
-  },
+  onResize: () => renderer.setSize(window.innerWidth, window.innerHeight),
 });
 
-if (liteMode.autoDetected) {
-  liteMode.setEnabled(true);
-}
-if (chkLiteEl) {
-  chkLiteEl.checked = liteMode.enabled;
-  chkLiteEl.addEventListener('change', (e) => {
-    liteMode.setEnabled(e.target.checked);
-    showToast(e.target.checked ? 'Modo liviano ON (0.58× · 60fps Surface)' : 'Modo liviano OFF');
-  });
-}
+if (liteMode.autoDetected) liteMode.setEnabled(true);
+btnLiteEl?.classList.toggle('active', liteMode.enabled);
+btnLiteEl?.addEventListener('click', () => {
+  liteMode.setEnabled(!liteMode.enabled);
+  btnLiteEl.classList.toggle('active', liteMode.enabled);
+  showToast(liteMode.enabled ? 'Modo liviano ON (0.58× · 60fps)' : 'Modo liviano OFF');
+});
 
 // =========================================================================
-// 3. GUÍA 3D + TRAZOS 3D CON OVERLAY 2D DE BAJA LATENCIA
+// 3. GUÍA 3D + TRAZOS 3D (LÁPIZ + COLOR/ACUARELA) + MODO OSCURO
 // =========================================================================
 const guideManager = new Guide3DManager(scene);
 const strokeManager = new Stroke3DManager(scene, overlay2D, guideManager);
 strokeManager.resizeOverlay(window.innerWidth, window.innerHeight);
 
 strokeManager.onChange((count) => {
-  if (strokeCountEl) strokeCountEl.textContent = `${count} trazo${count === 1 ? '' : 's'}`;
+  if (strokeCountEl) strokeCountEl.textContent = String(count);
 });
 
-// Herramienta activa: 'ink' | 'guide' | 'eraser'
+// Modo Oscuro / Claro persistido en localStorage
+let isDarkMode = false;
+function setDarkMode(dark, { silent = false } = {}) {
+  isDarkMode = Boolean(dark);
+  document.body.classList.toggle('dark-canvas', isDarkMode);
+  scene.background.set(isDarkMode ? '#191b1f' : '#eceae4');
+  rebuildFloorGrid(isDarkMode);
+  guideManager.setDarkMode(isDarkMode);
+  strokeManager.darkMode = isDarkMode;
+  btnDarkEl?.classList.toggle('active', isDarkMode);
+  if (btnDarkEl) btnDarkEl.textContent = isDarkMode ? '☀' : '🌙';
+
+  // Cambiar color por defecto automáticamente si estaba en el extremo opuesto
+  if (isDarkMode && strokeManager.color.toLowerCase() === '#2b241d') {
+    setBrushColor('#e8e2d5');
+  } else if (!isDarkMode && strokeManager.color.toLowerCase() === '#e8e2d5') {
+    setBrushColor('#2b241d');
+  }
+
+  try { localStorage.setItem(DARK_MODE_KEY, isDarkMode ? '1' : '0'); } catch { /* ignore */ }
+  if (!silent) showToast(isDarkMode ? 'Modo oscuro activado 🌙' : 'Modo claro (papel) ☀');
+}
+
+btnDarkEl?.addEventListener('click', () => setDarkMode(!isDarkMode));
+
+// Herramienta activa: 'ink' | 'paint' | 'guide' | 'eraser'
 let activeTool = 'ink';
 
 function setActiveTool(tool) {
@@ -114,19 +151,66 @@ document.querySelectorAll('[data-tool]').forEach((btn) => {
   btn.addEventListener('click', () => setActiveTool(btn.dataset.tool));
 });
 
-// Panel de gestión de Guías / Ejes 3D (seleccionar, ocultar o borrar cada guía)
+// Color, grosor y opacidad (barra izquierda estilo Feather)
+const btnColorDot = document.getElementById('btn-sk-color');
+const inpColor = document.getElementById('inp-sk-color');
+const slWidth = document.getElementById('sl-sk-width');
+const valWidth = document.getElementById('val-sk-width');
+const slOpacity = document.getElementById('sl-sk-opacity');
+const valOpacity = document.getElementById('val-sk-opacity');
+
+function setBrushColor(hex) {
+  strokeManager.color = hex;
+  if (btnColorDot) btnColorDot.style.background = hex;
+  if (inpColor) inpColor.value = hex;
+  document.querySelectorAll('#sk-swatches .swatch').forEach((b) => {
+    b.classList.toggle('active', b.dataset.color?.toLowerCase() === hex.toLowerCase());
+  });
+}
+
+function toggleBrushPopover() {
+  brushPopover?.classList.toggle('hidden');
+}
+
+btnColorDot?.addEventListener('click', toggleBrushPopover);
+document.getElementById('btn-w-toggle')?.addEventListener('click', toggleBrushPopover);
+document.getElementById('btn-op-toggle')?.addEventListener('click', toggleBrushPopover);
+
+document.querySelectorAll('#sk-swatches .swatch').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    setBrushColor(btn.dataset.color);
+    brushPopover?.classList.add('hidden');
+  });
+});
+inpColor?.addEventListener('input', (e) => setBrushColor(e.target.value));
+
+slWidth?.addEventListener('input', (e) => {
+  const v = Number(e.target.value) || 0.032;
+  strokeManager.baseWidth = v;
+  if (valWidth) valWidth.textContent = String(Math.round(v * 1000));
+});
+
+slOpacity?.addEventListener('input', (e) => {
+  const v = Number(e.target.value) || 1;
+  strokeManager.opacity = v;
+  if (valOpacity) valOpacity.textContent = `${Math.round(v * 100)}%`;
+});
+
+// =========================================================================
+// 4. PANEL DE GUÍAS / EJES 3D (SELECCIONAR, OCULTAR, BORRAR)
+// =========================================================================
 const btnGuides = document.getElementById('btn-sk-guides');
 const guidesPopover = document.getElementById('guides-popover');
 const guidesListEl = document.getElementById('guides-list');
 let guidesOpen = false;
 
 function renderGuidesList(guides, activeId) {
-  if (btnGuides) btnGuides.textContent = `📐 Guías (${guides.length})`;
+  if (guideCountEl) guideCountEl.textContent = String(guides.length);
   if (!guidesListEl) return;
   guidesListEl.innerHTML = '';
 
   if (guides.length === 0) {
-    guidesListEl.innerHTML = '<div class="guide-empty">Sin guías activas. Usa 📐 Guía 3D para crear una.</div>';
+    guidesListEl.innerHTML = '<div class="guide-empty">Sin guías activas. Usa 📐 Guía para crear una.</div>';
     return;
   }
 
@@ -146,7 +230,7 @@ function renderGuidesList(guides, activeId) {
     visBtn.type = 'button';
     visBtn.className = `mini-btn${g.visible ? ' active' : ''}`;
     visBtn.textContent = g.visible ? '👁' : '🚫';
-    visBtn.title = g.visible ? 'Ocultar esta guía' : 'Mostrar esta guía';
+    visBtn.title = g.visible ? 'Ocultar guía' : 'Mostrar guía';
     visBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       guideManager.toggleGuideVisible(g.id);
@@ -196,37 +280,29 @@ document.getElementById('btn-guides-clear-all')?.addEventListener('click', () =>
   showToast('Todas las guías eliminadas');
 });
 
-// Opciones de Guía 3D (primitivas + rotar/escalar)
 document.querySelectorAll('[data-guide-prim]').forEach((btn) => {
   btn.addEventListener('click', () => {
-    const kind = btn.dataset.guidePrim;
-    guideManager.addPrimitiveGuide(kind, pivot);
+    guideManager.addPrimitiveGuide(btn.dataset.guidePrim, pivot);
     document.getElementById('btn-sk-guide-vis')?.classList.add('active');
     showToast(`Agregada: ${btn.textContent}`);
     setActiveTool('ink');
   });
 });
 
-document.getElementById('btn-guide-rot')?.addEventListener('click', () => {
-  guideManager.rotateActiveGuideY(15);
-});
-document.getElementById('btn-guide-smaller')?.addEventListener('click', () => {
-  guideManager.scaleActiveGuide(0.85);
-});
-document.getElementById('btn-guide-bigger')?.addEventListener('click', () => {
-  guideManager.scaleActiveGuide(1.18);
-});
+document.getElementById('btn-guide-rot')?.addEventListener('click', () => guideManager.rotateActiveGuideY(15));
+document.getElementById('btn-guide-smaller')?.addEventListener('click', () => guideManager.scaleActiveGuide(0.85));
+document.getElementById('btn-guide-bigger')?.addEventListener('click', () => guideManager.scaleActiveGuide(1.18));
 
 document.getElementById('btn-sk-guide-vis')?.addEventListener('click', (e) => {
   const vis = guideManager.toggleVisible();
   e.currentTarget.classList.toggle('active', vis);
-  showToast(vis ? 'Guía 3D visible' : 'Guía 3D oculta (vista limpia)');
+  showToast(vis ? 'Guías visibles' : 'Guías ocultas');
 });
 
 document.getElementById('btn-sk-mirror')?.addEventListener('click', (e) => {
   strokeManager.mirrorX = !strokeManager.mirrorX;
   e.currentTarget.classList.toggle('active', strokeManager.mirrorX);
-  showToast(strokeManager.mirrorX ? 'Espejo X activado 🪞' : 'Espejo X desactivado');
+  showToast(strokeManager.mirrorX ? 'Espejo X ON 🪞' : 'Espejo X OFF');
 });
 
 document.getElementById('btn-sk-undo')?.addEventListener('click', () => {
@@ -248,20 +324,8 @@ document.getElementById('btn-sk-reset-cam')?.addEventListener('click', () => {
   camera.lookAt(pivot);
 });
 
-// Paleta y grosor
-document.querySelectorAll('#sk-swatches .swatch').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    strokeManager.color = btn.dataset.color;
-    document.querySelectorAll('#sk-swatches .swatch').forEach((b) => b.classList.toggle('active', b === btn));
-  });
-});
-
-document.getElementById('sl-sk-width')?.addEventListener('input', (e) => {
-  strokeManager.baseWidth = Number(e.target.value) || 0.055;
-});
-
 // =========================================================================
-// 4. PANEL DE PRUEBA SURFACE PEN (COLAPSABLE)
+// 5. PANEL DE PRUEBA SURFACE PEN (COLAPSABLE)
 // =========================================================================
 const penTestPanel = new PenTestPanel(document.getElementById('pen-test-mount'));
 let penTestOpen = false;
@@ -270,10 +334,22 @@ btnPenTest?.addEventListener('click', () => {
   penTestPopover?.classList.toggle('hidden', !penTestOpen);
   btnPenTest.classList.toggle('active', penTestOpen);
   penTestPanel.setActive(penTestOpen);
+  if (penTestOpen && guidesOpen) {
+    guidesOpen = false;
+    guidesPopover?.classList.add('hidden');
+    btnGuides?.classList.remove('active');
+  }
 });
 
+// Restaurar preferencia de Modo Oscuro guardada
+try {
+  if (localStorage.getItem(DARK_MODE_KEY) === '1') {
+    setDarkMode(true, { silent: true });
+  }
+} catch { /* ignore */ }
+
 // =========================================================================
-// 5. ENTRADA SURFACE PEN + GESTOS TÁCTILES SOBRE EL LIENZO 3D
+// 6. ENTRADA SURFACE PEN + GESTOS TÁCTILES
 // =========================================================================
 const _orbitOffset = new THREE.Vector3();
 const _orbitSpherical = new THREE.Spherical();
@@ -314,13 +390,15 @@ const penInput = new SurfacePenInput(renderer.domElement, {
   onOrbitDelta: (dx, dy) => applyOrbit(dx, dy),
   onPinchPan: (scaleDelta, dx, dy) => applyPinchPan(scaleDelta, dx, dy),
   onStrokeStart: (pt) => {
+    // Cerrar popover de pincel al empezar a dibujar
+    brushPopover?.classList.add('hidden');
     if (pt.isEraser || activeTool === 'eraser') {
       isErasingDrag = true;
       strokeManager.eraseAtScreen(pt.x, pt.y, window.innerWidth, window.innerHeight, camera);
       return;
     }
     isErasingDrag = false;
-    strokeManager.beginStroke(pt, activeTool === 'guide' ? 'guide' : 'ink');
+    strokeManager.beginStroke(pt, activeTool);
   },
   onStrokePoint: (pt) => {
     if (isErasingDrag || pt.isEraser || activeTool === 'eraser') {
@@ -336,7 +414,7 @@ const penInput = new SurfacePenInput(renderer.domElement, {
     }
     const res = strokeManager.endStroke(window.innerWidth, window.innerHeight, camera, pivot);
     if (res?.kind === 'guide') {
-      showToast('Guía 3D extruida ✨ Ahora dibuja encima con Tinta');
+      showToast('Guía 3D creada ✨ Ahora dibuja encima');
       setActiveTool('ink');
     }
   },
@@ -349,16 +427,14 @@ const penInput = new SurfacePenInput(renderer.domElement, {
 });
 penInput.attach();
 
-// Rueda del ratón y clic derecho (fallback cómodo en PC de escritorio sin pantalla táctil)
+// Fallback PC ratón (rueda = zoom, clic derecho = rotar)
 let rmbOrbit = false;
 let rmbX = 0;
 let rmbY = 0;
 renderer.domElement.addEventListener('wheel', (e) => {
   e.preventDefault();
-  const factor = e.deltaY > 0 ? 0.9 : 1.1;
-  applyPinchPan(factor, 0, 0);
+  applyPinchPan(e.deltaY > 0 ? 0.9 : 1.1, 0, 0);
 }, { passive: false });
-
 renderer.domElement.addEventListener('pointerdown', (e) => {
   if (e.pointerType === 'mouse' && e.button === 2) {
     rmbOrbit = true;
@@ -376,7 +452,6 @@ window.addEventListener('pointerup', (e) => {
   if (e.button === 2) rmbOrbit = false;
 });
 
-// Atajos de teclado (Ctrl+Z / Ctrl+Y)
 window.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
     e.preventDefault();
@@ -393,11 +468,10 @@ window.addEventListener('resize', () => {
 });
 
 // =========================================================================
-// 6. BUCLE DE RENDER + CONTADOR FPS EN VIVO
+// 7. BUCLE DE RENDER + FPS EN VIVO
 // =========================================================================
 let fpsFrames = 0;
 let fpsStart = performance.now();
-let minFps = Infinity;
 
 function animate() {
   requestAnimationFrame(animate);
@@ -408,11 +482,7 @@ function animate() {
   const dt = (now - fpsStart) / 1000;
   if (dt >= 0.5) {
     const fps = Math.round(fpsFrames / dt);
-    if (fps > 0 && fps < minFps) minFps = fps;
-    if (fpsPillEl) {
-      const minTxt = Number.isFinite(minFps) ? ` (mín ${minFps})` : '';
-      fpsPillEl.textContent = `${fps} fps${minTxt}`;
-    }
+    if (fpsPillEl) fpsPillEl.textContent = `${fps}`;
     fpsFrames = 0;
     fpsStart = now;
   }

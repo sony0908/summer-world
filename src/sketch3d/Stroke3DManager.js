@@ -29,16 +29,19 @@ export class Stroke3DManager {
 
     // Configuración activa de dibujo
     this.color = '#2b241d';
-    this.baseWidth = 0.055; // ancho base en metros 3D
+    this.baseWidth = 0.032; // lápiz fino por defecto (estilo Feather)
+    this.opacity = 1.0;     // 0.1 .. 1.0
     this.mirrorX = false;
+    this.darkMode = false;
 
     // Buffers pre-alocados para pointermove (sin GC / sin alocaciones)
     this._bufX = new Float32Array(MAX_ACTIVE_POINTS);
     this._bufY = new Float32Array(MAX_ACTIVE_POINTS);
     this._bufP = new Float32Array(MAX_ACTIVE_POINTS);
+    this._bufT = new Float32Array(MAX_ACTIVE_POINTS);
     this._bufCount = 0;
     this._isDrawing = false;
-    this._activeMode = 'ink'; // 'ink' | 'guide'
+    this._activeMode = 'ink'; // 'ink' | 'paint' | 'guide'
 
     this._onChange = () => {};
   }
@@ -75,9 +78,11 @@ export class Stroke3DManager {
       const dy = pt.y - this._bufY[idx - 1];
       if (dx * dx + dy * dy < 3.5) return; // Evitar puntos redundantes muy juntos
     }
+    const tiltMag = Math.min(60, Math.hypot(pt.tiltX || 0, pt.tiltY || 0)) / 60;
     this._bufX[idx] = pt.x;
     this._bufY[idx] = pt.y;
     this._bufP[idx] = pt.pressure;
+    this._bufT[idx] = tiltMag;
     this._bufCount++;
 
     // Dibujo inmediato en overlay 2D (truco de baja latencia)
@@ -87,12 +92,19 @@ export class Stroke3DManager {
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       if (this._activeMode === 'guide') {
-        ctx.strokeStyle = 'rgba(42, 148, 160, 0.85)';
-        ctx.lineWidth = 3.5;
-        ctx.setLineDash([6, 4]);
-      } else {
+        // Línea punteada limpia estilo Feather 3D al crear guía
+        ctx.strokeStyle = this.darkMode ? 'rgba(235, 240, 245, 0.85)' : 'rgba(36, 36, 40, 0.82)';
+        ctx.lineWidth = 2.0;
+        ctx.setLineDash([4, 6]);
+      } else if (this._activeMode === 'paint') {
+        // Pincel acuarela/color: tamaño por inclinación, opacidad por presión
+        ctx.globalAlpha = Math.max(0.12, this.opacity * (0.35 + pt.pressure * 0.65));
         ctx.strokeStyle = this.color;
-        ctx.lineWidth = Math.max(1.2, 1.2 + pt.pressure * 7.5);
+        ctx.lineWidth = Math.max(6, (10 + tiltMag * 22) * (this.baseWidth / 0.055));
+      } else {
+        ctx.globalAlpha = this.opacity;
+        ctx.strokeStyle = this.color;
+        ctx.lineWidth = Math.max(1.0, (1.0 + pt.pressure * 4.5) * (this.baseWidth / 0.035));
       }
       ctx.beginPath();
       ctx.moveTo(this._bufX[idx - 1], this._bufY[idx - 1]);
@@ -132,10 +144,11 @@ export class Stroke3DManager {
       return null;
     }
 
-    // 2) Trazo de Tinta 3D proyectado sobre la Guía 3D activa
+    // 2) Trazo de Tinta o Acuarela/Color proyectado sobre la Guía 3D activa
     const pts3D = [];
     const normals3D = [];
     const pressures = [];
+    const tilts = [];
     for (let i = 0; i < count; i++) {
       const hit = this.guideManager.projectScreenToGuide(
         this._bufX[i], this._bufY[i], viewW, viewH, camera, pivot
@@ -145,12 +158,18 @@ export class Stroke3DManager {
           pts3D.push(hit.point);
           normals3D.push(hit.normal);
           pressures.push(this._bufP[i]);
+          tilts.push(this._bufT[i]);
         }
       }
     }
     if (pts3D.length < 2) return null;
 
-    const entry = this._createRibbonEntry(pts3D, normals3D, pressures, this.color, this.baseWidth, this.mirrorX);
+    const isPaint = this._activeMode === 'paint';
+    const effWidth = isPaint ? Math.max(0.11, this.baseWidth * 3.4) : this.baseWidth;
+    const effOpacity = isPaint ? Math.min(0.88, this.opacity) : this.opacity;
+    const entry = this._createRibbonEntry(
+      pts3D, normals3D, pressures, tilts, this.color, effWidth, effOpacity, isPaint, this.mirrorX
+    );
     this.strokes.push(entry);
     this.undoStack.push({ type: 'add', entry });
     this.redoStack.length = 0;
@@ -158,7 +177,7 @@ export class Stroke3DManager {
     return { kind: 'stroke', entry };
   }
 
-  _buildRibbonMesh(points, normals, pressures, color, baseWidth) {
+  _buildRibbonMesh(points, normals, pressures, tilts, color, baseWidth, opacity, isPaint) {
     const curve = new THREE.CatmullRomCurve3(points);
     const segs = Math.min(96, Math.max(8, points.length * 3));
     const sampled = curve.getPoints(segs);
@@ -174,9 +193,9 @@ export class Stroke3DManager {
       const p = sampled[i];
       curve.getTangent(t, tangent).normalize();
 
-      // Interpolar presión y normal aproximada
       const pIdx = Math.min(pressures.length - 1, Math.floor(t * (pressures.length - 1)));
       const press = pressures[pIdx] ?? 0.5;
+      const tilt = tilts?.[pIdx] ?? 0;
       nVec.copy(normals[pIdx] || new THREE.Vector3(0, 0, 1));
 
       side.crossVectors(tangent, nVec);
@@ -185,9 +204,11 @@ export class Stroke3DManager {
       }
       side.normalize();
 
-      // Afinado orgánico en extremos (tapered ends) + presión del Surface Pen
+      // Tinta: ancho por presión con extremos afinados; Acuarela: ancho por inclinación + extremos suaves
       const endTaper = Math.sin(Math.min(1, t * 6) * Math.PI * 0.5) * Math.sin(Math.min(1, (1 - t) * 6) * Math.PI * 0.5);
-      const halfW = baseWidth * (0.28 + press * 1.15) * Math.max(0.18, endTaper);
+      const halfW = isPaint
+        ? baseWidth * (0.65 + tilt * 1.15) * Math.max(0.35, endTaper)
+        : baseWidth * (0.28 + press * 1.15) * Math.max(0.18, endTaper);
 
       const v = i * 2;
       positions[v * 3] = p.x - side.x * halfW;
@@ -214,23 +235,26 @@ export class Stroke3DManager {
 
     const mat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(color),
+      transparent: opacity < 0.99,
+      opacity,
       side: THREE.DoubleSide,
+      depthWrite: !isPaint || opacity >= 0.95,
     });
 
     const mesh = new THREE.Mesh(geo, mat);
-    mesh.renderOrder = 3;
+    mesh.renderOrder = isPaint ? 2 : 3;
     return mesh;
   }
 
-  _createRibbonEntry(points, normals, pressures, color, baseWidth, mirrorX) {
-    const mesh = this._buildRibbonMesh(points, normals, pressures, color, baseWidth);
+  _createRibbonEntry(points, normals, pressures, tilts, color, baseWidth, opacity, isPaint, mirrorX) {
+    const mesh = this._buildRibbonMesh(points, normals, pressures, tilts, color, baseWidth, opacity, isPaint);
     this.group.add(mesh);
 
     let mirrorMesh = null;
     if (mirrorX) {
       const mPts = points.map((p) => new THREE.Vector3(-p.x, p.y, p.z));
       const mNorms = normals.map((n) => new THREE.Vector3(-n.x, n.y, n.z));
-      mirrorMesh = this._buildRibbonMesh(mPts, mNorms, pressures, color, baseWidth);
+      mirrorMesh = this._buildRibbonMesh(mPts, mNorms, pressures, tilts, color, baseWidth, opacity, isPaint);
       this.group.add(mirrorMesh);
     }
 
@@ -242,6 +266,8 @@ export class Stroke3DManager {
       pressures,
       color,
       baseWidth,
+      opacity,
+      isPaint,
       mirrorX,
     };
   }

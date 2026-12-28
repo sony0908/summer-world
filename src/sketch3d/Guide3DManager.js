@@ -64,17 +64,17 @@ export class Guide3DManager {
     this._gridTex = createGuideGridTexture();
     this._activeMat = new THREE.MeshBasicMaterial({
       map: this._gridTex,
-      color: 0x4db5c2,
+      color: 0x4b9aa6,
       transparent: true,
-      opacity: 0.44,
+      opacity: 0.20,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
     this._inactiveMat = new THREE.MeshBasicMaterial({
       map: this._gridTex,
-      color: 0x9aa9ad,
+      color: 0x8f9a9e,
       transparent: true,
-      opacity: 0.14,
+      opacity: 0.06,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
@@ -88,6 +88,12 @@ export class Guide3DManager {
 
     // Iniciar con 1 plano frontal limpio
     this.addPrimitiveGuide('plane_front');
+  }
+
+  setDarkMode(isDark) {
+    this._activeMat.color.setHex(isDark ? 0x6ec7d4 : 0x4b9aa6);
+    this._activeMat.opacity = isDark ? 0.24 : 0.20;
+    this._inactiveMat.opacity = isDark ? 0.08 : 0.06;
   }
 
   onChange(cb) {

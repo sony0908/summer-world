@@ -45,6 +45,7 @@
       <button id="btn-sk-lite" class="ic-btn" type="button" title="Modo liviano (Surface / 60fps)">⚡</button>
       <span id="sk-fps-pill" class="cap-fps">--</span>
       <button id="btn-sk-pen-test" class="ic-btn" type="button" title="Prueba Surface Pen">✒</button>
+      <button id="btn-ai-refine-toggle" class="ic-btn" type="button" title="Afinar boceto 3D con IA (Gemini)">✨</button>
       <button id="btn-stage-toggle" class="ic-btn" type="button" title="Panel Escena (Grupos, Recursos, Entorno, Exportar)">☰</button>
     </div>
   </header>
@@ -263,6 +264,12 @@
         <label class="chk-inline"><input id="chk-env-grid" type="checkbox" checked /> Piso</label>
       </div>
 
+      <div class="stage-sub-title" style="margin-top:8px;">Turntable 360° (Video rotando)</div>
+      <div class="stage-btn-grid">
+        <button type="button" id="btn-tt-toggle" class="mini-btn">▶ Girar 360°</button>
+        <button type="button" id="btn-tt-record" class="mini-btn accent">🎬 Grabar 360°</button>
+      </div>
+
       <div class="stage-sub-title" style="margin-top:8px;">Exportar y Proyecto</div>
       <div class="stage-btn-grid">
         <button type="button" id="btn-exp-glb" class="mini-btn accent">⬇ .GLB</button>
@@ -276,6 +283,21 @@
       </label>
     </div>
   </aside>
+
+  <!-- Popover ✨ Afinar con IA (Gemini + fallback local) -->
+  <div id="ai-refine-popover" class="sk-popover hidden" aria-label="Afinar boceto con IA">
+    <div class="rj-head">
+      <span>✨ Afinar boceto con IA</span>
+      <button type="button" id="btn-ai-close" class="mini-btn">×</button>
+    </div>
+    <input id="inp-ai-hint" class="ai-hint-input" type="text" placeholder="Ej: casita japonesa, farol, árbol (opcional)" />
+    <div class="stage-btn-grid">
+      <button type="button" id="btn-ai-run" class="mini-btn accent">✨ Afinar con IA</button>
+      <button type="button" id="btn-ai-local" class="mini-btn" title="Soldar esquinas rápido sin internet">⚡ Soldar local</button>
+    </div>
+    <div id="ai-refine-status" class="ai-status hidden"></div>
+    <div id="ai-palette-row" class="ai-palette-row hidden"></div>
+  </div>
 
   <!-- Ventana flotante Clipboard (imagen de referencia) -->
   <div id="ref-clipboard" class="sk-popover hidden" aria-label="Clipboard de referencia">

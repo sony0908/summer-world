@@ -446,14 +446,93 @@ export class Stroke3DManager {
     return { kind: 'stroke', entry };
   }
 
+  _getWatercolorTextures() {
+    if (this._wcTextures) return this._wcTextures;
+    const size = 256;
+
+    // 1) Mapa tonal de acuarela: grano de papel prensado en frío + borde de pigmento más oscuro
+    const cColor = document.createElement('canvas');
+    cColor.width = size;
+    cColor.height = size;
+    const ctxC = cColor.getContext('2d');
+    const imgC = ctxC.createImageData(size, size);
+
+    // 2) Mapa alfa: bordes orgánicos suaves que simulan sangrado de agua
+    const cAlpha = document.createElement('canvas');
+    cAlpha.width = size;
+    cAlpha.height = size;
+    const ctxA = cAlpha.getContext('2d');
+    const imgA = ctxA.createImageData(size, size);
+
+    // Ruido determinista liviano (sin dependencias)
+    const hash = (x, y) => {
+      const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+      return n - Math.floor(n);
+    };
+
+    for (let y = 0; y < size; y++) {
+      const v = y / (size - 1); // a lo ancho del pincel (0..1)
+      const edgeDist = Math.min(v, 1 - v); // 0 en los bordes, 0.5 en el centro
+      // Acumulación de pigmento (pigment pooling) cerca de los bordes (0.08..0.22)
+      const rimPool = Math.exp(-Math.pow((edgeDist - 0.14) / 0.085, 2));
+
+      for (let x = 0; x < size; x++) {
+        const u = x / (size - 1); // a lo largo del trazo
+        const grain = (hash(x, y) - 0.5) * 0.12;
+        const wash = Math.sin(u * Math.PI * 5 + Math.sin(v * Math.PI * 3)) * 0.055;
+        const wobble = (hash(Math.floor(x / 6), Math.floor(y / 6)) - 0.5) * 0.09;
+
+        // Tono: centro ligeramente más luminoso, borde de pigmento 18% más oscuro (efecto acuarela real)
+        const shade = THREE.MathUtils.clamp(0.98 + wash + grain - rimPool * 0.19, 0.68, 1.0);
+        const lum = Math.round(shade * 255);
+
+        // Alfa: borde suave con ligera irregularidad orgánica de papel
+        const softEdge = THREE.MathUtils.smoothstep(edgeDist + wobble * 0.35, 0.015, 0.14);
+        const endFade = THREE.MathUtils.smoothstep(Math.min(u, 1 - u), 0.0, 0.04);
+        const aVal = Math.round(THREE.MathUtils.clamp(softEdge * endFade * (0.94 + grain * 0.4), 0, 1) * 255);
+
+        const idx = (y * size + x) * 4;
+        imgC.data[idx] = lum;
+        imgC.data[idx + 1] = lum;
+        imgC.data[idx + 2] = Math.round(Math.min(255, lum * 1.01));
+        imgC.data[idx + 3] = 255;
+
+        imgA.data[idx] = aVal;
+        imgA.data[idx + 1] = aVal;
+        imgA.data[idx + 2] = aVal;
+        imgA.data[idx + 3] = 255;
+      }
+    }
+    ctxC.putImageData(imgC, 0, 0);
+    ctxA.putImageData(imgA, 0, 0);
+
+    const map = new THREE.CanvasTexture(cColor);
+    map.wrapS = THREE.RepeatWrapping;
+    map.wrapT = THREE.ClampToEdgeWrapping;
+    map.colorSpace = THREE.SRGBColorSpace;
+
+    const alphaMap = new THREE.CanvasTexture(cAlpha);
+    alphaMap.wrapS = THREE.ClampToEdgeWrapping;
+    alphaMap.wrapT = THREE.ClampToEdgeWrapping;
+
+    this._wcTextures = { map, alphaMap };
+    return this._wcTextures;
+  }
+
   _makeMaterial(color, opacity, materialMode, isFlat) {
     const common = {
       color: new THREE.Color(color),
-      transparent: opacity < 0.99,
+      transparent: isFlat || opacity < 0.99,
       opacity,
       side: THREE.DoubleSide,
-      depthWrite: !isFlat || opacity >= 0.95,
+      depthWrite: !isFlat && opacity >= 0.95,
     };
+    if (isFlat) {
+      const wc = this._getWatercolorTextures();
+      common.map = wc.map;
+      common.alphaMap = wc.alphaMap;
+      common.alphaTest = 0.02;
+    }
     if (materialMode === 'shaded') {
       return new THREE.MeshLambertMaterial(common);
     }
@@ -475,12 +554,13 @@ export class Stroke3DManager {
       return mesh;
     }
 
-    // Pincel Cinta (Tinta o Plano ancho / Acuarela)
+    // Pincel Cinta (Tinta o Acuarela Ghibli con UVs)
     const { calligraphicLine = false } = capOpts;
     const segs = calligraphicLine ? 48 : Math.min(96, Math.max(8, points.length * 3));
     const sampled = curve.getPoints(segs);
 
     const positions = new Float32Array((segs + 1) * 2 * 3);
+    const uvs = new Float32Array((segs + 1) * 2 * 2);
     const indices = [];
     const tangent = new THREE.Vector3();
     const side = new THREE.Vector3();
@@ -504,7 +584,7 @@ export class Stroke3DManager {
       let halfW;
       if (isFlat) {
         const endTaper = Math.sin(Math.min(1, t * 6) * Math.PI * 0.5) * Math.sin(Math.min(1, (1 - t) * 6) * Math.PI * 0.5);
-        halfW = baseWidth * (0.65 + tilt * 1.15) * Math.max(0.38, endTaper);
+        halfW = baseWidth * (0.72 + tilt * 1.15) * Math.max(0.45, endTaper);
       } else if (calligraphicLine) {
         // Perfil caligráfico pulido estilo Feather 3D: más grueso al centro, fino y elegante en los extremos
         const bell = Math.pow(Math.sin(t * Math.PI), 0.55);
@@ -518,10 +598,14 @@ export class Stroke3DManager {
       positions[v * 3] = pWork.x - side.x * halfW;
       positions[v * 3 + 1] = pWork.y - side.y * halfW;
       positions[v * 3 + 2] = pWork.z - side.z * halfW;
+      uvs[v * 2] = t;
+      uvs[v * 2 + 1] = 0;
 
       positions[(v + 1) * 3] = pWork.x + side.x * halfW;
       positions[(v + 1) * 3 + 1] = pWork.y + side.y * halfW;
       positions[(v + 1) * 3 + 2] = pWork.z + side.z * halfW;
+      uvs[(v + 1) * 2] = t;
+      uvs[(v + 1) * 2 + 1] = 1;
 
       if (i < segs) {
         const a = v;
@@ -534,6 +618,7 @@ export class Stroke3DManager {
 
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     geo.setIndex(indices);
     geo.computeVertexNormals();
 
@@ -948,6 +1033,145 @@ export class Stroke3DManager {
     this.undoStack.push({ type: 'liquify', items });
     this.redoStack.length = 0;
     return true;
+  }
+
+  // =========================================================================
+  // AFINAR BOCETO (IA GEMINI + FALLBACK GEOMÉTRICO LOCAL CON UNDO/REDO)
+  // =========================================================================
+  getCompactStrokesForAI(maxStrokes = 40) {
+    const out = [];
+    const list = this.strokes.filter((s) => s.mesh.visible && !this.isGroupLocked(s.groupId)).slice(-maxStrokes);
+    for (const s of list) {
+      s.mesh.updateMatrixWorld();
+      const mat = s.mesh.matrixWorld;
+      const pts = [];
+      const n = s.points.length;
+      const sampleCount = Math.min(8, n);
+      for (let i = 0; i < sampleCount; i++) {
+        const idx = sampleCount === 1 ? 0 : Math.round((i / (sampleCount - 1)) * (n - 1));
+        const wp = s.points[idx].clone().applyMatrix4(mat);
+        pts.push([Number(wp.x.toFixed(3)), Number(wp.y.toFixed(3)), Number(wp.z.toFixed(3))]);
+      }
+      out.push({ id: s.id, groupId: s.groupId, color: s.color, brush: s.brushType, points: pts });
+    }
+    return out;
+  }
+
+  applyRefinedStrokes(refinedList) {
+    if (!Array.isArray(refinedList) || refinedList.length === 0) return 0;
+    const undoItems = [];
+    const invMat = new THREE.Matrix4();
+
+    for (const item of refinedList) {
+      const entry = this.strokes.find((s) => s.id === item.id);
+      if (!entry || !Array.isArray(item.points) || item.points.length < 2) continue;
+      if (this.isGroupLocked(entry.groupId)) continue;
+
+      entry.mesh.updateMatrixWorld();
+      invMat.copy(entry.mesh.matrixWorld).invert();
+
+      const before = entry.points.map((p) => p.clone());
+      const nextPts = item.points.map((a) =>
+        new THREE.Vector3(Number(a[0]) || 0, Number(a[1]) || 0, Number(a[2]) || 0).applyMatrix4(invMat)
+      );
+
+      // Mantener normales/presiones/inclinaciones ajustadas a la nueva cantidad de puntos
+      const baseNormal = entry.normals?.[0]?.clone() || new THREE.Vector3(0, 0, 1);
+      entry.points = nextPts;
+      entry.normals = nextPts.map(() => baseNormal.clone());
+      entry.pressures = nextPts.map(() => 0.55);
+      entry.tilts = nextPts.map(() => 0);
+
+      this._rebuildEntryGeometry(entry);
+      undoItems.push({
+        entry,
+        before,
+        after: entry.points.map((p) => p.clone()),
+      });
+    }
+
+    if (undoItems.length > 0) {
+      this.undoStack.push({ type: 'liquify', items: undoItems });
+      this.redoStack.length = 0;
+    }
+    return undoItems.length;
+  }
+
+  /**
+   * Fallback geométrico instantáneo (offline): suelda extremos cercanos en 3D y endereza líneas casi rectas.
+   */
+  refineLocalCorners(weldRadius = 0.24) {
+    const editable = this.strokes.filter((s) => s.mesh.visible && !this.isGroupLocked(s.groupId) && s.points.length >= 2);
+    if (editable.length === 0) return 0;
+
+    // Recolectar extremos en mundo y promediar clusters cercanos (< weldRadius)
+    const endpoints = [];
+    for (const s of editable) {
+      s.mesh.updateMatrixWorld();
+      const mat = s.mesh.matrixWorld;
+      const p0 = s.points[0].clone().applyMatrix4(mat);
+      const p1 = s.points[s.points.length - 1].clone().applyMatrix4(mat);
+      endpoints.push({ stroke: s, isEnd: false, pt: p0, welded: p0.clone() });
+      endpoints.push({ stroke: s, isEnd: true, pt: p1, welded: p1.clone() });
+    }
+
+    for (let i = 0; i < endpoints.length; i++) {
+      const cluster = [endpoints[i]];
+      for (let j = 0; j < endpoints.length; j++) {
+        if (i !== j && endpoints[i].pt.distanceTo(endpoints[j].pt) <= weldRadius) {
+          cluster.push(endpoints[j]);
+        }
+      }
+      if (cluster.length > 1) {
+        const avg = new THREE.Vector3();
+        for (const c of cluster) avg.add(c.pt);
+        avg.divideScalar(cluster.length);
+        endpoints[i].welded.copy(avg);
+      }
+    }
+
+    const undoItems = [];
+    const invMat = new THREE.Matrix4();
+
+    for (const s of editable) {
+      s.mesh.updateMatrixWorld();
+      invMat.copy(s.mesh.matrixWorld).invert();
+      const ep0 = endpoints.find((e) => e.stroke === s && !e.isEnd);
+      const ep1 = endpoints.find((e) => e.stroke === s && e.isEnd);
+      const before = s.points.map((p) => p.clone());
+
+      const newStart = ep0.welded.clone().applyMatrix4(invMat);
+      const newEnd = ep1.welded.clone().applyMatrix4(invMat);
+      const dStart = newStart.clone().sub(s.points[0]);
+      const dEnd = newEnd.clone().sub(s.points[s.points.length - 1]);
+
+      const n = s.points.length;
+      for (let i = 0; i < n; i++) {
+        const f = i / Math.max(1, n - 1);
+        s.points[i].addScaledVector(dStart, 1 - f).addScaledVector(dEnd, f);
+      }
+
+      // Si el trazo es casi una línea recta (> 0.94 de linealidad), limpiarlo a recta perfecta
+      let pathLen = 0;
+      for (let i = 1; i < n; i++) pathLen += s.points[i].distanceTo(s.points[i - 1]);
+      const directLen = s.points[0].distanceTo(s.points[n - 1]);
+      if (pathLen > 0.1 && directLen / pathLen > 0.94) {
+        const p0 = s.points[0].clone();
+        const p1 = s.points[n - 1].clone();
+        for (let i = 1; i < n - 1; i++) {
+          s.points[i].lerpVectors(p0, p1, i / (n - 1));
+        }
+      }
+
+      this._rebuildEntryGeometry(s);
+      undoItems.push({ entry: s, before, after: s.points.map((p) => p.clone()) });
+    }
+
+    if (undoItems.length > 0) {
+      this.undoStack.push({ type: 'liquify', items: undoItems });
+      this.redoStack.length = 0;
+    }
+    return undoItems.length;
   }
 
   // =========================================================================

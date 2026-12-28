@@ -1374,14 +1374,220 @@ window.addEventListener('resize', () => {
 });
 
 // =========================================================================
-// 10. BUCLE DE RENDER + ANIMACIÓN SUAVE DE ENCUADRE + FPS EN VIVO
+// 9B. TURNTABLE 360° (VIDEO ROTANDO ESTILO REEL) + ✨ AFINAR CON IA (GEMINI)
+// =========================================================================
+const btnTtToggle = document.getElementById('btn-tt-toggle');
+const btnTtRecord = document.getElementById('btn-tt-record');
+let turntableActive = false;
+let turntableRecording = false;
+let turntableRecStartMs = 0;
+let turntableRecStartTheta = 0;
+let turntableRecorder = null;
+let turntableChunks = [];
+let turntableHiddenPrev = [];
+const TURNTABLE_DURATION_MS = 6000;
+
+function stopTurntable() {
+  turntableActive = false;
+  if (btnTtToggle) btnTtToggle.textContent = '▶ Girar 360°';
+  if (turntableRecording && turntableRecorder && turntableRecorder.state !== 'inactive') {
+    turntableRecorder.stop();
+  }
+  turntableRecording = false;
+  if (btnTtRecord) btnTtRecord.textContent = '🎬 Grabar 360°';
+}
+
+btnTtToggle?.addEventListener('click', () => {
+  if (turntableActive) {
+    stopTurntable();
+    showToast('Turntable detenido');
+    return;
+  }
+  camAnim = null;
+  pivot.copy(strokeManager.getDrawingCenter(new THREE.Vector3(0, 1.6, 0)));
+  turntableActive = true;
+  if (btnTtToggle) btnTtToggle.textContent = '⏹ Detener giro';
+  showToast('Girando 360° ▶');
+});
+
+btnTtRecord?.addEventListener('click', () => {
+  if (turntableRecording) {
+    stopTurntable();
+    return;
+  }
+  if (strokeManager.strokes.length === 0) {
+    showToast('Dibuja algo primero para grabar el video 360°');
+    return;
+  }
+  if (typeof renderer.domElement.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
+    showToast('Este navegador no soporta grabación directa de canvas');
+    return;
+  }
+
+  camAnim = null;
+  setSelectedGroup(null);
+  toggleStagePanel(false);
+  pivot.copy(strokeManager.getDrawingCenter(new THREE.Vector3(0, 1.6, 0)));
+
+  // Ocultar Guía 3D y piso durante la grabación limpia
+  const toHide = [guideManager.group, floorGrid];
+  turntableHiddenPrev = toHide.map((o) => (o ? o.visible : false));
+  toHide.forEach((o) => { if (o) o.visible = false; });
+
+  _orbitOffset.copy(camera.position).sub(pivot);
+  _orbitSpherical.setFromVector3(_orbitOffset);
+  turntableRecStartTheta = _orbitSpherical.theta;
+  turntableRecStartMs = performance.now();
+
+  const stream = renderer.domElement.captureStream(30);
+  const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+    ? 'video/webm;codecs=vp9'
+    : 'video/webm';
+  turntableChunks = [];
+  turntableRecorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 4_500_000 });
+  turntableRecorder.ondataavailable = (ev) => {
+    if (ev.data && ev.data.size > 0) turntableChunks.push(ev.data);
+  };
+  turntableRecorder.onstop = () => {
+    toHide.forEach((o, i) => { if (o) o.visible = turntableHiddenPrev[i]; });
+    const blob = new Blob(turntableChunks, { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'feather-web-360.webm';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 600);
+    showToast('Video 360° guardado 🎬');
+  };
+
+  turntableRecorder.start();
+  turntableActive = true;
+  turntableRecording = true;
+  if (btnTtRecord) btnTtRecord.textContent = '⏺ Grabando 360°...';
+  showToast('Grabando vuelta 360° limpia (6s)... 🎬');
+});
+
+// Popover ✨ Afinar con IA (Gemini + fallback geométrico local)
+const aiRefinePopover = document.getElementById('ai-refine-popover');
+const btnAiToggle = document.getElementById('btn-ai-refine-toggle');
+const inpAiHint = document.getElementById('inp-ai-hint');
+const aiStatusEl = document.getElementById('ai-refine-status');
+const aiPaletteRow = document.getElementById('ai-palette-row');
+const btnAiRun = document.getElementById('btn-ai-run');
+
+function toggleAiPopover(force) {
+  const show = typeof force === 'boolean' ? force : aiRefinePopover?.classList.contains('hidden');
+  aiRefinePopover?.classList.toggle('hidden', !show);
+  btnAiToggle?.classList.toggle('active', Boolean(show));
+  if (show) {
+    stagePanelEl?.classList.add('hidden');
+    btnStageToggle?.classList.remove('active');
+    remoteJoystickEl?.classList.add('hidden');
+  }
+}
+btnAiToggle?.addEventListener('click', () => toggleAiPopover());
+document.getElementById('btn-ai-close')?.addEventListener('click', () => toggleAiPopover(false));
+
+function renderAiPalette(colors) {
+  if (!aiPaletteRow) return;
+  if (!Array.isArray(colors) || colors.length === 0) {
+    aiPaletteRow.classList.add('hidden');
+    return;
+  }
+  aiPaletteRow.innerHTML = '<span style="font-size:10.5px;color:#aeb2bc;width:100%;">Paleta sugerida (toca para usar):</span>';
+  for (const hex of colors) {
+    if (!/^#[0-9a-fA-F]{3,6}$/.test(hex)) continue;
+    const sw = document.createElement('button');
+    sw.type = 'button';
+    sw.className = 'swatch';
+    sw.style.background = hex;
+    sw.title = hex;
+    sw.addEventListener('click', () => {
+      setBrushColor(hex);
+      setBrushType('flat');
+      showToast(`Color acuarela: ${hex}`);
+    });
+    aiPaletteRow.appendChild(sw);
+  }
+  aiPaletteRow.classList.remove('hidden');
+}
+
+document.getElementById('btn-ai-local')?.addEventListener('click', () => {
+  const count = strokeManager.refineLocalCorners(0.24);
+  if (aiStatusEl) {
+    aiStatusEl.textContent = count > 0
+      ? `⚡ ${count} trazos soldados y enderezados localmente (puedes deshacer con ↶).`
+      : 'Dibuja al menos 2 trazos primero.';
+    aiStatusEl.classList.remove('hidden');
+  }
+  if (count > 0) showToast(`Esquinas soldadas (${count} trazos) ✓`);
+});
+
+btnAiRun?.addEventListener('click', async () => {
+  const compact = strokeManager.getCompactStrokesForAI(40);
+  if (compact.length === 0) {
+    showToast('Dibuja algunos trazos primero para afinar con IA');
+    return;
+  }
+  if (btnAiRun) {
+    btnAiRun.disabled = true;
+    btnAiRun.textContent = '⏳ Analizando...';
+  }
+  if (aiStatusEl) {
+    aiStatusEl.textContent = '✨ Gemini está analizando la forma 3D de tu boceto...';
+    aiStatusEl.classList.remove('hidden');
+  }
+  aiPaletteRow?.classList.add('hidden');
+
+  try {
+    const res = await fetch('/api/refine-sketch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        strokes: compact,
+        hint: inpAiHint?.value || '',
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || data.fallback) {
+      throw new Error(data.error || 'Sin conexión a Gemini');
+    }
+
+    const updated = strokeManager.applyRefinedStrokes(data.refinedStrokes);
+    if (aiStatusEl) {
+      aiStatusEl.innerHTML = `<strong>${data.detectedObject}</strong><br/>${data.advice}<br/><small style="opacity:0.75">(${updated} trazos afinados · puedes deshacer con ↶)</small>`;
+    }
+    renderAiPalette(data.palette);
+    showToast(`IA afinó: ${data.detectedObject} ✨`);
+  } catch {
+    // Fallback geométrico automático si no hay API / offline
+    const count = strokeManager.refineLocalCorners(0.24);
+    if (aiStatusEl) {
+      aiStatusEl.textContent = `Gemini no disponible aquí · se aplicó soldado local automático en ${count} trazos (puedes deshacer con ↶).`;
+    }
+    renderAiPalette(['#c9965b', '#5d8ea8', '#9ad1c2', '#cf5444']);
+    showToast(`Soldado local aplicado (${count} trazos) ⚡`);
+  } finally {
+    if (btnAiRun) {
+      btnAiRun.disabled = false;
+      btnAiRun.textContent = '✨ Afinar con IA';
+    }
+  }
+});
+
+// =========================================================================
+// 10. BUCLE DE RENDER + ANIMACIÓN SUAVE + TURNTABLE 360° + FPS EN VIVO
 // =========================================================================
 let fpsFrames = 0;
 let fpsStart = performance.now();
+let lastTickMs = performance.now();
 
 function animate() {
   requestAnimationFrame(animate);
   const now = performance.now();
+  const dt = Math.min(0.05, (now - lastTickMs) / 1000);
+  lastTickMs = now;
 
   if (camAnim) {
     const t = Math.min(1, (now - camAnim.startMs) / camAnim.durMs);
@@ -1390,6 +1596,22 @@ function animate() {
     pivot.lerpVectors(camAnim.fromPivot, camAnim.toPivot, ease);
     camera.lookAt(pivot);
     if (t >= 1) camAnim = null;
+  } else if (turntableActive) {
+    _orbitOffset.copy(camera.position).sub(pivot);
+    _orbitSpherical.setFromVector3(_orbitOffset);
+    if (turntableRecording) {
+      const frac = Math.min(1, (now - turntableRecStartMs) / TURNTABLE_DURATION_MS);
+      _orbitSpherical.theta = turntableRecStartTheta + frac * Math.PI * 2;
+      _orbitOffset.setFromSpherical(_orbitSpherical);
+      camera.position.copy(pivot).add(_orbitOffset);
+      camera.lookAt(pivot);
+      if (frac >= 1) stopTurntable();
+    } else {
+      _orbitSpherical.theta += dt * ((Math.PI * 2) / (TURNTABLE_DURATION_MS / 1000));
+      _orbitOffset.setFromSpherical(_orbitSpherical);
+      camera.position.copy(pivot).add(_orbitOffset);
+      camera.lookAt(pivot);
+    }
   }
 
   renderer.render(scene, camera);

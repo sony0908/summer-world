@@ -600,20 +600,44 @@ export class Guide3DManager {
   }
 
   /**
-   * Proyecta un punto 2D de pantalla sobre la Guía 3D activa (extruida, Loft o Primitiva).
+   * Activa un recurso importado (imagen o modelo .glb/.obj) como Guía 3D para dibujar directamente encima.
+   */
+  activateResourceAsGuide(resource) {
+    if (!resource || !resource.meshes?.length) return null;
+    this.clearPreview();
+    if (this.activeGuide?.root && this.activeGuide.root.parent === this.group) {
+      this.group.remove(this.activeGuide.root);
+    }
+    const guide = {
+      id: this._nextGuideId++,
+      kind: 'resource',
+      resourceId: resource.id,
+      root: resource.root,
+      surfaceMesh: resource.meshes[0],
+      surfaceMeshes: resource.meshes,
+    };
+    this.activeGuide = guide;
+    return guide;
+  }
+
+  /**
+   * Proyecta un punto 2D de pantalla sobre la Guía 3D activa (extruida, Loft, Primitiva o Recurso importado).
    */
   projectScreenToGuide(x, y, viewW, viewH, camera) {
-    if (!this.activeGuide?.surfaceMesh) return null;
+    if (!this.activeGuide) return null;
+    const targets = this.activeGuide.surfaceMeshes || (this.activeGuide.surfaceMesh ? [this.activeGuide.surfaceMesh] : []);
+    if (targets.length === 0) return null;
+
     this.activeGuide.root.updateMatrixWorld(true);
     this._ndc.set((x / Math.max(1, viewW)) * 2 - 1, -(y / Math.max(1, viewH)) * 2 + 1);
     this._raycaster.setFromCamera(this._ndc, camera);
 
-    const hits = this._raycaster.intersectObject(this.activeGuide.surfaceMesh, false);
+    const hits = this._raycaster.intersectObjects(targets, false);
     if (hits.length === 0) return null;
 
     const hit = hits[0];
     const normal = hit.face
-      ? hit.face.normal.clone().transformDirection(this.activeGuide.surfaceMesh.matrixWorld).normalize()
+      ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld).normalize()
       : new THREE.Vector3(0, 0, 1);
 
     const toCam = camera.position.clone().sub(hit.point);

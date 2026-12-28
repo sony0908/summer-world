@@ -5,6 +5,7 @@ import { LiteModeManager } from './sketch3d/LiteModeManager.js';
 import { PenTestPanel } from './sketch3d/PenTestPanel.js';
 import { Guide3DManager } from './sketch3d/Guide3DManager.js';
 import { Stroke3DManager } from './sketch3d/Stroke3DManager.js';
+import { StageResourcesManager } from './sketch3d/StageResourcesManager.js';
 
 const DARK_MODE_KEY = 'sketch3d_dark_mode_v1';
 const PRESETS_KEY = 'feather_web_brush_presets_v1';
@@ -121,63 +122,89 @@ btnLiteEl?.addEventListener('click', () => {
 // 3. GUÍA 3D + TRAZOS + ESTADOS DE PASO 1 (DRAW / LOFT / PRIMITIVE) Y PASO 2
 // =========================================================================
 const guideManager = new Guide3DManager(scene);
+const resourcesManager = new StageResourcesManager(scene);
 const strokeManager = new Stroke3DManager(scene, overlay2D, guideManager);
 strokeManager.resizeOverlay(window.innerWidth, window.innerHeight);
 strokeManager.onHoldClean((msg) => showToast(msg));
 
-let guideCreateMode = 'draw'; // 'draw' | 'loft' | 'primitive' | 'select'
+let guideCreateMode = 'draw'; // 'draw' | 'loft' | 'primitive' | 'select' | 'liquify'
 let loftSelectedIds = [];
 let selectedPrimitive = 'cube';
 let selectedView = 'front'; // 'front' | 'side' | 'top' | 'guide'
 
-let activeTool = 'draw'; // 'draw' | 'eraser' | 'select' | 'bend'
+let activeTool = 'draw'; // 'draw' | 'eraser' | 'select' | 'liquify' | 'bend'
 let eraserMode = 'erase'; // 'erase' (parcial) | 'vacuum' (aspiradora completa)
 let eyedropperActive = false;
 let selectedGroupId = null;
 
 const rjGroupsListEl = document.getElementById('rj-groups-list');
+const stageGroupsListEl = document.getElementById('stage-groups-list');
+const liquifySubbar = document.getElementById('liquify-subbar');
+const slLiqRadius = document.getElementById('sl-liq-radius');
 
 function renderGroupsList() {
-  if (!rjGroupsListEl) return;
   const groups = strokeManager.getGroupsSummary();
-  rjGroupsListEl.innerHTML = '';
-  if (groups.length === 0) {
-    rjGroupsListEl.innerHTML = '<div style="font-size:11px;color:#9ea2ad;padding:4px 2px;">Sin grupos aún</div>';
-    return;
-  }
-  groups.forEach((g, idx) => {
-    const row = document.createElement('div');
-    row.className = 'rj-group-item' + (g.groupId === selectedGroupId ? ' active' : '') + (!g.visible ? ' is-hidden' : '');
-    row.innerHTML = `
-      <span style="display:inline-flex;align-items:center;gap:6px;">
-        <span class="preset-swatch" style="background:${g.color}"></span>
-        <span>Grupo ${idx + 1} <small style="opacity:0.7">(${g.count})</small></span>
-      </span>
-      <button type="button" class="mini-btn" data-vis="${g.groupId}" title="Mostrar / Ocultar grupo">${g.visible ? '👁' : '🙈'}</button>
-    `;
-    row.addEventListener('click', (e) => {
-      const visBtn = e.target.closest('[data-vis]');
-      if (visBtn) {
-        strokeManager.toggleGroupVisibility(g.groupId);
-        renderGroupsList();
-        return;
-      }
-      setSelectedGroup(g.groupId);
-      showToast(`Grupo ${idx + 1} seleccionado`);
+  const buildInto = (container, fullControls) => {
+    if (!container) return;
+    container.innerHTML = '';
+    if (groups.length === 0) {
+      container.innerHTML = '<div style="font-size:11px;color:#9ea2ad;padding:4px 2px;">Sin grupos aún</div>';
+      return;
+    }
+    groups.forEach((g, idx) => {
+      const label = g.name || `Grupo ${idx + 1}`;
+      const row = document.createElement('div');
+      row.className = 'rj-group-item' + (g.groupId === selectedGroupId ? ' active' : '') + (!g.visible ? ' is-hidden' : '');
+      row.innerHTML = `
+        <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;">
+          <span class="preset-swatch" style="background:${g.color}"></span>
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${label} <small style="opacity:0.7">(${g.count})</small></span>
+        </span>
+        <span style="display:inline-flex;gap:3px;flex-shrink:0;">
+          ${fullControls ? `<button type="button" class="mini-btn" data-ren="${g.groupId}" title="Renombrar">✎</button>` : ''}
+          ${fullControls ? `<button type="button" class="mini-btn" data-lock="${g.groupId}" title="Bloquear / Desbloquear">${g.locked ? '🔒' : '🔓'}</button>` : ''}
+          <button type="button" class="mini-btn" data-vis="${g.groupId}" title="Mostrar / Ocultar">${g.visible ? '👁' : '🙈'}</button>
+        </span>
+      `;
+      row.addEventListener('click', (e) => {
+        if (e.target.closest('[data-vis]')) {
+          strokeManager.toggleGroupVisibility(g.groupId);
+          renderGroupsList();
+          return;
+        }
+        if (e.target.closest('[data-lock]')) {
+          const locked = strokeManager.toggleGroupLock(g.groupId);
+          renderGroupsList();
+          showToast(locked ? `${label} bloqueado 🔒` : `${label} desbloqueado 🔓`);
+          return;
+        }
+        if (e.target.closest('[data-ren]')) {
+          const nextName = window.prompt('Nombre del grupo:', label);
+          if (nextName && nextName.trim()) {
+            strokeManager.renameGroup(g.groupId, nextName);
+            renderGroupsList();
+          }
+          return;
+        }
+        setSelectedGroup(g.groupId);
+        showToast(`${label} seleccionado`);
+      });
+      container.appendChild(row);
     });
-    rjGroupsListEl.appendChild(row);
-  });
+  };
+  buildInto(rjGroupsListEl, false);
+  buildInto(stageGroupsListEl, true);
 }
 
 strokeManager.onChange(() => {
-  if (selectedGroupId !== null) renderGroupsList();
+  renderGroupsList();
 });
 
 function setSelectedGroup(groupId) {
   selectedGroupId = groupId;
   strokeManager.setSelectedGroupHighlight(selectedGroupId);
   remoteJoystickEl?.classList.toggle('hidden', selectedGroupId === null);
-  if (selectedGroupId !== null) renderGroupsList();
+  renderGroupsList();
 }
 
 function autoSelectLatestGroupIfNeeded() {
@@ -220,6 +247,10 @@ function updatePrimitivePreview() {
   guideManager.buildPrimitiveGuide(selectedPrimitive, center, size, true);
 }
 
+function isLiquifyMode() {
+  return (!guideManager.hasGuide && guideCreateMode === 'liquify') || (guideManager.hasGuide && activeTool === 'liquify');
+}
+
 function setGuideCreateMode(mode) {
   guideCreateMode = mode;
   document.querySelectorAll('[data-guide-mode]').forEach((b) => {
@@ -227,6 +258,7 @@ function setGuideCreateMode(mode) {
   });
   loftSubbar?.classList.toggle('hidden', guideManager.hasGuide || guideCreateMode !== 'loft');
   primSubbar?.classList.toggle('hidden', guideManager.hasGuide || guideCreateMode !== 'primitive');
+  liquifySubbar?.classList.toggle('hidden', !isLiquifyMode());
 
   if (guideCreateMode !== 'loft') clearLoftSelection();
   if (guideCreateMode !== 'primitive') guideManager.clearPreview();
@@ -242,6 +274,8 @@ function setGuideCreateMode(mode) {
     updatePrimitivePreview();
   } else if (guideCreateMode === 'select') {
     autoSelectLatestGroupIfNeeded();
+  } else if (guideCreateMode === 'liquify') {
+    showToast('Liquify ON 🌊 · Arrastra para moldear tus trazos 3D');
   }
 }
 
@@ -255,6 +289,7 @@ function syncGuideUI() {
   modePillEl?.classList.toggle('hidden', !hasGuide);
   loftSubbar?.classList.toggle('hidden', hasGuide || guideCreateMode !== 'loft');
   primSubbar?.classList.toggle('hidden', hasGuide || guideCreateMode !== 'primitive');
+  liquifySubbar?.classList.toggle('hidden', !isLiquifyMode());
 
   if (!hasGuide && selectedView === 'guide') {
     setSelectedView('front', { animate: false, silent: true });
@@ -354,11 +389,15 @@ function setActiveTool(tool) {
   document.querySelectorAll('[data-tool]').forEach((b) => {
     b.classList.toggle('active', b.dataset.tool === activeTool);
   });
+  liquifySubbar?.classList.toggle('hidden', !isLiquifyMode());
 
   if (activeTool === 'select') {
     autoSelectLatestGroupIfNeeded();
   } else {
     setSelectedGroup(null);
+  }
+  if (activeTool === 'liquify') {
+    showToast('Liquify ON 🌊 · Arrastra para moldear tus trazos 3D');
   }
   if (activeTool === 'bend' && guideManager.hasGuide) {
     if (guideManager.activeGuide?.kind !== 'extrude') {
@@ -651,6 +690,27 @@ document.getElementById('btn-rj-del')?.addEventListener('click', () => {
     showToast('Grupo borrado (Ctrl+Z / 2 dedos para deshacer)');
   }
 });
+document.getElementById('btn-rj-recolor')?.addEventListener('click', () => {
+  if (selectedGroupId == null) return;
+  if (strokeManager.recolorGroup(selectedGroupId, strokeManager.color)) {
+    strokeManager.setSelectedGroupHighlight(selectedGroupId);
+    showToast(`Grupo recoloreado a ${strokeManager.color}`);
+  }
+});
+document.getElementById('btn-rj-mat-shaded')?.addEventListener('click', () => {
+  if (selectedGroupId == null) return;
+  if (strokeManager.setGroupMaterial(selectedGroupId, 'shaded')) {
+    strokeManager.setSelectedGroupHighlight(selectedGroupId);
+    showToast('Grupo en material Sombreado ☀');
+  }
+});
+document.getElementById('btn-rj-mat-unlit')?.addEventListener('click', () => {
+  if (selectedGroupId == null) return;
+  if (strokeManager.setGroupMaterial(selectedGroupId, 'unlit')) {
+    strokeManager.setSelectedGroupHighlight(selectedGroupId);
+    showToast('Grupo en material Plano ◻');
+  }
+});
 document.getElementById('btn-rj-zf')?.addEventListener('click', () => {
   if (selectedGroupId != null) strokeManager.transformGroup(selectedGroupId, { dz: -0.25 });
 });
@@ -662,6 +722,15 @@ document.getElementById('btn-rj-rotl')?.addEventListener('click', () => {
 });
 document.getElementById('btn-rj-rotr')?.addEventListener('click', () => {
   if (selectedGroupId != null) strokeManager.transformGroup(selectedGroupId, { rotY: Math.PI / 18 });
+});
+document.getElementById('btn-rj-rotxl')?.addEventListener('click', () => {
+  if (selectedGroupId != null) strokeManager.transformGroup(selectedGroupId, { rotX: -Math.PI / 18 });
+});
+document.getElementById('btn-rj-rotxr')?.addEventListener('click', () => {
+  if (selectedGroupId != null) strokeManager.transformGroup(selectedGroupId, { rotX: Math.PI / 18 });
+});
+document.getElementById('btn-rj-rotzl')?.addEventListener('click', () => {
+  if (selectedGroupId != null) strokeManager.transformGroup(selectedGroupId, { rotZ: -Math.PI / 18 });
 });
 document.getElementById('btn-rj-sm')?.addEventListener('click', () => {
   if (selectedGroupId != null) strokeManager.transformGroup(selectedGroupId, { scaleFactor: 0.92 });
@@ -712,6 +781,242 @@ rjPadEl?.addEventListener('pointercancel', endRjDrag);
 // Bloquear menú contextual al mantener presionado (Windows Ink / táctil) en joystick y controles
 window.addEventListener('contextmenu', (e) => {
   e.preventDefault();
+});
+
+// =========================================================================
+// 7B. PANEL STAGE (GRUPOS · RECURSOS · ENTORNO · EXPORTAR · CLIPBOARD)
+// =========================================================================
+const stagePanelEl = document.getElementById('stage-panel');
+const btnStageToggle = document.getElementById('btn-stage-toggle');
+const stageResourcesListEl = document.getElementById('stage-resources-list');
+const stageSavedGuidesListEl = document.getElementById('stage-saved-guides-list');
+const refClipboardEl = document.getElementById('ref-clipboard');
+const refClipboardImg = document.getElementById('ref-clipboard-img');
+
+function renderStageResources() {
+  if (stageResourcesListEl) {
+    stageResourcesListEl.innerHTML = '';
+    if (resourcesManager.resources.length === 0) {
+      stageResourcesListEl.innerHTML = '<div style="font-size:11px;color:#9ea2ad;padding:3px 2px;">Sin imágenes o modelos 3D</div>';
+    } else {
+      for (const r of resourcesManager.resources) {
+        const isDrawTarget = guideManager.activeGuide?.resourceId === r.id;
+        const row = document.createElement('div');
+        row.className = 'rj-group-item' + (isDrawTarget ? ' active' : '') + (!r.visible ? ' is-hidden' : '');
+        row.innerHTML = `
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${r.kind === 'image' ? '🖼' : '🧊'} ${r.name}</span>
+          <span style="display:inline-flex;gap:3px;flex-shrink:0;">
+            <button type="button" class="mini-btn" data-draw="${r.id}" title="Dibujar encima de este recurso">✏</button>
+            ${r.kind === 'image' ? `<button type="button" class="mini-btn" data-clip="${r.id}" title="Abrir en Clipboard flotante">📋</button>` : ''}
+            <button type="button" class="mini-btn" data-rvis="${r.id}" title="Mostrar / Ocultar">${r.visible ? '👁' : '🙈'}</button>
+            <button type="button" class="mini-btn danger" data-rdel="${r.id}" title="Eliminar">×</button>
+          </span>
+        `;
+        row.addEventListener('click', (e) => {
+          if (e.target.closest('[data-draw]')) {
+            const g = guideManager.activateResourceAsGuide(r);
+            if (g) {
+              syncGuideUI();
+              renderStageResources();
+              showToast(`Dibujando sobre ${r.name} ✏`);
+            }
+            return;
+          }
+          if (e.target.closest('[data-clip]')) {
+            if (refClipboardImg && r.previewUrl) {
+              refClipboardImg.src = r.previewUrl;
+              refClipboardEl?.classList.remove('hidden');
+            }
+            return;
+          }
+          if (e.target.closest('[data-rvis]')) {
+            resourcesManager.toggleVisibility(r.id);
+            renderStageResources();
+            return;
+          }
+          if (e.target.closest('[data-rdel]')) {
+            if (guideManager.activeGuide?.resourceId === r.id) {
+              guideManager.closeGuide();
+              syncGuideUI();
+            }
+            resourcesManager.removeResource(r.id);
+            renderStageResources();
+          }
+        });
+        stageResourcesListEl.appendChild(row);
+      }
+    }
+  }
+
+  if (stageSavedGuidesListEl) {
+    stageSavedGuidesListEl.innerHTML = '';
+    if (guideManager.savedGuides.length === 0) {
+      stageSavedGuidesListEl.innerHTML = '<div style="font-size:11px;color:#9ea2ad;padding:3px 2px;">Desliza × hacia arriba para guardar</div>';
+    } else {
+      guideManager.savedGuides.forEach((sg, idx) => {
+        const row = document.createElement('div');
+        row.className = 'rj-group-item';
+        row.innerHTML = `<span>Guía guardada ${idx + 1} (${sg.kind})</span><span style="opacity:0.7;">Usar</span>`;
+        row.addEventListener('click', () => {
+          guideManager.restoreGuide(sg);
+          syncGuideUI();
+          showToast(`Guía guardada ${idx + 1} activada`);
+        });
+        stageSavedGuidesListEl.appendChild(row);
+      });
+    }
+  }
+}
+
+function toggleStagePanel(force) {
+  const show = typeof force === 'boolean' ? force : stagePanelEl?.classList.contains('hidden');
+  stagePanelEl?.classList.toggle('hidden', !show);
+  btnStageToggle?.classList.toggle('active', Boolean(show));
+  if (show) {
+    remoteJoystickEl?.classList.add('hidden');
+    renderGroupsList();
+    renderStageResources();
+  }
+}
+btnStageToggle?.addEventListener('click', () => toggleStagePanel());
+document.getElementById('btn-stage-close')?.addEventListener('click', () => toggleStagePanel(false));
+document.getElementById('btn-clip-close')?.addEventListener('click', () => refClipboardEl?.classList.add('hidden'));
+document.getElementById('btn-st-new-group')?.addEventListener('click', () => {
+  strokeManager.startNewGroup();
+  showToast('Nuevo grupo activo · tus próximos trazos irán separados');
+});
+
+document.querySelectorAll('#stage-tabs [data-stage-tab]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const tab = btn.dataset.stageTab;
+    document.querySelectorAll('#stage-tabs [data-stage-tab]').forEach((b) => b.classList.toggle('active', b === btn));
+    document.getElementById('stage-tab-groups')?.classList.toggle('hidden', tab !== 'groups');
+    document.getElementById('stage-tab-resources')?.classList.toggle('hidden', tab !== 'resources');
+    document.getElementById('stage-tab-env')?.classList.toggle('hidden', tab !== 'env');
+    if (tab === 'groups') renderGroupsList();
+    if (tab === 'resources') renderStageResources();
+  });
+});
+
+// Importar imagen de referencia (Draw on Image + Clipboard)
+document.getElementById('inp-ref-image')?.addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const center = strokeManager.getDrawingCenter(pivot);
+    const item = await resourcesManager.loadReferenceImage(file, center, camera);
+    guideManager.activateResourceAsGuide(item);
+    syncGuideUI();
+    renderStageResources();
+    showToast(`Imagen cargada · Dibuja directo encima 🖼`);
+  } catch {
+    showToast('No se pudo cargar la imagen');
+  }
+});
+
+// Importar modelo 3D (.glb / .gltf / .obj) para calcar encima
+document.getElementById('inp-ref-model')?.addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const center = strokeManager.getDrawingCenter(pivot);
+    const item = await resourcesManager.loadReferenceModel(file, center);
+    guideManager.activateResourceAsGuide(item);
+    syncGuideUI();
+    renderStageResources();
+    showToast(`Modelo 3D cargado · Dibuja encima 🧊`);
+  } catch {
+    showToast('No se pudo cargar el modelo 3D (.glb/.obj)');
+  }
+});
+
+// Pestaña Entorno: dirección/intensidad de luz + fondo + piso
+const slEnvAz = document.getElementById('sl-env-az');
+const slEnvEl = document.getElementById('sl-env-el');
+const slEnvInt = document.getElementById('sl-env-int');
+const inpEnvBg = document.getElementById('inp-env-bg');
+const chkEnvGrid = document.getElementById('chk-env-grid');
+
+function updateEnvironmentLight() {
+  const az = THREE.MathUtils.degToRad(Number(slEnvAz?.value ?? 40));
+  const el = THREE.MathUtils.degToRad(Number(slEnvEl?.value ?? 55));
+  const r = 14;
+  dirLight.position.set(
+    Math.cos(el) * Math.sin(az) * r,
+    Math.sin(el) * r,
+    Math.cos(el) * Math.cos(az) * r
+  );
+  dirLight.intensity = Number(slEnvInt?.value ?? 1.1);
+}
+slEnvAz?.addEventListener('input', updateEnvironmentLight);
+slEnvEl?.addEventListener('input', updateEnvironmentLight);
+slEnvInt?.addEventListener('input', updateEnvironmentLight);
+inpEnvBg?.addEventListener('input', (e) => {
+  scene.background.set(e.target.value);
+});
+chkEnvGrid?.addEventListener('change', (e) => {
+  if (floorGrid) floorGrid.visible = Boolean(e.target.checked);
+});
+
+// Exportar .GLB, .OBJ, PNG limpio y Guardar/Abrir proyecto .feather.json
+document.getElementById('btn-exp-glb')?.addEventListener('click', async () => {
+  if (strokeManager.strokes.length === 0) {
+    showToast('Dibuja algo primero para exportar .GLB');
+    return;
+  }
+  const prevSel = selectedGroupId;
+  setSelectedGroup(null);
+  try {
+    await resourcesManager.exportGLB(strokeManager.group, 'feather-web-modelo.glb');
+    showToast('Exportado .GLB ✓ (listo para Studio o Blender)');
+  } catch {
+    showToast('Error al exportar .GLB');
+  }
+  if (prevSel !== null) setSelectedGroup(prevSel);
+});
+
+document.getElementById('btn-exp-obj')?.addEventListener('click', () => {
+  if (strokeManager.strokes.length === 0) {
+    showToast('Dibuja algo primero para exportar .OBJ');
+    return;
+  }
+  const prevSel = selectedGroupId;
+  setSelectedGroup(null);
+  resourcesManager.exportOBJ(strokeManager.group, 'feather-web-modelo.obj');
+  showToast('Exportado .OBJ ✓');
+  if (prevSel !== null) setSelectedGroup(prevSel);
+});
+
+document.getElementById('btn-exp-png')?.addEventListener('click', () => {
+  const prevSel = selectedGroupId;
+  setSelectedGroup(null);
+  resourcesManager.exportPNG(renderer, scene, camera, [guideManager.group, floorGrid], 'feather-web-render.png');
+  showToast('Imagen PNG guardada 📷');
+  if (prevSel !== null) setSelectedGroup(prevSel);
+});
+
+document.getElementById('btn-exp-json')?.addEventListener('click', () => {
+  resourcesManager.exportProjectJSON(strokeManager.serializeProject(), 'proyecto.feather.json');
+  showToast('Proyecto guardado (.feather.json) 💾');
+});
+
+document.getElementById('inp-load-json')?.addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (strokeManager.loadProject(data)) {
+      renderGroupsList();
+      showToast('Proyecto cargado ✓');
+    } else {
+      showToast('Archivo de proyecto no válido');
+    }
+  } catch {
+    showToast('No se pudo leer el archivo .json');
+  }
 });
 
 // =========================================================================
@@ -848,6 +1153,9 @@ let bendDragY = 0;
 let isMoveDragging = false;
 let moveLastX = 0;
 let moveLastY = 0;
+let isLiquifyDragging = false;
+let liqLastX = 0;
+let liqLastY = 0;
 
 function isSelectMoveMode() {
   return (!guideManager.hasGuide && guideCreateMode === 'select') || (guideManager.hasGuide && activeTool === 'select');
@@ -892,6 +1200,15 @@ const penInput = new SurfacePenInput(renderer.domElement, {
       return;
     }
 
+    // Modo Liquify (moldear trazos 3D como elástico, con o sin Guía abierta)
+    if (isLiquifyMode()) {
+      isLiquifyDragging = true;
+      liqLastX = pt.x;
+      liqLastY = pt.y;
+      strokeManager.beginLiquify();
+      return;
+    }
+
     // Modo Mover / Seleccionar grupo (funciona con o sin Guía 3D abierta)
     if (isSelectMoveMode()) {
       const picked = strokeManager.pickStrokeAtScreen(pt.x, pt.y, window.innerWidth, window.innerHeight, camera);
@@ -911,7 +1228,7 @@ const penInput = new SurfacePenInput(renderer.domElement, {
     // PASO 1 (sin Guía 3D abierta): Draw / Loft / Primitiva
     if (!guideManager.hasGuide) {
       if (guideCreateMode === 'loft') {
-        const picked = strokeManager.pickStrokeAtScreen(pt.x, pt.y, window.innerWidth, window.innerHeight, camera);
+        const picked = strokeManager.pickStrokeAtScreen(pt.x, pt.y, window.innerWidth, window.innerHeight, camera, { respectIsolation: false });
         if (picked) {
           const idx = loftSelectedIds.indexOf(picked.id);
           if (idx >= 0) loftSelectedIds.splice(idx, 1);
@@ -939,6 +1256,17 @@ const penInput = new SurfacePenInput(renderer.domElement, {
   },
   onStrokePoint: (pt) => {
     if (eyedropperActive) return;
+    if (isLiquifyMode()) {
+      if (isLiquifyDragging) {
+        const dx = pt.x - liqLastX;
+        const dy = pt.y - liqLastY;
+        liqLastX = pt.x;
+        liqLastY = pt.y;
+        const rad = Number(slLiqRadius?.value ?? 58);
+        strokeManager.applyLiquifyDrag(pt.x, pt.y, dx, dy, window.innerWidth, window.innerHeight, camera, pivot, rad);
+      }
+      return;
+    }
     if (isSelectMoveMode()) {
       if (isMoveDragging && selectedGroupId !== null) {
         const dx = pt.x - moveLastX;
@@ -972,11 +1300,16 @@ const penInput = new SurfacePenInput(renderer.domElement, {
   },
   onStrokeEnd: () => {
     if (eyedropperActive) return;
+    if (isLiquifyDragging) {
+      isLiquifyDragging = false;
+      strokeManager.endLiquify();
+      return;
+    }
     if (isMoveDragging) {
       isMoveDragging = false;
       return;
     }
-    if (isSelectMoveMode()) return;
+    if (isSelectMoveMode() || isLiquifyMode()) return;
     if (!guideManager.hasGuide && guideCreateMode !== 'draw') return;
     if (guideManager.hasGuide && activeTool === 'bend') return;
     if (isErasingDrag) {

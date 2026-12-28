@@ -37,6 +37,8 @@ export class Stroke3DManager {
     this.redoStack = [];
     this._nextId = 1;
     this._activeGroupId = 1;
+    this.groupMeta = new Map(); // groupId -> { name: string, locked: boolean }
+    this._liquifySnapshots = null;
 
     // Configuración del pincel
     this.color = '#2b241d';
@@ -576,30 +578,72 @@ export class Stroke3DManager {
     };
   }
 
-  pickStrokeAtScreen(x, y, viewW, viewH, camera, fallbackRadiusPx = 28) {
+  _getGuideIsolationDistance(raycaster) {
+    const guideMesh = this.guideManager?.activeGuide?.surfaceMesh;
+    if (!guideMesh) return Infinity;
+    this.guideManager.activeGuide.root.updateMatrixWorld(true);
+    const hits = raycaster.intersectObject(guideMesh, false);
+    return hits.length > 0 ? hits[0].distance : Infinity;
+  }
+
+  isGroupLocked(groupId) {
+    return Boolean(this.groupMeta.get(groupId)?.locked);
+  }
+
+  getGroupName(groupId, fallbackIdx = null) {
+    const custom = this.groupMeta.get(groupId)?.name;
+    if (custom) return custom;
+    return fallbackIdx != null ? `Grupo ${fallbackIdx}` : `Grupo ${groupId}`;
+  }
+
+  renameGroup(groupId, name) {
+    const clean = String(name || '').trim();
+    if (!clean) return;
+    const prev = this.groupMeta.get(groupId) || { name: '', locked: false };
+    this.groupMeta.set(groupId, { ...prev, name: clean });
+  }
+
+  toggleGroupLock(groupId) {
+    const prev = this.groupMeta.get(groupId) || { name: '', locked: false };
+    const nextLocked = !prev.locked;
+    this.groupMeta.set(groupId, { ...prev, locked: nextLocked });
+    return nextLocked;
+  }
+
+  pickStrokeAtScreen(x, y, viewW, viewH, camera, { fallbackRadiusPx = 28, respectIsolation = true, ignoreLocked = false } = {}) {
     if (this.strokes.length === 0) return null;
     const ndc = new THREE.Vector2((x / Math.max(1, viewW)) * 2 - 1, -(y / Math.max(1, viewH)) * 2 + 1);
     const raycaster = new THREE.Raycaster();
     raycaster.setFromCamera(ndc, camera);
+
+    // Aislamiento por Guía 3D (fiel a Feather): los trazos detrás de la Guía 3D quedan protegidos
+    const maxDist = respectIsolation ? this._getGuideIsolationDistance(raycaster) + 0.05 : Infinity;
+
     const targets = [];
     for (const s of this.strokes) {
-      if (s.mesh.visible) targets.push(s.mesh);
+      if (!s.mesh.visible) continue;
+      if (ignoreLocked && this.isGroupLocked(s.groupId)) continue;
+      targets.push(s.mesh);
     }
     const hits = raycaster.intersectObjects(targets, false);
-    if (hits.length > 0) {
+    if (hits.length > 0 && hits[0].distance <= maxDist) {
       return this.strokes.find((s) => s.mesh === hits[0].object) || null;
     }
 
-    // Fallback en espacio de pantalla (28px) para seleccionar fácilmente trazos finos con lápiz o dedo
+    // Fallback en espacio de pantalla (28px) respetando aislamiento y bloqueo
     let bestStroke = null;
     let bestDist = fallbackRadiusPx;
     for (const s of this.strokes) {
       if (!s.mesh.visible || s.points.length < 2) continue;
+      if (ignoreLocked && this.isGroupLocked(s.groupId)) continue;
       s.mesh.updateMatrixWorld();
       const mat = s.mesh.matrixWorld;
       const step = Math.max(1, Math.floor(s.points.length / 12));
       for (let i = 0; i < s.points.length; i += step) {
         this._worldVec.copy(s.points[i]).applyMatrix4(mat);
+        if (respectIsolation && Number.isFinite(maxDist)) {
+          if (camera.position.distanceTo(this._worldVec) > maxDist) continue;
+        }
         this._projVec.copy(this._worldVec).project(camera);
         if (this._projVec.z < -1 || this._projVec.z > 1) continue;
         const sx = (this._projVec.x * 0.5 + 0.5) * viewW;
@@ -633,15 +677,15 @@ export class Stroke3DManager {
    * Cuentagotas (Eyedropper): devuelve el color hex del trazo tocado en pantalla.
    */
   sampleColorAtScreen(x, y, viewW, viewH, camera) {
-    const hit = this.pickStrokeAtScreen(x, y, viewW, viewH, camera);
+    const hit = this.pickStrokeAtScreen(x, y, viewW, viewH, camera, { respectIsolation: false });
     return hit ? hit.color : null;
   }
 
-  transformGroup(groupId, { dx = 0, dy = 0, dz = 0, rotY = 0, scaleFactor = 1 } = {}) {
+  transformGroup(groupId, { dx = 0, dy = 0, dz = 0, rotX = 0, rotY = 0, rotZ = 0, scaleFactor = 1 } = {}) {
+    if (this.isGroupLocked(groupId)) return;
     const members = this.strokes.filter((s) => s.groupId === groupId);
     if (members.length === 0) return;
 
-    // Calcular centro real del grupo para rotar y escalar en su lugar (sin saltar al origen 0,0,0)
     const box = new THREE.Box3();
     for (const m of members) {
       if (m.mesh.visible) box.expandByObject(m.mesh);
@@ -649,15 +693,30 @@ export class Stroke3DManager {
     const center = new THREE.Vector3();
     if (!box.isEmpty()) box.getCenter(center);
 
-    const rotAxis = new THREE.Vector3(0, 1, 0);
+    const axisX = new THREE.Vector3(1, 0, 0);
+    const axisY = new THREE.Vector3(0, 1, 0);
+    const axisZ = new THREE.Vector3(0, 0, 1);
+
     for (const m of members) {
       for (const obj of [m.mesh, m.mirrorMesh]) {
         if (!obj) continue;
+        if (rotX !== 0) {
+          obj.position.sub(center);
+          obj.position.applyAxisAngle(axisX, rotX);
+          obj.position.add(center);
+          obj.rotation.x += rotX;
+        }
         if (rotY !== 0) {
           obj.position.sub(center);
-          obj.position.applyAxisAngle(rotAxis, rotY);
+          obj.position.applyAxisAngle(axisY, rotY);
           obj.position.add(center);
           obj.rotation.y += rotY;
+        }
+        if (rotZ !== 0) {
+          obj.position.sub(center);
+          obj.position.applyAxisAngle(axisZ, rotZ);
+          obj.position.add(center);
+          obj.rotation.z += rotZ;
         }
         if (scaleFactor !== 1) {
           obj.position.sub(center);
@@ -672,12 +731,53 @@ export class Stroke3DManager {
     }
   }
 
+  recolorGroup(groupId, hexColor) {
+    if (this.isGroupLocked(groupId)) return false;
+    const members = this.strokes.filter((s) => s.groupId === groupId);
+    if (members.length === 0) return false;
+    for (const m of members) {
+      m.color = hexColor;
+      if (m.mesh?.material?.color) m.mesh.material.color.set(hexColor);
+      if (m.mirrorMesh?.material?.color) m.mirrorMesh.material.color.set(hexColor);
+    }
+    this._onChange(this.strokes.length);
+    return true;
+  }
+
+  setGroupMaterial(groupId, materialMode) {
+    if (this.isGroupLocked(groupId)) return false;
+    const members = this.strokes.filter((s) => s.groupId === groupId);
+    if (members.length === 0) return false;
+    for (const m of members) {
+      m.materialMode = materialMode;
+      const isFlat = m.brushType === 'flat';
+      const nextMat = this._makeMaterial(m.color, m.opacity, materialMode, isFlat);
+      if (m.mesh) {
+        m.mesh.material?.dispose?.();
+        m.mesh.material = nextMat;
+      }
+      if (m.mirrorMesh) {
+        m.mirrorMesh.material?.dispose?.();
+        m.mirrorMesh.material = nextMat.clone();
+      }
+    }
+    return true;
+  }
+
   getGroupsSummary() {
     const map = new Map();
     for (const s of this.strokes) {
       let g = map.get(s.groupId);
       if (!g) {
-        g = { groupId: s.groupId, count: 0, color: s.color, visible: s.mesh.visible };
+        const meta = this.groupMeta.get(s.groupId);
+        g = {
+          groupId: s.groupId,
+          name: meta?.name || '',
+          locked: Boolean(meta?.locked),
+          count: 0,
+          color: s.color,
+          visible: s.mesh.visible,
+        };
         map.set(s.groupId, g);
       }
       g.count++;
@@ -701,6 +801,8 @@ export class Stroke3DManager {
     const members = this.strokes.filter((s) => s.groupId === groupId);
     if (members.length === 0) return null;
     const newGroupId = this.startNewGroup();
+    const origName = this.groupMeta.get(groupId)?.name;
+    if (origName) this.renameGroup(newGroupId, `${origName} copia`);
     const created = [];
 
     for (const m of members) {
@@ -737,6 +839,7 @@ export class Stroke3DManager {
   }
 
   deleteGroup(groupId) {
+    if (this.isGroupLocked(groupId)) return false;
     const removed = [];
     for (let i = this.strokes.length - 1; i >= 0; i--) {
       const s = this.strokes[i];
@@ -754,12 +857,174 @@ export class Stroke3DManager {
     return true;
   }
 
+  // =========================================================================
+  // LIQUIFY (MOLDEAR CURVAS 3D COMO ELÁSTICO, CON UNDO/REDO)
+  // =========================================================================
+  _rebuildEntryGeometry(entry) {
+    const newMesh = this._buildStrokeMesh(
+      entry.points, entry.normals, entry.pressures, entry.tilts,
+      entry.color, entry.baseWidth, entry.opacity, entry.brushType, entry.materialMode, entry.capOpts
+    );
+    entry.mesh.geometry?.dispose?.();
+    entry.mesh.geometry = newMesh.geometry;
+    newMesh.material?.dispose?.();
+
+    if (entry.mirrorMesh) {
+      const mPts = entry.points.map((p) => new THREE.Vector3(-p.x, p.y, p.z));
+      const mNorms = (entry.normals || []).map((n) => new THREE.Vector3(-n.x, n.y, n.z));
+      const newMir = this._buildStrokeMesh(
+        mPts, mNorms, entry.pressures, entry.tilts,
+        entry.color, entry.baseWidth, entry.opacity, entry.brushType, entry.materialMode, entry.capOpts
+      );
+      entry.mirrorMesh.geometry?.dispose?.();
+      entry.mirrorMesh.geometry = newMir.geometry;
+      newMir.material?.dispose?.();
+    }
+  }
+
+  beginLiquify() {
+    this._liquifySnapshots = new Map();
+  }
+
+  applyLiquifyDrag(x, y, dx, dy, viewW, viewH, camera, pivot, radiusPx = 58) {
+    if (this.strokes.length === 0 || (Math.abs(dx) < 0.2 && Math.abs(dy) < 0.2)) return false;
+    const distCam = camera.position.distanceTo(pivot);
+    const scale = distCam * 0.0014;
+    const right = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 0).multiplyScalar(dx * scale);
+    const up = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 1).multiplyScalar(-dy * scale);
+    const worldDelta = right.add(up);
+    const invMat = new THREE.Matrix4();
+    const localDelta = new THREE.Vector3();
+
+    let movedAny = false;
+    for (const s of this.strokes) {
+      if (!s.mesh.visible || this.isGroupLocked(s.groupId) || s.points.length < 2) continue;
+      s.mesh.updateMatrixWorld();
+      const mat = s.mesh.matrixWorld;
+      invMat.copy(mat).invert();
+
+      let touchedStroke = false;
+      for (let i = 0; i < s.points.length; i++) {
+        this._worldVec.copy(s.points[i]).applyMatrix4(mat);
+        this._projVec.copy(this._worldVec).project(camera);
+        if (this._projVec.z < -1 || this._projVec.z > 1) continue;
+        const sx = (this._projVec.x * 0.5 + 0.5) * viewW;
+        const sy = (-this._projVec.y * 0.5 + 0.5) * viewH;
+        const d = Math.hypot(sx - x, sy - y);
+        if (d < radiusPx) {
+          if (!this._liquifySnapshots.has(s)) {
+            this._liquifySnapshots.set(s, s.points.map((p) => p.clone()));
+          }
+          const falloff = Math.pow(1 - d / radiusPx, 1.6);
+          localDelta.copy(worldDelta).multiplyScalar(falloff).transformDirection(invMat).multiplyScalar(worldDelta.length() * falloff / Math.max(1e-5, localDelta.length() || 1));
+          // Aplicar desplazamiento en espacio mundo directamente re-proyectado al espacio local del mesh
+          this._worldVec.addScaledVector(worldDelta, falloff);
+          s.points[i].copy(this._worldVec.applyMatrix4(invMat));
+          touchedStroke = true;
+        }
+      }
+      if (touchedStroke) {
+        this._rebuildEntryGeometry(s);
+        movedAny = true;
+      }
+    }
+    return movedAny;
+  }
+
+  endLiquify() {
+    if (!this._liquifySnapshots || this._liquifySnapshots.size === 0) {
+      this._liquifySnapshots = null;
+      return false;
+    }
+    const items = [];
+    for (const [entry, beforePts] of this._liquifySnapshots.entries()) {
+      items.push({
+        entry,
+        before: beforePts,
+        after: entry.points.map((p) => p.clone()),
+      });
+    }
+    this._liquifySnapshots = null;
+    this.undoStack.push({ type: 'liquify', items });
+    this.redoStack.length = 0;
+    return true;
+  }
+
+  // =========================================================================
+  // GUARDAR Y CARGAR PROYECTO EDITABLE (.feather.json)
+  // =========================================================================
+  serializeProject() {
+    return {
+      version: 1,
+      app: 'FeatherWeb',
+      activeGroupId: this._activeGroupId,
+      groupMeta: Array.from(this.groupMeta.entries()),
+      strokes: this.strokes.map((s) => ({
+        groupId: s.groupId,
+        color: s.color,
+        baseWidth: s.baseWidth,
+        opacity: s.opacity,
+        brushType: s.brushType,
+        materialMode: s.materialMode,
+        mirrorX: s.mirrorX,
+        capOpts: s.capOpts || {},
+        visible: s.mesh.visible,
+        position: [s.mesh.position.x, s.mesh.position.y, s.mesh.position.z],
+        rotation: [s.mesh.rotation.x, s.mesh.rotation.y, s.mesh.rotation.z],
+        scale: [s.mesh.scale.x, s.mesh.scale.y, s.mesh.scale.z],
+        points: s.points.map((p) => [p.x, p.y, p.z]),
+        normals: (s.normals || []).map((n) => [n.x, n.y, n.z]),
+        pressures: s.pressures || [],
+        tilts: s.tilts || [],
+      })),
+    };
+  }
+
+  loadProject(data) {
+    if (!data || !Array.isArray(data.strokes)) return false;
+    this.clearAll();
+    this.groupMeta = new Map(Array.isArray(data.groupMeta) ? data.groupMeta : []);
+    this._activeGroupId = Number(data.activeGroupId) || 1;
+
+    for (const raw of data.strokes) {
+      if (!Array.isArray(raw.points) || raw.points.length < 2) continue;
+      const points = raw.points.map((a) => new THREE.Vector3(a[0], a[1], a[2]));
+      const normals = Array.isArray(raw.normals) && raw.normals.length === points.length
+        ? raw.normals.map((a) => new THREE.Vector3(a[0], a[1], a[2]))
+        : points.map(() => new THREE.Vector3(0, 0, 1));
+      const entry = this._createStrokeEntry({
+        points,
+        normals,
+        pressures: raw.pressures || points.map(() => 0.5),
+        tilts: raw.tilts || points.map(() => 0),
+        groupId: raw.groupId || 1,
+        color: raw.color || '#2b241d',
+        baseWidth: raw.baseWidth || 0.032,
+        opacity: raw.opacity ?? 1,
+        brushType: raw.brushType || 'ink',
+        materialMode: raw.materialMode || 'shaded',
+        mirrorX: Boolean(raw.mirrorX),
+        capOpts: raw.capOpts || {},
+      });
+      if (Array.isArray(raw.position)) entry.mesh.position.set(...raw.position);
+      if (Array.isArray(raw.rotation)) entry.mesh.rotation.set(...raw.rotation);
+      if (Array.isArray(raw.scale)) entry.mesh.scale.set(...raw.scale);
+      if (raw.visible === false) {
+        entry.mesh.visible = false;
+        if (entry.mirrorMesh) entry.mirrorMesh.visible = false;
+      }
+      this.strokes.push(entry);
+    }
+    this._onChange(this.strokes.length);
+    return true;
+  }
+
   /**
    * Borrador parcial (Erase de Feather): elimina puntos de la curva dentro del radio
-   * y divide el trazo en segmentos sobrevivientes (con Undo/Redo).
+   * y divide el trazo en segmentos sobrevivientes (respeta aislamiento por Guía 3D y bloqueos).
    */
   erasePartialAtScreen(x, y, viewW, viewH, camera, radiusPx = 22) {
-    const target = this.pickStrokeAtScreen(x, y, viewW, viewH, camera);
+    const target = this.pickStrokeAtScreen(x, y, viewW, viewH, camera, { respectIsolation: true, ignoreLocked: true });
     if (!target) return false;
 
     target.mesh.updateMatrixWorld();
@@ -834,26 +1099,16 @@ export class Stroke3DManager {
   }
 
   /**
-   * Aspiradora (Vacuum de Feather): borra trazos completos instantáneamente al tocarlos.
+   * Aspiradora (Vacuum de Feather): borra trazos completos al tocarlos (respeta aislamiento y bloqueos).
    */
   vacuumAtScreen(x, y, viewW, viewH, camera) {
-    if (this.strokes.length === 0) return false;
-    const ndc = new THREE.Vector2((x / Math.max(1, viewW)) * 2 - 1, -(y / Math.max(1, viewH)) * 2 + 1);
-    const raycaster = new THREE.Raycaster();
-    raycaster.setFromCamera(ndc, camera);
-
-    const targets = [];
-    for (const s of this.strokes) {
-      if (s.mesh.visible) {
-        targets.push(s.mesh);
-        if (s.mirrorMesh) targets.push(s.mirrorMesh);
-      }
-    }
-    const hits = raycaster.intersectObjects(targets, false);
-    if (hits.length === 0) return false;
-
-    const hitObj = hits[0].object;
-    const idx = this.strokes.findIndex((s) => s.mesh === hitObj || s.mirrorMesh === hitObj);
+    const target = this.pickStrokeAtScreen(x, y, viewW, viewH, camera, {
+      fallbackRadiusPx: 18,
+      respectIsolation: true,
+      ignoreLocked: true,
+    });
+    if (!target) return false;
+    const idx = this.strokes.indexOf(target);
     if (idx < 0) return false;
 
     const [removed] = this.strokes.splice(idx, 1);
@@ -890,6 +1145,11 @@ export class Stroke3DManager {
       this.group.add(action.removed.mesh);
       if (action.removed.mirrorMesh) this.group.add(action.removed.mirrorMesh);
       this._onChange(this.strokes.length);
+    } else if (action.type === 'liquify') {
+      for (const it of action.items) {
+        it.entry.points = it.before.map((p) => p.clone());
+        this._rebuildEntryGeometry(it.entry);
+      }
     } else if (action.type === 'add_batch') {
       for (const e of action.entries) {
         const idx = this.strokes.indexOf(e);
@@ -941,6 +1201,11 @@ export class Stroke3DManager {
         if (c.mirrorMesh) this.group.add(c.mirrorMesh);
       }
       this._onChange(this.strokes.length);
+    } else if (action.type === 'liquify') {
+      for (const it of action.items) {
+        it.entry.points = it.after.map((p) => p.clone());
+        this._rebuildEntryGeometry(it.entry);
+      }
     } else if (action.type === 'add_batch') {
       for (const e of action.entries) {
         this.strokes.push(e);
@@ -981,6 +1246,7 @@ export class Stroke3DManager {
     this.strokes = [];
     this.undoStack = [];
     this.redoStack = [];
+    this.groupMeta.clear();
     this._activeGroupId = 1;
     this._onChange(0);
   }

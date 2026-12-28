@@ -45,6 +45,7 @@
       <button id="btn-sk-lite" class="ic-btn" type="button" title="Modo liviano (Surface / 60fps)">⚡</button>
       <span id="sk-fps-pill" class="cap-fps">--</span>
       <button id="btn-sk-pen-test" class="ic-btn" type="button" title="Prueba Surface Pen">✒</button>
+      <button id="btn-stage-toggle" class="ic-btn" type="button" title="Panel Escena (Grupos, Recursos, Entorno, Exportar)">☰</button>
     </div>
   </header>
 
@@ -143,12 +144,22 @@
     <button type="button" id="btn-prim-cancel" class="mini-btn">Cancelar</button>
   </div>
 
-  <!-- Cápsula inferior Paso 1: Crear Guía 3D (Draw | Loft | Primitivas | Mover) -->
+  <!-- Sub-barra de Liquify -->
+  <div id="liquify-subbar" class="sub-context-bar hidden">
+    <span>🌊 Liquify · Arrastra con el lápiz para moldear trazos 3D</span>
+    <label class="inline-slider">
+      <span>Radio</span>
+      <input id="sl-liq-radius" type="range" min="25" max="130" step="5" value="58" />
+    </label>
+  </div>
+
+  <!-- Cápsula inferior Paso 1: Crear Guía 3D (Draw | Loft | Primitivas | Mover | Liquify) -->
   <div id="guide-create-bar" class="bottom-capsule" aria-label="Crear Guía 3D">
     <button type="button" class="mode-ic active" data-guide-mode="draw" title="Trazar una Guía 3D libre">✏ Guía</button>
     <button type="button" class="mode-ic" data-guide-mode="loft" title="Conectar 2+ curvas existentes">〰 Loft</button>
     <button type="button" class="mode-ic" data-guide-mode="primitive" title="Usar forma geométrica como guía">⬡ Primitiva</button>
     <button type="button" class="mode-ic" data-guide-mode="select" title="Seleccionar y mover piezas dibujadas">✥ Mover</button>
+    <button type="button" class="mode-ic" data-guide-mode="liquify" title="Liquify: moldear trazos 3D como elástico">🌊</button>
   </div>
 
   <!-- Cápsula inferior Paso 2: Dibujar sobre la Guía 3D fija -->
@@ -156,20 +167,26 @@
     <button type="button" class="mode-ic active" data-tool="draw" title="Dibujar / Pintar sobre la Guía 3D">✒</button>
     <button type="button" class="mode-ic" id="btn-tool-eraser" data-tool="eraser" title="Borrador parcial (toca de nuevo para Vacuum aspiradora)">🧹</button>
     <button type="button" class="mode-ic" data-tool="select" title="Seleccionar grupo para mover/rotar/escalar">✥</button>
+    <button type="button" class="mode-ic" data-tool="liquify" title="Liquify: moldear trazos 3D">🌊</button>
     <button type="button" class="mode-ic" data-tool="bend" title="Doblar Guía 3D desde la línea naranja">〰</button>
   </div>
 
-  <!-- Control remoto Joystick + Selector de Grupos en el borde inferior derecho -->
+  <!-- Control remoto Joystick 3D + Selector de Grupos en el borde inferior derecho -->
   <aside id="remote-joystick" class="sk-popover hidden" aria-label="Control remoto de grupo">
     <div class="rj-head">
-      <span>Grupos y Mover</span>
+      <span>Grupos y Mover 3D</span>
       <button type="button" id="btn-rj-close" class="mini-btn">×</button>
     </div>
     <div id="rj-groups-list" class="rj-groups-list" aria-label="Lista de grupos"></div>
     <div class="rj-actions-row">
-      <button type="button" class="mini-btn" id="btn-rj-new-group" title="Empezar un grupo nuevo para los próximos trazos">+ Nuevo</button>
+      <button type="button" class="mini-btn" id="btn-rj-new-group" title="Empezar un grupo nuevo">+ Nuevo</button>
       <button type="button" class="mini-btn" id="btn-rj-dup" title="Duplicar grupo seleccionado">⧉ Duplicar</button>
       <button type="button" class="mini-btn danger" id="btn-rj-del" title="Borrar grupo seleccionado">🗑</button>
+    </div>
+    <div class="rj-style-row">
+      <button type="button" class="mini-btn" id="btn-rj-recolor" title="Aplicar color actual al grupo">🎨 Recolor</button>
+      <button type="button" class="mini-btn" id="btn-rj-mat-shaded" title="Material Sombreado al grupo">☀</button>
+      <button type="button" class="mini-btn" id="btn-rj-mat-unlit" title="Material Plano al grupo">◻</button>
     </div>
     <div id="rj-pad" class="rj-pad" title="Arrastra para mover X/Y">
       <div id="rj-knob" class="rj-knob"></div>
@@ -177,12 +194,97 @@
     <div class="rj-row">
       <button type="button" class="mini-btn" id="btn-rj-zf">Z −</button>
       <button type="button" class="mini-btn" id="btn-rj-zb">Z +</button>
-      <button type="button" class="mini-btn" id="btn-rj-rotl">↺</button>
-      <button type="button" class="mini-btn" id="btn-rj-rotr">↻</button>
-      <button type="button" class="mini-btn" id="btn-rj-sm">−</button>
-      <button type="button" class="mini-btn" id="btn-rj-lg">+</button>
+      <button type="button" class="mini-btn" id="btn-rj-sm">Esc −</button>
+      <button type="button" class="mini-btn" id="btn-rj-lg">Esc +</button>
+      <button type="button" class="mini-btn" id="btn-rj-rotl">Y ↺</button>
+      <button type="button" class="mini-btn" id="btn-rj-rotr">Y ↻</button>
+      <button type="button" class="mini-btn" id="btn-rj-rotxl">X ↺</button>
+      <button type="button" class="mini-btn" id="btn-rj-rotxr">X ↻</button>
+      <button type="button" class="mini-btn" id="btn-rj-rotzl">Z ↺</button>
     </div>
   </aside>
+
+  <!-- Panel lateral colapsable STAGE (fiel a Feather 3D: Grupos · Recursos · Entorno y Exportar) -->
+  <aside id="stage-panel" class="sk-popover hidden" aria-label="Panel Escena">
+    <div class="rj-head">
+      <span>Escena (Stage)</span>
+      <button type="button" id="btn-stage-close" class="mini-btn">×</button>
+    </div>
+    <div class="seg-row" id="stage-tabs">
+      <button type="button" class="seg-btn active" data-stage-tab="groups">Grupos</button>
+      <button type="button" class="seg-btn" data-stage-tab="resources">Recursos</button>
+      <button type="button" class="seg-btn" data-stage-tab="env">Entorno</button>
+    </div>
+
+    <!-- Pestaña Grupos -->
+    <div id="stage-tab-groups" class="stage-pane">
+      <div class="pop-head-row">
+        <span>Grupos del dibujo</span>
+        <button type="button" id="btn-st-new-group" class="mini-btn accent">+ Grupo</button>
+      </div>
+      <div id="stage-groups-list" class="stage-list"></div>
+    </div>
+
+    <!-- Pestaña Recursos (Guías guardadas, Imágenes, Modelos 3D .glb/.obj) -->
+    <div id="stage-tab-resources" class="stage-pane hidden">
+      <div class="stage-btn-grid">
+        <label class="mini-btn file-btn" title="Importar foto o plano para calcar encima">
+          🖼 Imagen ref.
+          <input id="inp-ref-image" type="file" accept="image/*" hidden />
+        </label>
+        <label class="mini-btn file-btn" title="Importar modelo 3D (.glb, .gltf, .obj) para dibujar encima">
+          🧊 Modelo 3D
+          <input id="inp-ref-model" type="file" accept=".glb,.gltf,.obj" hidden />
+        </label>
+      </div>
+      <div class="stage-sub-title">Recursos importados</div>
+      <div id="stage-resources-list" class="stage-list"></div>
+      <div class="stage-sub-title">Guías 3D guardadas (deslizar × ↑)</div>
+      <div id="stage-saved-guides-list" class="stage-list"></div>
+    </div>
+
+    <!-- Pestaña Entorno y Exportar -->
+    <div id="stage-tab-env" class="stage-pane hidden">
+      <div class="pop-slider-row">
+        <span>Luz ángulo</span>
+        <input id="sl-env-az" type="range" min="0" max="360" step="5" value="40" />
+      </div>
+      <div class="pop-slider-row">
+        <span>Luz altura</span>
+        <input id="sl-env-el" type="range" min="10" max="85" step="5" value="55" />
+      </div>
+      <div class="pop-slider-row">
+        <span>Intensidad</span>
+        <input id="sl-env-int" type="range" min="0.2" max="2.2" step="0.1" value="1.1" />
+      </div>
+      <div class="pop-head-row" style="margin-top:6px;">
+        <span>Fondo</span>
+        <input id="inp-env-bg" type="color" value="#eceae4" />
+        <label class="chk-inline"><input id="chk-env-grid" type="checkbox" checked /> Piso</label>
+      </div>
+
+      <div class="stage-sub-title" style="margin-top:8px;">Exportar y Proyecto</div>
+      <div class="stage-btn-grid">
+        <button type="button" id="btn-exp-glb" class="mini-btn accent">⬇ .GLB</button>
+        <button type="button" id="btn-exp-obj" class="mini-btn">⬇ .OBJ</button>
+        <button type="button" id="btn-exp-png" class="mini-btn">📷 PNG</button>
+        <button type="button" id="btn-exp-json" class="mini-btn">💾 Guardar</button>
+      </div>
+      <label class="mini-btn file-btn" style="margin-top:5px;width:100%;justify-content:center;">
+        📂 Abrir proyecto (.feather.json)
+        <input id="inp-load-json" type="file" accept=".json" hidden />
+      </label>
+    </div>
+  </aside>
+
+  <!-- Ventana flotante Clipboard (imagen de referencia) -->
+  <div id="ref-clipboard" class="sk-popover hidden" aria-label="Clipboard de referencia">
+    <div class="rj-head">
+      <span>Clipboard</span>
+      <button type="button" id="btn-clip-close" class="mini-btn">×</button>
+    </div>
+    <img id="ref-clipboard-img" alt="Referencia" />
+  </div>
 
   <!-- Popover de prueba Surface Pen -->
   <div id="pen-test-popover" class="sk-popover hidden">

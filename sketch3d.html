@@ -15,20 +15,29 @@
   <header id="sketch-topbar">
     <div class="tb-capsule">
       <a href="./studio.html" class="ic-btn" title="Volver al Estudio">⌂</a>
-      <button id="btn-sk-reset-cam" class="ic-btn" type="button" title="Centrar vista">🎯</button>
+      <button id="btn-sk-reset-cam" class="ic-btn" type="button" title="Volver a la vista seleccionada (o doble toque)">🎯</button>
       <button id="btn-sk-clear" class="ic-btn danger" type="button" title="Limpiar lienzo">🗑</button>
     </div>
 
-    <!-- Botón × flotante de Guía 3D (toque = cerrar, ←→ = opacidad, ↑ = guardar) -->
-    <button
-      id="btn-guide-close"
-      class="guide-close-pill hidden"
-      type="button"
-      title="Toque: cerrar Guía 3D · Deslizar ←→: opacidad · Deslizar ↑: guardar guía"
-    >
-      <span class="gc-x">×</span>
-      <span id="guide-close-label" class="gc-lbl">Guía 3D</span>
-    </button>
+    <div class="tb-center-group">
+      <div class="tb-capsule view-pill" aria-label="Vistas">
+        <button type="button" class="view-btn active" data-view="front" title="Vista Frontal (0°)">Frontal</button>
+        <button type="button" class="view-btn" data-view="side" title="Vista Lateral (90°)">Lateral</button>
+        <button type="button" class="view-btn" data-view="top" title="Vista desde Arriba">Arriba</button>
+        <button type="button" class="view-btn hidden" id="btn-view-guide" data-view="guide" title="Perpendicular a la Guía 3D">Guía</button>
+      </div>
+
+      <!-- Botón × flotante de Guía 3D (toque = cerrar, ←→ = opacidad, ↑ = guardar) -->
+      <button
+        id="btn-guide-close"
+        class="guide-close-pill hidden"
+        type="button"
+        title="Toque: cerrar Guía 3D · Deslizar ←→: opacidad · Deslizar ↑: guardar guía"
+      >
+        <span class="gc-x">×</span>
+        <span id="guide-close-label" class="gc-lbl">Guía 3D</span>
+      </button>
+    </div>
 
     <div class="tb-capsule">
       <button id="btn-sk-mirror" class="ic-btn" type="button" title="Simetría espejo">🪞</button>

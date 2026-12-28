@@ -67,7 +67,8 @@ scene.background = new THREE.Color('#eceae4');
 
 const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 200);
 const pivot = new THREE.Vector3(0, 1.6, 0);
-camera.position.set(0, 2.4, 9.5);
+// Vista inicial completamente nivelada (Frontal 0°, sin inclinación hacia abajo)
+camera.position.set(0, 1.6, 9.5);
 camera.lookAt(pivot);
 
 // Iluminación limpia para que el material "Sombreado (Shaded)" luzca con volumen 3D
@@ -124,9 +125,10 @@ const strokeManager = new Stroke3DManager(scene, overlay2D, guideManager);
 strokeManager.resizeOverlay(window.innerWidth, window.innerHeight);
 strokeManager.onHoldClean((msg) => showToast(msg));
 
-let guideCreateMode = 'draw'; // 'draw' | 'loft' | 'primitive'
+let guideCreateMode = 'draw'; // 'draw' | 'loft' | 'primitive' | 'select'
 let loftSelectedIds = [];
 let selectedPrimitive = 'cube';
+let selectedView = 'front'; // 'front' | 'side' | 'top' | 'guide'
 
 let activeTool = 'draw'; // 'draw' | 'eraser' | 'select' | 'bend'
 let eraserMode = 'erase'; // 'erase' (parcial) | 'vacuum' (aspiradora completa)
@@ -204,14 +206,20 @@ function setGuideCreateMode(mode) {
   }
 }
 
+const btnViewGuide = document.getElementById('btn-view-guide');
+
 function syncGuideUI() {
   const hasGuide = guideManager.hasGuide;
   btnGuideClose?.classList.toggle('hidden', !hasGuide);
+  btnViewGuide?.classList.toggle('hidden', !hasGuide);
   guideCreateBar?.classList.toggle('hidden', hasGuide);
   modePillEl?.classList.toggle('hidden', !hasGuide);
   loftSubbar?.classList.toggle('hidden', hasGuide || guideCreateMode !== 'loft');
   primSubbar?.classList.toggle('hidden', hasGuide || guideCreateMode !== 'primitive');
 
+  if (!hasGuide && selectedView === 'guide') {
+    setSelectedView('front', { animate: false, silent: true });
+  }
   if (!hasGuide && activeTool === 'bend') {
     setActiveTool('draw');
   }
@@ -577,14 +585,7 @@ document.getElementById('btn-sk-clear')?.addEventListener('click', () => {
 });
 
 document.getElementById('btn-sk-reset-cam')?.addEventListener('click', () => {
-  if (guideManager.hasGuide || guideManager.previewGuide) {
-    framePerpendicularToGuide();
-    return;
-  }
-  camAnim = null;
-  pivot.set(0, 1.6, 0);
-  camera.position.set(0, 2.4, 9.5);
-  camera.lookAt(pivot);
+  goToSelectedView(selectedView);
 });
 
 // =========================================================================
@@ -668,7 +669,7 @@ try {
 syncGuideUI();
 
 // =========================================================================
-// 9. NAVEGACIÓN LIBRE + ENCUADRE PERPENDICULAR (DOBLE TOQUE DEDO / 🎯 / F)
+// 9. VISTAS ORTOGONALES (FRONTAL / LATERAL / ARRIBA / GUÍA) + DOBLE TOQUE
 // =========================================================================
 const _orbitOffset = new THREE.Vector3();
 const _orbitSpherical = new THREE.Spherical();
@@ -677,23 +678,79 @@ const _panUp = new THREE.Vector3();
 
 let camAnim = null; // { startMs, durMs, fromPos, toPos, fromPivot, toPivot }
 
-function framePerpendicularToGuide() {
-  const view = guideManager.getPerpendicularView(camera);
-  if (!view) {
-    showToast('Crea una Guía 3D primero para encuadrar de frente');
-    return false;
+function getViewLabel(viewName) {
+  if (viewName === 'side') return 'Vista Lateral';
+  if (viewName === 'top') return 'Vista Arriba';
+  if (viewName === 'guide') return 'Vista perpendicular a la Guía 3D';
+  return 'Vista Frontal';
+}
+
+function goToSelectedView(viewName = selectedView, { silent = false } = {}) {
+  if (viewName === 'guide') {
+    const gv = guideManager.getPerpendicularView(camera);
+    if (gv) {
+      camAnim = {
+        startMs: performance.now(),
+        durMs: 240,
+        fromPos: camera.position.clone(),
+        toPos: gv.camPos,
+        fromPivot: pivot.clone(),
+        toPivot: gv.pivot,
+      };
+      if (!silent) showToast(`${getViewLabel('guide')} ✓`);
+      return true;
+    }
+    // Si no hay guía abierta, volver a Frontal
+    viewName = 'front';
   }
+
+  // Calcular centro del dibujo/guía y mantener distancia cómoda
+  const targetPivot = guideManager.activeGuide?.surfaceMesh
+    ? new THREE.Box3().setFromObject(guideManager.activeGuide.surfaceMesh).getCenter(new THREE.Vector3())
+    : strokeManager.getDrawingCenter(new THREE.Vector3(0, 1.6, 0));
+
+  const curDist = THREE.MathUtils.clamp(camera.position.distanceTo(pivot), 4.5, 20.0);
+  const toPos = targetPivot.clone();
+
+  if (viewName === 'side') {
+    // Lateral perfecta (0° inclinación)
+    toPos.x += curDist;
+  } else if (viewName === 'top') {
+    // Desde arriba perfecta (pequeño offset en Z para evitar gimbal lock en lookAt)
+    toPos.y += curDist;
+    toPos.z += 0.015;
+  } else {
+    // Frontal perfecta (0° inclinación)
+    toPos.z += curDist;
+  }
+
   camAnim = {
     startMs: performance.now(),
     durMs: 240,
     fromPos: camera.position.clone(),
-    toPos: view.camPos,
+    toPos,
     fromPivot: pivot.clone(),
-    toPivot: view.pivot,
+    toPivot: targetPivot,
   };
-  showToast('Vista perpendicular a la Guía 3D ✓');
+  if (!silent) showToast(`${getViewLabel(viewName)} ✓`);
   return true;
 }
+
+function setSelectedView(viewName, { animate = true, silent = false } = {}) {
+  selectedView = viewName;
+  document.querySelectorAll('[data-view]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.view === selectedView);
+  });
+  if (animate) {
+    goToSelectedView(selectedView, { silent });
+  }
+}
+
+document.querySelectorAll('[data-view]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    setSelectedView(btn.dataset.view || 'front', { animate: true });
+  });
+});
 
 function applyOrbit(dx, dy) {
   camAnim = null;
@@ -746,7 +803,7 @@ const penInput = new SurfacePenInput(renderer.domElement, {
   },
   onOrbitDelta: (dx, dy) => applyOrbit(dx, dy),
   onPinchPan: (scaleDelta, dx, dy) => applyPinchPan(scaleDelta, dx, dy),
-  onDoubleTap: () => framePerpendicularToGuide(),
+  onDoubleTap: () => goToSelectedView(selectedView),
   onStrokeStart: (pt) => {
     brushPopover?.classList.add('hidden');
     presetsPopover?.classList.add('hidden');
@@ -907,7 +964,7 @@ window.addEventListener('keydown', (e) => {
     if (e.shiftKey) strokeManager.redo();
     else strokeManager.undo();
   } else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'f') {
-    framePerpendicularToGuide();
+    goToSelectedView(selectedView);
   }
 });
 

@@ -260,6 +260,39 @@ body.dark-canvas {
   gap: 4px;
 }
 
+/* Grupo central superior: selector de vistas (Frontal/Lateral/Arriba) + botón × Guía 3D */
+.tb-center-group {
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.view-pill {
+  gap: 2px;
+  padding: 3px;
+}
+.view-btn {
+  border: none;
+  background: transparent;
+  color: #c8c9ce;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 5px 9px;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.view-btn.hidden {
+  display: none;
+}
+.view-btn:hover {
+  background: rgba(255, 255, 255, 0.10);
+  color: #fff;
+}
+.view-btn.active {
+  background: rgba(242, 125, 38, 0.88);
+  color: #fff;
+}
+
 /* Botón × flotante de Guía 3D (fiel a Feather 3D: toque = cerrar, ←→ = opacidad, ↑ = guardar) */
 .guide-close-pill {
   pointer-events: auto;

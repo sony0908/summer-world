@@ -5,6 +5,7 @@ import { LiteModeManager } from './sketch3d/LiteModeManager.js';
 import { PenTestPanel } from './sketch3d/PenTestPanel.js';
 import { Guide3DManager } from './sketch3d/Guide3DManager.js';
 import { Stroke3DManager } from './sketch3d/Stroke3DManager.js';
+import { SelectionJoystick3D } from './sketch3d/SelectionJoystick3D.js';
 
 const DARK_MODE_KEY = 'sketch3d_dark_mode_v1';
 
@@ -312,10 +313,49 @@ document.getElementById('btn-sk-redo')?.addEventListener('click', () => {
   if (strokeManager.redo()) showToast('Rehacer');
 });
 
+const joystick3D = new SelectionJoystick3D(scene);
+const snapDotEl = document.getElementById('snap-dot');
+const railDepthTagEl = document.getElementById('rail-depth-tag');
+
+function hideSnapDot() {
+  snapDotEl?.classList.add('hidden');
+}
+
+function updateSnapIndicator(pt) {
+  const active = guideManager.getActiveGuide();
+  if (!active || !guideManager.visible || !active.visible || activeTool === 'move' || activeTool === 'guide' || activeTool === 'eraser') {
+    hideSnapDot();
+    return;
+  }
+  const hit = guideManager.projectScreenToGuide(pt.x, pt.y, window.innerWidth, window.innerHeight, camera, pivot);
+  if (!hit || !hit.hitGuide) {
+    hideSnapDot();
+    return;
+  }
+  const snap = guideManager.snapPointToActiveRails(hit.point, window.innerWidth, window.innerHeight, camera, 20);
+  if (snap && snapDotEl) {
+    snapDotEl.style.left = `${snap.screenX}px`;
+    snapDotEl.style.top = `${snap.screenY}px`;
+    snapDotEl.classList.remove('hidden');
+  } else {
+    hideSnapDot();
+  }
+}
+
+document.getElementById('btn-sk-new-face')?.addEventListener('click', () => {
+  joystick3D.detach();
+  guideManager.deactivateGuide();
+  hideSnapDot();
+  setActiveTool('ink');
+  showToast('Nueva cara lista: rota y dibuja para extruir nuevos rieles');
+});
+
 document.getElementById('btn-sk-clear')?.addEventListener('click', () => {
-  if (strokeManager.strokes.length === 0) return;
+  joystick3D.detach();
   strokeManager.clearAll();
-  showToast('Lienzo limpio');
+  guideManager.clearAllGuides();
+  hideSnapDot();
+  showToast('Lienzo vacío: tu primer trazo creará Guía + Rieles');
 });
 
 document.getElementById('btn-sk-reset-cam')?.addEventListener('click', () => {
@@ -349,7 +389,7 @@ try {
 } catch { /* ignore */ }
 
 // =========================================================================
-// 6. ENTRADA SURFACE PEN + GESTOS TÁCTILES
+// 6. ENTRADA SURFACE PEN + GESTOS TÁCTILES + RIELES + JOYSTICK 3D
 // =========================================================================
 const _orbitOffset = new THREE.Vector3();
 const _orbitSpherical = new THREE.Spherical();
@@ -382,6 +422,8 @@ function applyPinchPan(scaleDelta, dx, dy) {
 }
 
 let isErasingDrag = false;
+let draggingRailArrow = null; // { guide, railStart }
+let draggingJoystick = false;
 
 const penInput = new SurfacePenInput(renderer.domElement, {
   onTelemetry: (t) => {
@@ -390,32 +432,101 @@ const penInput = new SurfacePenInput(renderer.domElement, {
   onOrbitDelta: (dx, dy) => applyOrbit(dx, dy),
   onPinchPan: (scaleDelta, dx, dy) => applyPinchPan(scaleDelta, dx, dy),
   onStrokeStart: (pt) => {
-    // Cerrar popover de pincel al empezar a dibujar
     brushPopover?.classList.add('hidden');
+
+    // 1) Prioridad: arrastrar punta de flecha de un riel para ajustar profundidad
+    const railHit = guideManager.pickActiveRailArrow(pt.x, pt.y, window.innerWidth, window.innerHeight, camera);
+    if (railHit) {
+      draggingRailArrow = railHit;
+      if (railDepthTagEl) {
+        railDepthTagEl.textContent = `${railHit.guide.depth.toFixed(1)} m`;
+        railDepthTagEl.style.left = `${pt.x}px`;
+        railDepthTagEl.style.top = `${pt.y}px`;
+        railDepthTagEl.classList.remove('hidden');
+      }
+      return;
+    }
+
+    // 2) Modo Joystick 3D (mover trazos ya dibujados, separado de los rieles)
+    if (activeTool === 'move') {
+      if (joystick3D.tryBeginDrag(pt.x, pt.y, window.innerWidth, window.innerHeight, camera)) {
+        draggingJoystick = true;
+        return;
+      }
+      const picked = strokeManager.pickStrokeAtScreen(pt.x, pt.y, window.innerWidth, window.innerHeight, camera);
+      if (picked) {
+        joystick3D.attach(picked.mesh);
+        showToast('Trazo seleccionado: arrastra un eje X/Y/Z');
+      } else {
+        joystick3D.detach();
+      }
+      return;
+    }
+
+    // 3) Goma (extremo goma del Surface Pen o herramienta Goma)
     if (pt.isEraser || activeTool === 'eraser') {
       isErasingDrag = true;
       strokeManager.eraseAtScreen(pt.x, pt.y, window.innerWidth, window.innerHeight, camera);
       return;
     }
+
+    // 4) Dibujo normal (Lápiz / Color / Guía manual)
+    joystick3D.detach();
     isErasingDrag = false;
     strokeManager.beginStroke(pt, activeTool);
+    updateSnapIndicator(pt);
   },
   onStrokePoint: (pt) => {
+    if (draggingRailArrow) {
+      const nextDepth = guideManager.computeDepthFromDrag(
+        pt.x, pt.y, window.innerWidth, window.innerHeight, camera,
+        draggingRailArrow.railStart, draggingRailArrow.guide.extrudeDir
+      );
+      if (nextDepth != null) {
+        guideManager.setActiveGuideDepth(nextDepth);
+        if (railDepthTagEl) {
+          railDepthTagEl.textContent = `${nextDepth.toFixed(1)} m`;
+          railDepthTagEl.style.left = `${pt.x}px`;
+          railDepthTagEl.style.top = `${pt.y}px`;
+        }
+      }
+      return;
+    }
+    if (draggingJoystick) {
+      joystick3D.updateDrag(pt.x, pt.y, window.innerWidth, window.innerHeight, camera);
+      return;
+    }
     if (isErasingDrag || pt.isEraser || activeTool === 'eraser') {
       strokeManager.eraseAtScreen(pt.x, pt.y, window.innerWidth, window.innerHeight, camera);
       return;
     }
     strokeManager.appendPoint(pt);
+    updateSnapIndicator(pt);
   },
   onStrokeEnd: () => {
+    hideSnapDot();
+    if (draggingRailArrow) {
+      draggingRailArrow = null;
+      railDepthTagEl?.classList.add('hidden');
+      return;
+    }
+    if (draggingJoystick) {
+      draggingJoystick = false;
+      joystick3D.endDrag();
+      return;
+    }
     if (isErasingDrag) {
       isErasingDrag = false;
       return;
     }
     const res = strokeManager.endStroke(window.innerWidth, window.innerHeight, camera, pivot);
     if (res?.kind === 'guide') {
-      showToast('Guía 3D creada ✨ Ahora dibuja encima');
+      showToast('Guía + Rieles creados ✨ Rota y dibuja encima');
       setActiveTool('ink');
+    } else if (res?.autoGuide) {
+      showToast('Guía + Rieles automáticos ✨ Rota para dibujar otra cara');
+    } else if (res?.snappedCount > 0) {
+      showToast('Esquina imantada al riel ✓');
     }
   },
   onUndo: () => {

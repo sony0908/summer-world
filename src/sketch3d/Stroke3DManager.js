@@ -116,6 +116,8 @@ export class Stroke3DManager {
 
   /**
    * Al soltar el lápiz: convierte el trazo 2D a guía 3D extruida o cinta 3D real.
+   * Si NO hay guía activa al dibujar un trazo de lápiz, crea el trazo Y extruye
+   * automáticamente su Guía 3D + rieles punteados sin obligar a abrir ningún menú.
    */
   endStroke(viewW, viewH, camera, pivot) {
     if (!this._isDrawing) return null;
@@ -125,9 +127,9 @@ export class Stroke3DManager {
     const count = this._bufCount;
     if (count < 2) return null;
 
-    // 1) Si era un trazo de Guía 3D: proyectar sobre plano limpio frente a cámara (o piso si vista cenital)
+    // 1) Modo manual de Guía 3D
     if (this._activeMode === 'guide') {
-      const { plane, extrudeDir, mode } = this.guideManager.getGuideDrawPlaneAndExtrudeDir(camera, pivot);
+      const { plane, extrudeDir } = this.guideManager.getGuideDrawPlaneAndExtrudeDir(camera, pivot);
       const pts3D = [];
       for (let i = 0; i < count; i++) {
         const pt3 = this.guideManager.projectScreenToPlane(
@@ -138,27 +140,42 @@ export class Stroke3DManager {
       if (pts3D.length >= 2) {
         return {
           kind: 'guide',
-          guide: this.guideManager.createExtrudedGuideFromPoints(pts3D, { extrudeDir, mode }),
+          guide: this.guideManager.createExtrudedGuideFromPoints(pts3D, { extrudeDir }),
         };
       }
       return null;
     }
 
-    // 2) Trazo de Tinta o Acuarela/Color proyectado sobre la Guía 3D activa
+    // 2) Trazo de Lápiz o Color proyectado sobre la Guía 3D activa (o plano de vista si no hay guía)
+    const activeGuide = this.guideManager.getActiveGuide();
+    const hadActiveGuide = Boolean(activeGuide && this.guideManager.visible && activeGuide.visible);
     const pts3D = [];
     const normals3D = [];
     const pressures = [];
     const tilts = [];
+    const guideUVs = [];
+    let snappedCount = 0;
+
     for (let i = 0; i < count; i++) {
       const hit = this.guideManager.projectScreenToGuide(
         this._bufX[i], this._bufY[i], viewW, viewH, camera, pivot
       );
       if (hit) {
-        if (pts3D.length === 0 || hit.point.distanceToSquared(pts3D[pts3D.length - 1]) > 0.0004) {
-          pts3D.push(hit.point);
+        let p = hit.point;
+        // Snap magnético en inicio y fin del trazo hacia rieles/esquinas para cerrar paredes limpias
+        if (hadActiveGuide && (i === 0 || i === count - 1)) {
+          const snapped = this.guideManager.snapPointToActiveRails(p, viewW, viewH, camera, 20);
+          if (snapped) {
+            p = snapped.point;
+            snappedCount++;
+          }
+        }
+        if (pts3D.length === 0 || p.distanceToSquared(pts3D[pts3D.length - 1]) > 0.0004) {
+          pts3D.push(p);
           normals3D.push(hit.normal);
           pressures.push(this._bufP[i]);
           tilts.push(this._bufT[i]);
+          guideUVs.push(hit.uv);
         }
       }
     }
@@ -168,13 +185,32 @@ export class Stroke3DManager {
     const effWidth = isPaint ? Math.max(0.11, this.baseWidth * 3.4) : this.baseWidth;
     const effOpacity = isPaint ? Math.min(0.88, this.opacity) : this.opacity;
     const entry = this._createRibbonEntry(
-      pts3D, normals3D, pressures, tilts, this.color, effWidth, effOpacity, isPaint, this.mirrorX
+      pts3D,
+      normals3D,
+      pressures,
+      tilts,
+      guideUVs,
+      hadActiveGuide ? activeGuide.id : null,
+      this.color,
+      effWidth,
+      effOpacity,
+      isPaint,
+      this.mirrorX
     );
     this.strokes.push(entry);
     this.undoStack.push({ type: 'add', entry });
     this.redoStack.length = 0;
     this._onChange(this.strokes.length);
-    return { kind: 'stroke', entry };
+
+    // Regla core de Feather 3D: si no había guía activa, extruir guía + rieles automáticamente
+    let autoGuide = null;
+    if (!hadActiveGuide && !isPaint) {
+      const { extrudeDir } = this.guideManager.getGuideDrawPlaneAndExtrudeDir(camera, pivot);
+      autoGuide = this.guideManager.createExtrudedGuideFromPoints(pts3D, { extrudeDir });
+      if (autoGuide) entry.guideId = autoGuide.id;
+    }
+
+    return { kind: 'stroke', entry, autoGuide, snappedCount };
   }
 
   _buildRibbonMesh(points, normals, pressures, tilts, color, baseWidth, opacity, isPaint) {
@@ -204,7 +240,6 @@ export class Stroke3DManager {
       }
       side.normalize();
 
-      // Tinta: ancho por presión con extremos afinados; Acuarela: ancho por inclinación + extremos suaves
       const endTaper = Math.sin(Math.min(1, t * 6) * Math.PI * 0.5) * Math.sin(Math.min(1, (1 - t) * 6) * Math.PI * 0.5);
       const halfW = isPaint
         ? baseWidth * (0.65 + tilt * 1.15) * Math.max(0.35, endTaper)
@@ -246,7 +281,7 @@ export class Stroke3DManager {
     return mesh;
   }
 
-  _createRibbonEntry(points, normals, pressures, tilts, color, baseWidth, opacity, isPaint, mirrorX) {
+  _createRibbonEntry(points, normals, pressures, tilts, guideUVs, guideId, color, baseWidth, opacity, isPaint, mirrorX) {
     const mesh = this._buildRibbonMesh(points, normals, pressures, tilts, color, baseWidth, opacity, isPaint);
     this.group.add(mesh);
 
@@ -263,6 +298,8 @@ export class Stroke3DManager {
       mesh,
       mirrorMesh,
       points,
+      guideUVs,
+      guideId,
       pressures,
       color,
       baseWidth,
@@ -270,6 +307,23 @@ export class Stroke3DManager {
       isPaint,
       mirrorX,
     };
+  }
+
+  /**
+   * Selecciona el trazo 3D bajo el puntero (para moverlo con SelectionJoystick3D).
+   */
+  pickStrokeAtScreen(x, y, viewW, viewH, camera) {
+    if (this.strokes.length === 0) return null;
+    const ndc = new THREE.Vector2((x / Math.max(1, viewW)) * 2 - 1, -(y / Math.max(1, viewH)) * 2 + 1);
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(ndc, camera);
+    const targets = [];
+    for (const s of this.strokes) {
+      if (s.mesh.visible) targets.push(s.mesh);
+    }
+    const hits = raycaster.intersectObjects(targets, false);
+    if (hits.length === 0) return null;
+    return this.strokes.find((s) => s.mesh === hits[0].object) || null;
   }
 
   /**

@@ -78,12 +78,18 @@
     </div>
   </div>
 
-  <!-- Cápsula inferior central de 3 modos (igual a Feather 3D) -->
+  <!-- Cápsula inferior central (Lápiz / Color / Mover / Nueva cara / Guía) -->
   <div id="sketch-mode-pill" aria-label="Modo de dibujo">
-    <button type="button" class="mode-ic active" data-tool="ink" title="Lápiz / Tinta 3D">✒ <span>Lápiz</span></button>
+    <button type="button" class="mode-ic active" data-tool="ink" title="Lápiz 3D (1er trazo crea Guía + Rieles automáticamente)">✒ <span>Lápiz</span></button>
     <button type="button" class="mode-ic" data-tool="paint" title="Color plano / Acuarela 3D">🎨 <span>Color</span></button>
-    <button type="button" class="mode-ic" data-tool="guide" title="Crear Guía 3D (extruye tu curva o elige primitiva)">📐 <span>Guía</span></button>
+    <button type="button" class="mode-ic" data-tool="move" title="Joystick 3D: mover un trazo ya dibujado (separado de los rieles)">✥ <span>Mover</span></button>
+    <button type="button" id="btn-sk-new-face" class="mode-ic accent" title="Desactivar guía actual para crear nueva cara/guía con tu próximo trazo">✦ <span>Nueva cara</span></button>
+    <button type="button" class="mode-ic" data-tool="guide" title="Guías primitivas / manuales">📐 <span>Guía</span></button>
   </div>
+
+  <!-- Indicadores en pantalla: punto de snap a rieles + profundidad numérica al arrastrar flecha -->
+  <div id="snap-dot" class="snap-dot hidden" aria-hidden="true"></div>
+  <div id="rail-depth-tag" class="rail-depth-tag hidden" aria-hidden="true">3.8 m</div>
 
   <!-- Sub-barra contextual de Guías 3D (solo cuando estás en modo Guía) -->
   <div id="guide-subbar" class="hidden" aria-label="Opciones de Guía 3D">

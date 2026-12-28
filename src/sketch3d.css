@@ -315,38 +315,143 @@ body.dark-canvas {
   touch-action: none;
 }
 
-/* Píldora inferior de Paso 1 (cuando aún no hay Guía 3D abierta) */
-.guide-hint-pill {
+/* Cápsula inferior unificada (Paso 1: Crear Guía | Paso 2: Herramientas sobre Guía) */
+.bottom-capsule {
   position: fixed;
-  bottom: 16px;
+  bottom: 14px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 20;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 14px;
-  border-radius: 999px;
-  background: rgba(34, 36, 40, 0.88);
+  gap: 4px;
+  padding: 4px;
+  border-radius: 14px;
+  background: rgba(34, 36, 40, 0.90);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
+  backdrop-filter: blur(10px);
+}
+.bottom-capsule.hidden {
+  display: none;
+}
+
+/* Sub-barra contextual encima de la cápsula inferior (Loft / Primitivas) */
+.sub-context-bar {
+  position: fixed;
+  bottom: 62px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 22;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 14px;
+  background: rgba(30, 32, 36, 0.92);
   border: 1px solid rgba(255, 255, 255, 0.12);
   color: #ecebe7;
-  font-size: 12px;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.20);
+  font-size: 11.5px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
   backdrop-filter: blur(10px);
-  pointer-events: none;
+  max-width: calc(100vw - 24px);
 }
-.guide-hint-pill.hidden {
+.sub-context-bar.hidden {
   display: none;
 }
-.guide-hint-pill .gh-dot {
-  width: 9px;
-  height: 9px;
+.inline-slider {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: #cfd1d6;
+}
+.inline-slider input[type="range"] {
+  width: 78px;
+  accent-color: #f27d26;
+}
+
+/* Popover de Presets y filas segmentadas dentro del popover de Pincel */
+#presets-popover {
+  left: 66px;
+  top: 74px;
+  width: 196px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.presets-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.preset-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 7px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #f0efe9;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.preset-item:hover {
+  background: rgba(255, 255, 255, 0.13);
+}
+.preset-swatch {
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
-  background: #f27d26;
-  box-shadow: 0 0 0 3px rgba(242, 125, 38, 0.25);
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  flex-shrink: 0;
 }
-#sketch-mode-pill.hidden {
-  display: none;
+.pop-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #d9dbe0;
+  margin-bottom: 4px;
+}
+.seg-row {
+  display: flex;
+  gap: 4px;
+  margin-top: 6px;
+}
+.seg-btn {
+  flex: 1;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: #c8c9ce;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 5px 6px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.seg-btn.active {
+  background: rgba(242, 125, 38, 0.24);
+  border-color: rgba(242, 125, 38, 0.65);
+  color: #fff;
+}
+.mini-btn.accent,
+.prim-btn.active {
+  background: #f27d26;
+  color: #fff;
+  border-color: #f27d26;
+}
+.mini-num {
+  font-size: 10.5px;
+  color: #c6c8ce;
+  min-width: 30px;
+  text-align: right;
 }
 
 /* Popovers oscuros flotantes */
@@ -592,7 +697,7 @@ body.dark-canvas {
 
 #sk-toast {
   position: fixed;
-  bottom: 66px;
+  bottom: 112px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 35;

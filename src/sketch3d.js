@@ -7,9 +7,10 @@ import { Guide3DManager } from './sketch3d/Guide3DManager.js';
 import { Stroke3DManager } from './sketch3d/Stroke3DManager.js';
 
 const DARK_MODE_KEY = 'sketch3d_dark_mode_v1';
+const PRESETS_KEY = 'feather_web_brush_presets_v1';
 
 // =========================================================================
-// 1. LIENZO 3D FIEL A FEATHER 3D (PASO 1: GUÍA 3D -> PASO 2: DIBUJAR EN GUÍA)
+// 1. LIENZO 3D FIEL A FEATHER 3D (BLOQUE 1 + BLOQUE 2)
 // =========================================================================
 const stageEl = document.getElementById('sketch-stage');
 const overlay2D = document.getElementById('sketch-overlay-2d');
@@ -19,6 +20,8 @@ const fpsPillEl = document.getElementById('sk-fps-pill');
 const btnLiteEl = document.getElementById('btn-sk-lite');
 const btnDarkEl = document.getElementById('btn-sk-dark');
 const brushPopover = document.getElementById('brush-popover');
+const presetsPopover = document.getElementById('presets-popover');
+const presetsListEl = document.getElementById('presets-list');
 const penTestPopover = document.getElementById('pen-test-popover');
 const btnPenTest = document.getElementById('btn-sk-pen-test');
 const remoteJoystickEl = document.getElementById('remote-joystick');
@@ -27,8 +30,14 @@ const rjKnobEl = document.getElementById('rj-knob');
 
 const btnGuideClose = document.getElementById('btn-guide-close');
 const guideCloseLabel = document.getElementById('guide-close-label');
-const guideHintPill = document.getElementById('guide-hint-pill');
+const guideCreateBar = document.getElementById('guide-create-bar');
+const loftSubbar = document.getElementById('loft-subbar');
+const loftCountLbl = document.getElementById('loft-count-lbl');
+const slLoftTension = document.getElementById('sl-loft-tension');
+const primSubbar = document.getElementById('prim-subbar');
+const slPrimSize = document.getElementById('sl-prim-size');
 const modePillEl = document.getElementById('sketch-mode-pill');
+const btnToolEraser = document.getElementById('btn-tool-eraser');
 
 if (versionEl) {
   const tag = typeof __STUDIO_BUILD__ !== 'undefined' ? __STUDIO_BUILD__ : 'dev';
@@ -41,7 +50,7 @@ function showToast(msg) {
   toastEl.textContent = msg;
   toastEl.classList.add('show');
   if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1800);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1900);
 }
 
 const renderer = new THREE.WebGLRenderer({
@@ -61,11 +70,15 @@ const pivot = new THREE.Vector3(0, 1.6, 0);
 camera.position.set(0, 2.4, 9.5);
 camera.lookAt(pivot);
 
-const hemiLight = new THREE.HemisphereLight(0xfff9ee, 0xd8cbb8, 1.15);
+// Iluminación limpia para que el material "Sombreado (Shaded)" luzca con volumen 3D
+const hemiLight = new THREE.HemisphereLight(0xfffaf2, 0xcabca8, 1.05);
 scene.add(hemiLight);
-const dirLight = new THREE.DirectionalLight(0xfff4df, 0.75);
-dirLight.position.set(6, 10, 8);
+const dirLight = new THREE.DirectionalLight(0xfff5e4, 1.1);
+dirLight.position.set(6, 11, 8);
 scene.add(dirLight);
+const rimLight = new THREE.DirectionalLight(0xd9ecff, 0.45);
+rimLight.position.set(-7, 5, -6);
+scene.add(rimLight);
 
 let floorGrid = null;
 function rebuildFloorGrid(isDark) {
@@ -104,20 +117,88 @@ btnLiteEl?.addEventListener('click', () => {
 });
 
 // =========================================================================
-// 3. GUÍA 3D FIEL A FEATHER + TRAZOS + MODO OSCURO
+// 3. GUÍA 3D + TRAZOS + ESTADOS DE PASO 1 (DRAW / LOFT / PRIMITIVE) Y PASO 2
 // =========================================================================
 const guideManager = new Guide3DManager(scene);
 const strokeManager = new Stroke3DManager(scene, overlay2D, guideManager);
 strokeManager.resizeOverlay(window.innerWidth, window.innerHeight);
 strokeManager.onHoldClean((msg) => showToast(msg));
 
+let guideCreateMode = 'draw'; // 'draw' | 'loft' | 'primitive'
+let loftSelectedIds = [];
+let selectedPrimitive = 'sphere';
+
+let activeTool = 'draw'; // 'draw' | 'eraser' | 'select' | 'bend'
+let eraserMode = 'erase'; // 'erase' (parcial) | 'vacuum' (aspiradora completa)
+let eyedropperActive = false;
+let selectedGroupId = null;
+
+function setSelectedGroup(groupId) {
+  selectedGroupId = groupId;
+  remoteJoystickEl?.classList.toggle('hidden', selectedGroupId === null);
+}
+
+function clearLoftSelection() {
+  loftSelectedIds = [];
+  strokeManager.setLoftHighlightIds(new Set());
+  guideManager.clearPreview();
+  if (loftCountLbl) loftCountLbl.textContent = 'Loft · Toca 2+ trazos (0)';
+}
+
+function updateLoftPreview() {
+  const idSet = new Set(loftSelectedIds);
+  strokeManager.setLoftHighlightIds(idSet);
+  if (loftCountLbl) loftCountLbl.textContent = `Loft · Toca 2+ trazos (${loftSelectedIds.length})`;
+  if (loftSelectedIds.length >= 2) {
+    const curves = loftSelectedIds
+      .map((id) => strokeManager.strokes.find((s) => s.id === id))
+      .filter(Boolean)
+      .map((s) => strokeManager.getStrokeWorldPoints(s));
+    const tension = Number(slLoftTension?.value ?? 0.5);
+    guideManager.buildLoftPreview(curves, tension, true);
+  } else {
+    guideManager.clearPreview();
+  }
+}
+
+function updatePrimitivePreview() {
+  const center = strokeManager.getDrawingCenter(pivot);
+  const size = Number(slPrimSize?.value ?? 1.6);
+  guideManager.buildPrimitiveGuide(selectedPrimitive, center, size, true);
+}
+
+function setGuideCreateMode(mode) {
+  guideCreateMode = mode;
+  document.querySelectorAll('[data-guide-mode]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.guideMode === guideCreateMode);
+  });
+  loftSubbar?.classList.toggle('hidden', guideManager.hasGuide || guideCreateMode !== 'loft');
+  primSubbar?.classList.toggle('hidden', guideManager.hasGuide || guideCreateMode !== 'primitive');
+
+  if (guideCreateMode !== 'loft') clearLoftSelection();
+  if (guideCreateMode !== 'primitive') guideManager.clearPreview();
+
+  if (guideCreateMode === 'loft') {
+    if (strokeManager.strokes.length < 2) {
+      showToast('Dibuja al menos 2 curvas primero para unirlas con Loft');
+    } else {
+      showToast('Toca 2 o más trazos en orden y pulsa Listo');
+    }
+  } else if (guideCreateMode === 'primitive') {
+    updatePrimitivePreview();
+  }
+}
+
 function syncGuideUI() {
   const hasGuide = guideManager.hasGuide;
   btnGuideClose?.classList.toggle('hidden', !hasGuide);
-  guideHintPill?.classList.toggle('hidden', hasGuide);
+  guideCreateBar?.classList.toggle('hidden', hasGuide);
   modePillEl?.classList.toggle('hidden', !hasGuide);
+  loftSubbar?.classList.toggle('hidden', hasGuide || guideCreateMode !== 'loft');
+  primSubbar?.classList.toggle('hidden', hasGuide || guideCreateMode !== 'primitive');
+
   if (!hasGuide && activeTool === 'bend') {
-    setActiveTool('ink');
+    setActiveTool('draw');
   }
   if (guideCloseLabel) {
     guideCloseLabel.textContent = 'Guía 3D';
@@ -125,6 +206,61 @@ function syncGuideUI() {
 }
 strokeManager.onGuideStateChange(() => syncGuideUI());
 
+document.querySelectorAll('[data-guide-mode]').forEach((btn) => {
+  btn.addEventListener('click', () => setGuideCreateMode(btn.dataset.guideMode));
+});
+
+slLoftTension?.addEventListener('input', () => {
+  if (guideCreateMode === 'loft') updateLoftPreview();
+});
+document.getElementById('btn-loft-done')?.addEventListener('click', () => {
+  if (loftSelectedIds.length < 2 || !guideManager.previewGuide) {
+    showToast('Selecciona al menos 2 curvas para crear el Loft');
+    return;
+  }
+  strokeManager.setLoftHighlightIds(new Set());
+  loftSelectedIds = [];
+  const g = guideManager.confirmPreviewAsActive();
+  if (g) {
+    strokeManager.recordGuideCreate(g);
+    guideCreateMode = 'draw';
+    showToast('Guía Loft lista · Dibuja encima');
+  }
+  syncGuideUI();
+});
+document.getElementById('btn-loft-cancel')?.addEventListener('click', () => {
+  clearLoftSelection();
+  setGuideCreateMode('draw');
+});
+
+document.querySelectorAll('.prim-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    selectedPrimitive = btn.dataset.prim || 'sphere';
+    document.querySelectorAll('.prim-btn').forEach((b) => b.classList.toggle('active', b === btn));
+    updatePrimitivePreview();
+  });
+});
+slPrimSize?.addEventListener('input', () => {
+  if (guideCreateMode === 'primitive') updatePrimitivePreview();
+});
+document.getElementById('btn-prim-done')?.addEventListener('click', () => {
+  if (!guideManager.previewGuide) updatePrimitivePreview();
+  const g = guideManager.confirmPreviewAsActive();
+  if (g) {
+    strokeManager.recordGuideCreate(g);
+    guideCreateMode = 'draw';
+    showToast('Guía Primitiva lista · Dibuja sobre ella');
+  }
+  syncGuideUI();
+});
+document.getElementById('btn-prim-cancel')?.addEventListener('click', () => {
+  guideManager.clearPreview();
+  setGuideCreateMode('draw');
+});
+
+// =========================================================================
+// 4. MODO OSCURO + HERRAMIENTAS DE PASO 2 (DIBUJAR / ERASE-VACUUM / SELECT / BEND)
+// =========================================================================
 let isDarkMode = false;
 function setDarkMode(dark, { silent = false } = {}) {
   isDarkMode = Boolean(dark);
@@ -142,26 +278,28 @@ function setDarkMode(dark, { silent = false } = {}) {
 }
 btnDarkEl?.addEventListener('click', () => setDarkMode(!isDarkMode));
 
-// Herramienta activa: 'ink' | 'paint' | 'eraser' | 'select' | 'bend'
-let activeTool = 'ink';
-let selectedGroupId = null;
-
-function setSelectedGroup(groupId) {
-  selectedGroupId = groupId;
-  remoteJoystickEl?.classList.toggle('hidden', selectedGroupId === null);
-}
-
 function setActiveTool(tool) {
+  // En Feather: volver a tocar el Borrador alterna entre Erase (parcial) y Vacuum (aspiradora)
+  if (tool === 'eraser' && activeTool === 'eraser') {
+    eraserMode = eraserMode === 'erase' ? 'vacuum' : 'erase';
+    if (btnToolEraser) btnToolEraser.textContent = eraserMode === 'vacuum' ? '🌀' : '🧹';
+    showToast(eraserMode === 'vacuum' ? 'Vacuum ON 🌀 (borra trazos enteros)' : 'Borrador parcial 🧹');
+    return;
+  }
+
   activeTool = tool;
+  eyedropperActive = false;
   document.querySelectorAll('[data-tool]').forEach((b) => {
     b.classList.toggle('active', b.dataset.tool === activeTool);
   });
 
-  if (activeTool !== 'select') {
-    setSelectedGroup(null);
-  }
+  if (activeTool !== 'select') setSelectedGroup(null);
   if (activeTool === 'bend' && guideManager.hasGuide) {
-    showToast('Arrastra arriba/abajo para doblar la Guía 3D');
+    if (guideManager.activeGuide?.kind !== 'extrude') {
+      showToast('Doblar solo aplica a Guías 3D extruidas');
+    } else {
+      showToast('Arrastra arriba/abajo para doblar la Guía 3D');
+    }
   }
 }
 
@@ -170,13 +308,13 @@ document.querySelectorAll('[data-tool]').forEach((btn) => {
 });
 
 // =========================================================================
-// 4. BOTÓN × DE GUÍA 3D (TOQUE = CERRAR · ←→ = OPACIDAD · ↑ = GUARDAR)
+// 5. BOTÓN × DE GUÍA 3D (TOQUE = CERRAR · ←→ = OPACIDAD · ↑ = GUARDAR)
 // =========================================================================
 let gcDown = false;
 let gcStartX = 0;
 let gcStartY = 0;
 let gcStartOpacity = 0.22;
-let gcMode = 'tap'; // 'tap' | 'opacity' | 'save'
+let gcMode = 'tap';
 
 btnGuideClose?.addEventListener('pointerdown', (e) => {
   e.preventDefault();
@@ -216,7 +354,8 @@ const endGuideCloseGesture = () => {
     const closed = guideManager.closeGuide();
     if (closed) {
       strokeManager.recordGuideClose(closed);
-      showToast('Guía cerrada · Traza la siguiente Guía 3D');
+      setGuideCreateMode('draw');
+      showToast('Guía cerrada · Crea la siguiente Guía 3D');
     }
   } else if (gcMode === 'save') {
     const saved = guideManager.saveCurrentGuide();
@@ -232,7 +371,7 @@ btnGuideClose?.addEventListener('pointerup', endGuideCloseGesture);
 btnGuideClose?.addEventListener('pointercancel', endGuideCloseGesture);
 
 // =========================================================================
-// 5. BARRA IZQUIERDA DE PINCEL (COLOR + SLIDERS VERTICALES DIRECTOS)
+// 6. BARRA IZQUIERDA: COLOR, PINCELES, MATERIAL, ESTABILIZADOR, CUENTAGOTAS Y PRESETS
 // =========================================================================
 const btnColorDot = document.getElementById('btn-sk-color');
 const inpColor = document.getElementById('inp-sk-color');
@@ -240,6 +379,8 @@ const slWidth = document.getElementById('sl-sk-width');
 const valWidth = document.getElementById('val-sk-width');
 const slOpacity = document.getElementById('sl-sk-opacity');
 const valOpacity = document.getElementById('val-sk-opacity');
+const slStab = document.getElementById('sl-sk-stab');
+const valStab = document.getElementById('val-sk-stab');
 
 function setBrushColor(hex) {
   strokeManager.color = hex;
@@ -250,17 +391,60 @@ function setBrushColor(hex) {
   });
 }
 
+function setBrushType(brush) {
+  strokeManager.brushType = brush;
+  document.querySelectorAll('#brush-type-row [data-brush]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.brush === brush);
+  });
+  const drawBtn = document.querySelector('[data-tool="draw"]');
+  if (drawBtn) {
+    drawBtn.textContent = brush === 'flat' ? '🎨' : brush === 'tube' ? '◉' : '✒';
+  }
+}
+
+function setMaterialMode(mat) {
+  strokeManager.materialMode = mat;
+  document.querySelectorAll('#mat-mode-row [data-mat]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.mat === mat);
+  });
+}
+
 btnColorDot?.addEventListener('click', () => {
+  presetsPopover?.classList.add('hidden');
   brushPopover?.classList.toggle('hidden');
+});
+
+document.getElementById('btn-presets-toggle')?.addEventListener('click', () => {
+  brushPopover?.classList.add('hidden');
+  presetsPopover?.classList.toggle('hidden');
+});
+
+document.getElementById('btn-eyedropper')?.addEventListener('click', () => {
+  eyedropperActive = true;
+  brushPopover?.classList.add('hidden');
+  showToast('Cuentagotas activo 💧 · Toca un trazo para copiar su color');
 });
 
 document.querySelectorAll('#sk-swatches .swatch').forEach((btn) => {
   btn.addEventListener('click', () => {
     setBrushColor(btn.dataset.color);
-    brushPopover?.classList.add('hidden');
   });
 });
 inpColor?.addEventListener('input', (e) => setBrushColor(e.target.value));
+
+document.querySelectorAll('#brush-type-row [data-brush]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    setBrushType(btn.dataset.brush);
+    if (guideManager.hasGuide) setActiveTool('draw');
+  });
+});
+
+document.querySelectorAll('#mat-mode-row [data-mat]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    setMaterialMode(btn.dataset.mat);
+    showToast(btn.dataset.mat === 'shaded' ? 'Material Sombreado ☀' : 'Material Plano ◻');
+  });
+});
 
 slWidth?.addEventListener('input', (e) => {
   const v = Number(e.target.value) || 0.032;
@@ -272,6 +456,82 @@ slOpacity?.addEventListener('input', (e) => {
   const v = Number(e.target.value) || 1;
   strokeManager.opacity = v;
   if (valOpacity) valOpacity.textContent = `${Math.round(v * 100)}%`;
+});
+
+slStab?.addEventListener('input', (e) => {
+  const v = Number(e.target.value) || 0;
+  strokeManager.stabilizer = v;
+  if (valStab) valStab.textContent = `${Math.round(v * 100)}%`;
+});
+
+// Presets de pincel guardables (fiel a Feather 3D)
+const DEFAULT_PRESETS = [
+  { name: 'Tinta grafito', brush: 'ink', mat: 'unlit', color: '#2b241d', width: 0.028, opacity: 1.0 },
+  { name: 'Acuarela tejado', brush: 'flat', mat: 'shaded', color: '#5d8ea8', width: 0.055, opacity: 0.85 },
+  { name: 'Tubo 3D madera', brush: 'tube', mat: 'shaded', color: '#c9965b', width: 0.045, opacity: 1.0 },
+];
+
+let brushPresets = [...DEFAULT_PRESETS];
+try {
+  const saved = JSON.parse(localStorage.getItem(PRESETS_KEY) || 'null');
+  if (Array.isArray(saved) && saved.length > 0) brushPresets = saved;
+} catch { /* ignore */ }
+
+function savePresetsStorage() {
+  try { localStorage.setItem(PRESETS_KEY, JSON.stringify(brushPresets)); } catch { /* ignore */ }
+}
+
+function renderPresets() {
+  if (!presetsListEl) return;
+  presetsListEl.innerHTML = '';
+  brushPresets.forEach((p, idx) => {
+    const row = document.createElement('div');
+    row.className = 'preset-item';
+    const icon = p.brush === 'flat' ? '🎨' : p.brush === 'tube' ? '◉' : '✒';
+    row.innerHTML = `
+      <span style="display:inline-flex;align-items:center;gap:6px;">
+        <span class="preset-swatch" style="background:${p.color}"></span>
+        <span>${icon} ${p.name}</span>
+      </span>
+      <button type="button" class="mini-btn" data-del="${idx}" title="Borrar preset">×</button>
+    `;
+    row.addEventListener('click', (e) => {
+      if (e.target.closest('[data-del]')) {
+        brushPresets.splice(idx, 1);
+        savePresetsStorage();
+        renderPresets();
+        return;
+      }
+      setBrushColor(p.color);
+      setBrushType(p.brush);
+      setMaterialMode(p.mat || 'shaded');
+      strokeManager.baseWidth = p.width;
+      strokeManager.opacity = p.opacity;
+      if (slWidth) slWidth.value = String(p.width);
+      if (valWidth) valWidth.textContent = String(Math.round(p.width * 1000));
+      if (slOpacity) slOpacity.value = String(p.opacity);
+      if (valOpacity) valOpacity.textContent = `${Math.round(p.opacity * 100)}%`;
+      presetsPopover?.classList.add('hidden');
+      showToast(`Preset: ${p.name}`);
+    });
+    presetsListEl.appendChild(row);
+  });
+}
+renderPresets();
+
+document.getElementById('btn-preset-add')?.addEventListener('click', () => {
+  const label = strokeManager.brushType === 'flat' ? 'Acuarela' : strokeManager.brushType === 'tube' ? 'Tubo 3D' : 'Tinta';
+  brushPresets.unshift({
+    name: `${label} ${Math.round(strokeManager.baseWidth * 1000)}`,
+    brush: strokeManager.brushType,
+    mat: strokeManager.materialMode,
+    color: strokeManager.color,
+    width: strokeManager.baseWidth,
+    opacity: strokeManager.opacity,
+  });
+  savePresetsStorage();
+  renderPresets();
+  showToast('Preset guardado ✓');
 });
 
 document.getElementById('btn-sk-mirror')?.addEventListener('click', (e) => {
@@ -289,8 +549,10 @@ document.getElementById('btn-sk-redo')?.addEventListener('click', () => {
 
 document.getElementById('btn-sk-clear')?.addEventListener('click', () => {
   setSelectedGroup(null);
+  clearLoftSelection();
   strokeManager.clearAll();
   guideManager.clearAll();
+  setGuideCreateMode('draw');
   syncGuideUI();
   showToast('Lienzo en blanco');
 });
@@ -302,7 +564,7 @@ document.getElementById('btn-sk-reset-cam')?.addEventListener('click', () => {
 });
 
 // =========================================================================
-// 6. CONTROL REMOTO JOYSTICK EN EL BORDE (MOVER / ROTAR / ESCALAR GRUPO)
+// 7. CONTROL REMOTO JOYSTICK EN EL BORDE (MOVER / ROTAR / ESCALAR GRUPO)
 // =========================================================================
 document.getElementById('btn-rj-close')?.addEventListener('click', () => setSelectedGroup(null));
 document.getElementById('btn-rj-zf')?.addEventListener('click', () => {
@@ -364,7 +626,7 @@ rjPadEl?.addEventListener('pointerup', endRjDrag);
 rjPadEl?.addEventListener('pointercancel', endRjDrag);
 
 // =========================================================================
-// 7. PANEL DE PRUEBA SURFACE PEN (COLAPSABLE)
+// 8. PANEL DE PRUEBA SURFACE PEN
 // =========================================================================
 const penTestPanel = new PenTestPanel(document.getElementById('pen-test-mount'));
 let penTestOpen = false;
@@ -382,7 +644,7 @@ try {
 syncGuideUI();
 
 // =========================================================================
-// 8. NAVEGACIÓN LIBRE (ORBITAR NUNCA CAMBIA NI MUEVE LA GUÍA 3D ACTIVA)
+// 9. NAVEGACIÓN LIBRE + INTERACCIÓN LÁPIZ (FEATHER 2-STEP + LOFT + ERASE/VACUUM)
 // =========================================================================
 const _orbitOffset = new THREE.Vector3();
 const _orbitSpherical = new THREE.Spherical();
@@ -417,6 +679,14 @@ function applyPinchPan(scaleDelta, dx, dy) {
 let isErasingDrag = false;
 let bendDragY = 0;
 
+function runEraserAt(x, y) {
+  if (eraserMode === 'vacuum') {
+    strokeManager.vacuumAtScreen(x, y, window.innerWidth, window.innerHeight, camera);
+  } else {
+    strokeManager.erasePartialAtScreen(x, y, window.innerWidth, window.innerHeight, camera);
+  }
+}
+
 const penInput = new SurfacePenInput(renderer.domElement, {
   onTelemetry: (t) => {
     if (penTestOpen) penTestPanel.updateTelemetry(t);
@@ -425,26 +695,59 @@ const penInput = new SurfacePenInput(renderer.domElement, {
   onPinchPan: (scaleDelta, dx, dy) => applyPinchPan(scaleDelta, dx, dy),
   onStrokeStart: (pt) => {
     brushPopover?.classList.add('hidden');
+    presetsPopover?.classList.add('hidden');
 
-    // Goma (extremo goma del Surface Pen o herramienta Borrador)
-    if (pt.isEraser || activeTool === 'eraser') {
-      isErasingDrag = true;
-      strokeManager.eraseAtScreen(pt.x, pt.y, window.innerWidth, window.innerHeight, camera);
+    // Cuentagotas activo
+    if (eyedropperActive) {
+      const sampled = strokeManager.sampleColorAtScreen(pt.x, pt.y, window.innerWidth, window.innerHeight, camera);
+      eyedropperActive = false;
+      if (sampled) {
+        setBrushColor(sampled);
+        showToast(`Color copiado: ${sampled}`);
+      } else {
+        showToast('Toca directamente sobre un trazo para copiar su color');
+      }
       return;
     }
 
-    // Modo Doblar Guía 3D
-    if (activeTool === 'bend' && guideManager.hasGuide) {
+    // Extremo goma del Surface Pen o herramienta Borrador / Vacuum
+    if (pt.isEraser || (guideManager.hasGuide && activeTool === 'eraser')) {
+      isErasingDrag = true;
+      runEraserAt(pt.x, pt.y);
+      return;
+    }
+
+    // PASO 1 (sin Guía 3D abierta): Draw / Loft / Primitiva
+    if (!guideManager.hasGuide) {
+      if (guideCreateMode === 'loft') {
+        const picked = strokeManager.pickStrokeAtScreen(pt.x, pt.y, window.innerWidth, window.innerHeight, camera);
+        if (picked) {
+          const idx = loftSelectedIds.indexOf(picked.id);
+          if (idx >= 0) loftSelectedIds.splice(idx, 1);
+          else loftSelectedIds.push(picked.id);
+          updateLoftPreview();
+        }
+        return;
+      }
+      if (guideCreateMode === 'primitive') {
+        // En modo primitiva, el usuario elige tipo/tamaño y pulsa Listo
+        return;
+      }
+      isErasingDrag = false;
+      strokeManager.beginStroke(pt, 'guide');
+      return;
+    }
+
+    // PASO 2 (con Guía 3D abierta)
+    if (activeTool === 'bend') {
       bendDragY = pt.y;
       return;
     }
-
-    // Modo Seleccionar grupo -> abre Joystick remoto en el borde
     if (activeTool === 'select') {
       const picked = strokeManager.pickStrokeAtScreen(pt.x, pt.y, window.innerWidth, window.innerHeight, camera);
       if (picked) {
         setSelectedGroup(picked.groupId);
-        showToast('Grupo seleccionado (usa el control abajo a la derecha)');
+        showToast('Grupo seleccionado (control abajo a la derecha)');
       } else {
         setSelectedGroup(null);
       }
@@ -452,40 +755,35 @@ const penInput = new SurfacePenInput(renderer.domElement, {
     }
 
     isErasingDrag = false;
-
-    // CICLO REAL DE FEATHER 3D:
-    // Paso 1: si NO hay Guía 3D abierta, tu trazo crea la Guía 3D
-    if (!guideManager.hasGuide) {
-      strokeManager.beginStroke(pt, 'guide');
-      return;
-    }
-
-    // Paso 2: si SÍ hay Guía 3D abierta, dibujas o pintas sobre ella
-    strokeManager.beginStroke(pt, activeTool === 'paint' ? 'paint' : 'ink');
+    strokeManager.beginStroke(pt, strokeManager.brushType);
   },
   onStrokePoint: (pt) => {
-    if (activeTool === 'bend' && guideManager.hasGuide) {
+    if (eyedropperActive) return;
+    if (!guideManager.hasGuide && guideCreateMode !== 'draw') return;
+    if (guideManager.hasGuide && activeTool === 'bend') {
       const dyNorm = (bendDragY - pt.y) / Math.max(120, window.innerHeight * 0.4);
       bendDragY = pt.y;
       guideManager.applyBendFromDrag(dyNorm);
       return;
     }
-    if (activeTool === 'select') return;
-    if (isErasingDrag || pt.isEraser || activeTool === 'eraser') {
-      strokeManager.eraseAtScreen(pt.x, pt.y, window.innerWidth, window.innerHeight, camera);
+    if (guideManager.hasGuide && activeTool === 'select') return;
+    if (isErasingDrag || pt.isEraser || (guideManager.hasGuide && activeTool === 'eraser')) {
+      runEraserAt(pt.x, pt.y);
       return;
     }
     strokeManager.appendPoint(pt);
   },
   onStrokeEnd: () => {
-    if (activeTool === 'bend' || activeTool === 'select') return;
+    if (eyedropperActive) return;
+    if (!guideManager.hasGuide && guideCreateMode !== 'draw') return;
+    if (guideManager.hasGuide && (activeTool === 'bend' || activeTool === 'select')) return;
     if (isErasingDrag) {
       isErasingDrag = false;
       return;
     }
     const res = strokeManager.endStroke(window.innerWidth, window.innerHeight, camera, pivot);
     if (res?.kind === 'guide') {
-      showToast('Guía 3D lista · Orbita y dibuja encima (toca × para cerrarla)');
+      showToast('Guía 3D lista · Orbita y dibuja encima (× para cerrar)');
     }
   },
   onUndo: () => {
@@ -539,7 +837,7 @@ window.addEventListener('resize', () => {
 });
 
 // =========================================================================
-// 9. BUCLE DE RENDER + FPS EN VIVO
+// 10. BUCLE DE RENDER + FPS EN VIVO
 // =========================================================================
 let fpsFrames = 0;
 let fpsStart = performance.now();

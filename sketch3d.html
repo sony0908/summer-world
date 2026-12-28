@@ -19,7 +19,7 @@
       <button id="btn-sk-clear" class="ic-btn danger" type="button" title="Limpiar lienzo">🗑</button>
     </div>
 
-    <!-- Botón × flotante de Guía 3D (fiel a Feather: toque = cerrar guía, arrastrar ←→ = opacidad, ↑ = guardar) -->
+    <!-- Botón × flotante de Guía 3D (toque = cerrar, ←→ = opacidad, ↑ = guardar) -->
     <button
       id="btn-guide-close"
       class="guide-close-pill hidden"
@@ -39,10 +39,11 @@
     </div>
   </header>
 
-  <!-- Barra izquierda fiel a Feather 3D: Color + Sliders verticales directos de Grosor y Opacidad + Undo/Redo -->
+  <!-- Barra izquierda fiel a Feather 3D: Presets + Color + Sliders verticales + Undo/Redo -->
   <nav id="sketch-dock" aria-label="Pincel">
     <div class="dock-capsule">
-      <button id="btn-sk-color" class="color-dot-btn" type="button" title="Color" style="background:#2b241d"></button>
+      <button id="btn-presets-toggle" class="ic-btn sm" type="button" title="Presets de pincel">▾</button>
+      <button id="btn-sk-color" class="color-dot-btn" type="button" title="Color, pincel y material" style="background:#2b241d"></button>
 
       <div class="v-slider-wrap" title="Grosor del pincel">
         <span id="val-sk-width" class="dock-num">32</span>
@@ -61,8 +62,21 @@
     </div>
   </nav>
 
-  <!-- Popover compacto de Color (solo al tocar el círculo de color) -->
-  <div id="brush-popover" class="sk-popover hidden" aria-label="Color">
+  <!-- Popover de Presets de Pincel (fiel a Feather 3D) -->
+  <div id="presets-popover" class="sk-popover hidden" aria-label="Presets de pincel">
+    <div class="pop-head-row">
+      <span>Presets</span>
+      <button type="button" id="btn-preset-add" class="mini-btn accent">+ Guardar</button>
+    </div>
+    <div id="presets-list" class="presets-list"></div>
+  </div>
+
+  <!-- Popover de Color, Tipo de Pincel, Material y Estabilizador -->
+  <div id="brush-popover" class="sk-popover hidden" aria-label="Color y pincel">
+    <div class="pop-head-row">
+      <span>Color y Pincel</span>
+      <button type="button" id="btn-eyedropper" class="mini-btn" title="Cuentagotas: toca un trazo para copiar su color">💧 Cuentagotas</button>
+    </div>
     <div class="swatch-grid" id="sk-swatches">
       <button type="button" class="swatch active" data-color="#2b241d" style="background:#2b241d" title="Tinta grafito"></button>
       <button type="button" class="swatch" data-color="#e8e2d5" style="background:#e8e2d5" title="Tiza crema"></button>
@@ -74,23 +88,65 @@
       <button type="button" class="swatch" data-color="#d8a24a" style="background:#d8a24a" title="Ocre cálido"></button>
       <input id="inp-sk-color" type="color" value="#2b241d" title="Color libre" />
     </div>
+
+    <div class="seg-row" id="brush-type-row" aria-label="Tipo de pincel">
+      <button type="button" class="seg-btn active" data-brush="ink">✒ Tinta</button>
+      <button type="button" class="seg-btn" data-brush="flat">🎨 Acuarela</button>
+      <button type="button" class="seg-btn" data-brush="tube">◉ Tubo 3D</button>
+    </div>
+
+    <div class="seg-row" id="mat-mode-row" aria-label="Material">
+      <button type="button" class="seg-btn active" data-mat="shaded">☀ Sombreado</button>
+      <button type="button" class="seg-btn" data-mat="unlit">◻ Plano</button>
+    </div>
+
+    <div class="pop-slider-row">
+      <span>Estabilizador</span>
+      <input id="sl-sk-stab" type="range" min="0" max="1" step="0.05" value="0.25" />
+      <span id="val-sk-stab" class="mini-num">25%</span>
+    </div>
   </div>
 
-  <!-- Cápsula contextual inferior (cambia entre Paso 1: Crear Guía 3D y Paso 2: Dibujar sobre Guía) -->
-  <div id="guide-hint-pill" class="guide-hint-pill">
-    <span class="gh-dot"></span>
-    <span>Paso 1 · Traza una línea o curva para crear tu <strong>Guía 3D</strong></span>
+  <!-- Sub-barras contextuales de Paso 1 (Loft y Primitivas) -->
+  <div id="loft-subbar" class="sub-context-bar hidden">
+    <span id="loft-count-lbl">Loft · Toca 2+ trazos (0)</span>
+    <label class="inline-slider">
+      <span>Tensión</span>
+      <input id="sl-loft-tension" type="range" min="0" max="1" step="0.05" value="0.5" />
+    </label>
+    <button type="button" id="btn-loft-done" class="mini-btn accent">Listo</button>
+    <button type="button" id="btn-loft-cancel" class="mini-btn">Cancelar</button>
   </div>
 
-  <div id="sketch-mode-pill" class="hidden" aria-label="Herramientas sobre Guía 3D">
-    <button type="button" class="mode-ic active" data-tool="ink" title="Lápiz (mantén 400ms para enderezar)">✒</button>
-    <button type="button" class="mode-ic" data-tool="paint" title="Pincel ancho / relleno">🎨</button>
-    <button type="button" class="mode-ic" data-tool="eraser" title="Borrador (o extremo goma del lápiz)">🧹</button>
+  <div id="prim-subbar" class="sub-context-bar hidden">
+    <button type="button" class="mini-btn prim-btn active" data-prim="sphere">⚪ Esfera</button>
+    <button type="button" class="mini-btn prim-btn" data-prim="cylinder">🥫 Cilindro</button>
+    <button type="button" class="mini-btn prim-btn" data-prim="cone">🔺 Cono</button>
+    <button type="button" class="mini-btn prim-btn" data-prim="ring">⭕ Anillo</button>
+    <label class="inline-slider">
+      <span>Tamaño</span>
+      <input id="sl-prim-size" type="range" min="0.5" max="3.5" step="0.1" value="1.6" />
+    </label>
+    <button type="button" id="btn-prim-done" class="mini-btn accent">Listo</button>
+    <button type="button" id="btn-prim-cancel" class="mini-btn">Cancelar</button>
+  </div>
+
+  <!-- Cápsula inferior Paso 1: Crear Guía 3D (Draw | Loft | Primitivas) -->
+  <div id="guide-create-bar" class="bottom-capsule" aria-label="Crear Guía 3D">
+    <button type="button" class="mode-ic active" data-guide-mode="draw" title="Trazar una Guía 3D libre">✏ Guía</button>
+    <button type="button" class="mode-ic" data-guide-mode="loft" title="Conectar 2+ curvas existentes">〰 Loft</button>
+    <button type="button" class="mode-ic" data-guide-mode="primitive" title="Usar esfera, cilindro, cono o anillo como guía">⬡ Primitiva</button>
+  </div>
+
+  <!-- Cápsula inferior Paso 2: Dibujar sobre la Guía 3D fija -->
+  <div id="sketch-mode-pill" class="bottom-capsule hidden" aria-label="Herramientas sobre Guía 3D">
+    <button type="button" class="mode-ic active" data-tool="draw" title="Dibujar / Pintar sobre la Guía 3D">✒</button>
+    <button type="button" class="mode-ic" id="btn-tool-eraser" data-tool="eraser" title="Borrador parcial (toca de nuevo para Vacuum aspiradora)">🧹</button>
     <button type="button" class="mode-ic" data-tool="select" title="Seleccionar grupo para mover/rotar/escalar">✥</button>
     <button type="button" class="mode-ic" data-tool="bend" title="Doblar Guía 3D desde la línea naranja">〰</button>
   </div>
 
-  <!-- Control remoto Joystick en el borde inferior derecho (solo visible al seleccionar un grupo) -->
+  <!-- Control remoto Joystick en el borde inferior derecho -->
   <aside id="remote-joystick" class="sk-popover hidden" aria-label="Control remoto de grupo">
     <div class="rj-head">
       <span>Control de grupo</span>

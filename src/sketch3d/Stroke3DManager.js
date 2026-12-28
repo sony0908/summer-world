@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 
 /**
- * Gestor de trazos 3D fiel a Feather 3D:
- * - Sin imán magnético (trazo puro sobre la Guía 3D fija).
- * - Overlay 2D de baja latencia en pointermove (buffers Float32Array pre-alocados, cero GC).
- * - Modo 'guide' (Paso 1): el trazo crea una Guía 3D extruida (con preview naranja).
- * - Modos 'ink' y 'paint' (Paso 2): los trazos se proyectan sobre ambas caras de la Guía 3D fija.
- * - Hold-to-clean (~400ms quieto): endereza líneas (snap 0°/45°/90°) o limpia círculos/óvalos,
- *   tanto al crear una Guía 3D plana como al dibujar líneas sobre ella.
- * - Deshacer/Rehacer unificado (trazos, borrados, creación y cierre de Guías 3D).
+ * Gestor de trazos 3D fiel a Feather 3D (Bloque 2 completo):
+ * - 3 tipos de pincel: 'ink' (Tinta), 'flat' (Pincel ancho / Acuarela), 'tube' (Tubo 3D redondo).
+ * - 2 materiales: 'unlit' (Plano) y 'shaded' (Sombreado con luz 3D).
+ * - Estabilizador de pulso (Stable Strokes, 0..1) con suavizado EMA sin GC.
+ * - Borrador doble: 'erase' (borra tramos/puntos de la curva) y 'vacuum' (aspira curvas enteras).
+ * - Cuentagotas (Eyedropper) sobre trazos existentes.
+ * - Hold-to-clean (~400ms quieto): recta (0°/45°/90°) o círculo/óvalo.
+ * - Undo/Redo unificado (trazos, borrados, cortes parciales, creación y cierre de Guías 3D).
  */
 
 const MAX_ACTIVE_POINTS = 2048;
@@ -32,7 +32,7 @@ export class Stroke3DManager {
     this.group.name = 'Feather_Strokes';
     this.scene.add(this.group);
 
-    this.strokes = []; // { id, groupId, mesh, mirrorMesh, points, pressures, color, baseWidth, opacity, isPaint }
+    this.strokes = [];
     this.undoStack = [];
     this.redoStack = [];
     this._nextId = 1;
@@ -42,23 +42,31 @@ export class Stroke3DManager {
     this.color = '#2b241d';
     this.baseWidth = 0.032;
     this.opacity = 1.0;
+    this.brushType = 'ink'; // 'ink' | 'flat' | 'tube'
+    this.materialMode = 'shaded'; // 'unlit' | 'shaded'
+    this.stabilizer = 0.25; // 0..1 (Stable Strokes)
     this.mirrorX = false;
     this.darkMode = false;
 
-    // Buffers pre-alocados (cero alocaciones por punto en pointermove)
+    // Buffers pre-alocados (cero GC en pointermove)
     this._bufX = new Float32Array(MAX_ACTIVE_POINTS);
     this._bufY = new Float32Array(MAX_ACTIVE_POINTS);
     this._bufP = new Float32Array(MAX_ACTIVE_POINTS);
     this._bufT = new Float32Array(MAX_ACTIVE_POINTS);
     this._bufCount = 0;
     this._isDrawing = false;
-    this._activeMode = 'ink'; // 'guide' | 'ink' | 'paint'
+    this._activeMode = 'ink'; // 'guide' | 'ink' | 'flat' | 'tube'
+    this._stabX = 0;
+    this._stabY = 0;
 
-    // Estado de Hold-to-clean (~400ms quieto al final del trazo)
+    // Hold-to-clean (~400ms)
     this._holdTimer = null;
     this._holdAnchorX = 0;
     this._holdAnchorY = 0;
-    this._cleaned2D = null; // null | { kind: 'line'|'circle', pts: [{x,y,p,t}] }
+    this._cleaned2D = null;
+
+    this._projVec = new THREE.Vector3();
+    this._worldVec = new THREE.Vector3();
 
     this._onChange = () => {};
     this._onHoldClean = () => {};
@@ -94,6 +102,22 @@ export class Stroke3DManager {
     return center;
   }
 
+  getStrokeWorldPoints(entry) {
+    if (!entry) return [];
+    entry.mesh.updateMatrixWorld();
+    const mat = entry.mesh.matrixWorld;
+    return entry.points.map((p) => p.clone().applyMatrix4(mat));
+  }
+
+  setLoftHighlightIds(idsSet) {
+    for (const s of this.strokes) {
+      const highlighted = idsSet.has(s.id);
+      if (s.mesh?.material?.color) {
+        s.mesh.material.color.set(highlighted ? '#f27d26' : s.color);
+      }
+    }
+  }
+
   resizeOverlay(w, h) {
     if (!this.overlayCanvas) return;
     this.overlayCanvas.width = Math.max(1, Math.round(w));
@@ -118,6 +142,8 @@ export class Stroke3DManager {
     this._bufCount = 0;
     this._isDrawing = true;
     this._activeMode = mode;
+    this._stabX = pt.x;
+    this._stabY = pt.y;
     this.clearOverlay();
     this.appendPoint(pt);
   }
@@ -126,44 +152,55 @@ export class Stroke3DManager {
     if (!this._isDrawing || this._bufCount >= MAX_ACTIVE_POINTS) return;
     const idx = this._bufCount;
 
-    // Si ya se limpió por Hold-to-clean y el lápiz se mueve > 10px, volver a trazo libre
     if (this._cleaned2D) {
       const moveFromHold = Math.hypot(pt.x - this._holdAnchorX, pt.y - this._holdAnchorY);
       if (moveFromHold <= HOLD_MOVE_PX + 2) return;
       this._cleaned2D = null;
     }
 
+    // Estabilizador de pulso (Stable Strokes): filtro EMA suave sin asignaciones
+    let px = pt.x;
+    let py = pt.y;
+    if (idx > 0 && this.stabilizer > 0.01) {
+      const alpha = 1 - THREE.MathUtils.clamp(this.stabilizer * 0.82, 0, 0.82);
+      this._stabX += (pt.x - this._stabX) * alpha;
+      this._stabY += (pt.y - this._stabY) * alpha;
+      px = this._stabX;
+      py = this._stabY;
+    } else {
+      this._stabX = px;
+      this._stabY = py;
+    }
+
     if (idx > 0) {
-      const dx = pt.x - this._bufX[idx - 1];
-      const dy = pt.y - this._bufY[idx - 1];
+      const dx = px - this._bufX[idx - 1];
+      const dy = py - this._bufY[idx - 1];
       if (dx * dx + dy * dy < 3.0) return;
     }
 
     const tiltMag = Math.min(60, Math.hypot(pt.tiltX || 0, pt.tiltY || 0)) / 60;
-    this._bufX[idx] = pt.x;
-    this._bufY[idx] = pt.y;
+    this._bufX[idx] = px;
+    this._bufY[idx] = py;
     this._bufP[idx] = pt.pressure;
     this._bufT[idx] = tiltMag;
     this._bufCount++;
 
-    // Dibujo instantáneo en overlay 2D (cero latencia en Surface Pro 6)
     if (this.overlayCtx && idx > 0) {
       this._drawOverlaySegment(
         this._bufX[idx - 1],
         this._bufY[idx - 1],
-        pt.x,
-        pt.y,
+        px,
+        py,
         pt.pressure,
         tiltMag
       );
     }
 
-    // Temporizador Hold-to-clean (~400ms quieto)
     if (this._bufCount >= 6) {
-      const distFromHold = Math.hypot(pt.x - this._holdAnchorX, pt.y - this._holdAnchorY);
+      const distFromHold = Math.hypot(px - this._holdAnchorX, py - this._holdAnchorY);
       if (distFromHold > HOLD_MOVE_PX || !this._holdTimer) {
-        this._holdAnchorX = pt.x;
-        this._holdAnchorY = pt.y;
+        this._holdAnchorX = px;
+        this._holdAnchorY = py;
         this._clearHoldTimer();
         this._holdTimer = setTimeout(() => this._triggerHoldToClean(), HOLD_CLEAN_MS);
       }
@@ -177,14 +214,17 @@ export class Stroke3DManager {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     if (this._activeMode === 'guide') {
-      // Preview naranja característico de Feather 3D al trazar el perfil de la Guía 3D
-      ctx.globalAlpha = 0.9;
+      ctx.globalAlpha = 0.92;
       ctx.strokeStyle = '#f27d26';
       ctx.lineWidth = 3.0;
-    } else if (this._activeMode === 'paint') {
+    } else if (this._activeMode === 'flat') {
       ctx.globalAlpha = Math.max(0.14, this.opacity * (0.35 + pressure * 0.65));
       ctx.strokeStyle = this.color;
-      ctx.lineWidth = Math.max(7, (11 + tiltMag * 22) * (this.baseWidth / 0.055));
+      ctx.lineWidth = Math.max(8, (12 + tiltMag * 22) * (this.baseWidth / 0.055));
+    } else if (this._activeMode === 'tube') {
+      ctx.globalAlpha = this.opacity;
+      ctx.strokeStyle = this.color;
+      ctx.lineWidth = Math.max(3.5, (3.0 + pressure * 5.0) * (this.baseWidth / 0.035));
     } else {
       ctx.globalAlpha = this.opacity;
       ctx.strokeStyle = this.color;
@@ -197,9 +237,6 @@ export class Stroke3DManager {
     ctx.restore();
   }
 
-  /**
-   * Hold-to-clean (~400ms quieto): endereza a línea recta (snap 0°/45°/90°) o limpia a círculo/elipse.
-   */
   _triggerHoldToClean() {
     this._holdTimer = null;
     if (!this._isDrawing || this._bufCount < 5) return;
@@ -230,7 +267,6 @@ export class Stroke3DManager {
     const endDist = Math.hypot(x1 - x0, y1 - y0);
     const diag = Math.hypot(maxX - minX, maxY - minY) || 1;
 
-    // Caso A: Trazo cerrado -> círculo / óvalo limpio
     if (totalLen > 60 && endDist < Math.max(36, diag * 0.28)) {
       const cx = (minX + maxX) * 0.5;
       const cy = (minY + maxY) * 0.5;
@@ -257,7 +293,6 @@ export class Stroke3DManager {
       return;
     }
 
-    // Caso B: Línea recta con snap de ángulo a 0° / 45° / 90° (±7°)
     const rawRad = Math.atan2(y1 - y0, x1 - x0);
     const snappedRad = snapAngleRad(rawRad, 7);
     const len = Math.max(8, endDist);
@@ -287,9 +322,14 @@ export class Stroke3DManager {
     }
   }
 
-  /**
-   * Registra el cierre de una Guía 3D en el historial para que se pueda deshacer (fiel a Feather).
-   */
+  recordGuideCreate(guide) {
+    if (!guide) return;
+    this.undoStack.push({ type: 'guide_create', guide });
+    this.redoStack.length = 0;
+    this.startNewGroup();
+    this._onGuideStateChange(true);
+  }
+
   recordGuideClose(closedGuide) {
     if (!closedGuide) return;
     this.undoStack.push({ type: 'guide_close', guide: closedGuide });
@@ -315,19 +355,14 @@ export class Stroke3DManager {
     this._cleaned2D = null;
     if (srcPts.length < 2) return null;
 
-    // PASO 1 FEATHER: Crear Guía 3D extruida desde el trazo 2D
     if (this._activeMode === 'guide') {
       const anchor = this.getDrawingCenter(pivot);
       const guide = this.guideManager.createGuideFromScreenPoints(srcPts, viewW, viewH, camera, anchor);
       if (!guide) return null;
-      this.undoStack.push({ type: 'guide_create', guide });
-      this.redoStack.length = 0;
-      this.startNewGroup();
-      this._onGuideStateChange(true);
+      this.recordGuideCreate(guide);
       return { kind: 'guide', guide };
     }
 
-    // PASO 2 FEATHER: Dibujar / pintar SOBRE la Guía 3D fija
     const pts3D = [];
     const normals3D = [];
     const pressures = [];
@@ -348,17 +383,29 @@ export class Stroke3DManager {
     }
     if (pts3D.length < 2) return null;
 
-    const isPaint = this._activeMode === 'paint';
-    const effWidth = isPaint ? Math.max(0.12, this.baseWidth * 3.8) : this.baseWidth;
-    const effOpacity = isPaint ? Math.min(0.86, this.opacity) : this.opacity;
+    const brush = this._activeMode; // 'ink' | 'flat' | 'tube'
+    const isFlat = brush === 'flat';
+    const effWidth = isFlat ? Math.max(0.12, this.baseWidth * 3.8) : this.baseWidth;
+    const effOpacity = isFlat ? Math.min(0.88, this.opacity) : this.opacity;
     const capOpts = {
-      noStartTaper: !isPaint && wasCleanLine,
-      noEndTaper: !isPaint && wasCleanLine,
+      noStartTaper: !isFlat && wasCleanLine,
+      noEndTaper: !isFlat && wasCleanLine,
     };
-    const entry = this._createRibbonEntry(
-      pts3D, normals3D, pressures, tilts, this._activeGroupId,
-      this.color, effWidth, effOpacity, isPaint, this.mirrorX, capOpts
-    );
+
+    const entry = this._createStrokeEntry({
+      points: pts3D,
+      normals: normals3D,
+      pressures,
+      tilts,
+      groupId: this._activeGroupId,
+      color: this.color,
+      baseWidth: effWidth,
+      opacity: effOpacity,
+      brushType: brush,
+      materialMode: this.materialMode,
+      mirrorX: this.mirrorX,
+      capOpts,
+    });
 
     this.strokes.push(entry);
     this.undoStack.push({ type: 'add', entry });
@@ -367,8 +414,36 @@ export class Stroke3DManager {
     return { kind: 'stroke', entry };
   }
 
-  _buildRibbonMesh(points, normals, pressures, tilts, color, baseWidth, opacity, isPaint, capOpts = {}) {
+  _makeMaterial(color, opacity, materialMode, isFlat) {
+    const common = {
+      color: new THREE.Color(color),
+      transparent: opacity < 0.99,
+      opacity,
+      side: THREE.DoubleSide,
+      depthWrite: !isFlat || opacity >= 0.95,
+    };
+    if (materialMode === 'shaded') {
+      return new THREE.MeshLambertMaterial(common);
+    }
+    return new THREE.MeshBasicMaterial(common);
+  }
+
+  _buildStrokeMesh(points, normals, pressures, tilts, color, baseWidth, opacity, brushType, materialMode, capOpts = {}) {
     const curve = new THREE.CatmullRomCurve3(points);
+    const isFlat = brushType === 'flat';
+    const mat = this._makeMaterial(color, opacity, materialMode, isFlat);
+
+    // Pincel Tubo 3D redondo (volumen cilíndrico real que recibe luz desde cualquier ángulo)
+    if (brushType === 'tube') {
+      const tubularSegs = Math.min(84, Math.max(10, points.length * 3));
+      const radius = Math.max(0.014, baseWidth * 0.85);
+      const geo = new THREE.TubeGeometry(curve, tubularSegs, radius, 8, false);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.renderOrder = 4;
+      return mesh;
+    }
+
+    // Pincel Cinta (Tinta o Plano ancho / Acuarela)
     const segs = Math.min(96, Math.max(8, points.length * 3));
     const sampled = curve.getPoints(segs);
     const { noStartTaper = false, noEndTaper = false } = capOpts;
@@ -398,7 +473,7 @@ export class Stroke3DManager {
       const endFactor = noEndTaper ? 1.0 : Math.sin(Math.min(1, (1 - t) * 6) * Math.PI * 0.5);
       const endTaper = startFactor * endFactor;
 
-      const halfW = isPaint
+      const halfW = isFlat
         ? baseWidth * (0.65 + tilt * 1.15) * Math.max(0.38, endTaper)
         : baseWidth * (0.28 + press * 1.15) * Math.max(noStartTaper || noEndTaper ? 0.88 : 0.18, endTaper);
 
@@ -425,28 +500,25 @@ export class Stroke3DManager {
     geo.setIndex(indices);
     geo.computeVertexNormals();
 
-    const mat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(color),
-      transparent: opacity < 0.99,
-      opacity,
-      side: THREE.DoubleSide,
-      depthWrite: !isPaint || opacity >= 0.95,
-    });
-
     const mesh = new THREE.Mesh(geo, mat);
-    mesh.renderOrder = isPaint ? 3 : 4;
+    mesh.renderOrder = isFlat ? 3 : 4;
     return mesh;
   }
 
-  _createRibbonEntry(points, normals, pressures, tilts, groupId, color, baseWidth, opacity, isPaint, mirrorX, capOpts = {}) {
-    const mesh = this._buildRibbonMesh(points, normals, pressures, tilts, color, baseWidth, opacity, isPaint, capOpts);
+  _createStrokeEntry(cfg) {
+    const {
+      points, normals, pressures, tilts, groupId, color,
+      baseWidth, opacity, brushType, materialMode, mirrorX, capOpts = {},
+    } = cfg;
+
+    const mesh = this._buildStrokeMesh(points, normals, pressures, tilts, color, baseWidth, opacity, brushType, materialMode, capOpts);
     this.group.add(mesh);
 
     let mirrorMesh = null;
     if (mirrorX) {
       const mPts = points.map((p) => new THREE.Vector3(-p.x, p.y, p.z));
       const mNorms = normals.map((n) => new THREE.Vector3(-n.x, n.y, n.z));
-      mirrorMesh = this._buildRibbonMesh(mPts, mNorms, pressures, tilts, color, baseWidth, opacity, isPaint, capOpts);
+      mirrorMesh = this._buildStrokeMesh(mPts, mNorms, pressures, tilts, color, baseWidth, opacity, brushType, materialMode, capOpts);
       this.group.add(mirrorMesh);
     }
 
@@ -456,12 +528,16 @@ export class Stroke3DManager {
       mesh,
       mirrorMesh,
       points,
+      normals,
       pressures,
+      tilts,
       color,
       baseWidth,
       opacity,
-      isPaint,
+      brushType,
+      materialMode,
       mirrorX,
+      capOpts,
     };
   }
 
@@ -477,6 +553,14 @@ export class Stroke3DManager {
     const hits = raycaster.intersectObjects(targets, false);
     if (hits.length === 0) return null;
     return this.strokes.find((s) => s.mesh === hits[0].object) || null;
+  }
+
+  /**
+   * Cuentagotas (Eyedropper): devuelve el color hex del trazo tocado en pantalla.
+   */
+  sampleColorAtScreen(x, y, viewW, viewH, camera) {
+    const hit = this.pickStrokeAtScreen(x, y, viewW, viewH, camera);
+    return hit ? hit.color : null;
   }
 
   transformGroup(groupId, { dx = 0, dy = 0, dz = 0, rotY = 0, scaleFactor = 1 } = {}) {
@@ -495,7 +579,89 @@ export class Stroke3DManager {
     }
   }
 
-  eraseAtScreen(x, y, viewW, viewH, camera) {
+  /**
+   * Borrador parcial (Erase de Feather): elimina puntos de la curva dentro del radio
+   * y divide el trazo en segmentos sobrevivientes (con Undo/Redo).
+   */
+  erasePartialAtScreen(x, y, viewW, viewH, camera, radiusPx = 22) {
+    const target = this.pickStrokeAtScreen(x, y, viewW, viewH, camera);
+    if (!target) return false;
+
+    target.mesh.updateMatrixWorld();
+    const mat = target.mesh.matrixWorld;
+    const keepMask = new Array(target.points.length).fill(true);
+    let erasedAny = false;
+
+    for (let i = 0; i < target.points.length; i++) {
+      this._worldVec.copy(target.points[i]).applyMatrix4(mat);
+      this._projVec.copy(this._worldVec).project(camera);
+      const sx = (this._projVec.x * 0.5 + 0.5) * viewW;
+      const sy = (-this._projVec.y * 0.5 + 0.5) * viewH;
+      if (Math.hypot(sx - x, sy - y) <= radiusPx) {
+        keepMask[i] = false;
+        erasedAny = true;
+      }
+    }
+
+    if (!erasedAny) {
+      // Si el rayo tocó el trazo ancho pero ningún vértice cayó en el radio, borrar completo
+      return this.vacuumAtScreen(x, y, viewW, viewH, camera);
+    }
+
+    // Extraer sub-segmentos contiguos de al menos 2 puntos
+    const segments = [];
+    let cur = [];
+    for (let i = 0; i < keepMask.length; i++) {
+      if (keepMask[i]) {
+        cur.push(i);
+      } else if (cur.length >= 2) {
+        segments.push(cur);
+        cur = [];
+      } else {
+        cur = [];
+      }
+    }
+    if (cur.length >= 2) segments.push(cur);
+
+    // Remover el trazo original
+    const idx = this.strokes.indexOf(target);
+    if (idx >= 0) this.strokes.splice(idx, 1);
+    this.group.remove(target.mesh);
+    if (target.mirrorMesh) this.group.remove(target.mirrorMesh);
+
+    const created = [];
+    for (const seg of segments) {
+      const subEntry = this._createStrokeEntry({
+        points: seg.map((k) => target.points[k].clone()),
+        normals: seg.map((k) => (target.normals?.[k] || new THREE.Vector3(0, 0, 1)).clone()),
+        pressures: seg.map((k) => target.pressures?.[k] ?? 0.5),
+        tilts: seg.map((k) => target.tilts?.[k] ?? 0),
+        groupId: target.groupId,
+        color: target.color,
+        baseWidth: target.baseWidth,
+        opacity: target.opacity,
+        brushType: target.brushType,
+        materialMode: target.materialMode,
+        mirrorX: target.mirrorX,
+        capOpts: target.capOpts,
+      });
+      subEntry.mesh.position.copy(target.mesh.position);
+      subEntry.mesh.rotation.copy(target.mesh.rotation);
+      subEntry.mesh.scale.copy(target.mesh.scale);
+      this.strokes.push(subEntry);
+      created.push(subEntry);
+    }
+
+    this.undoStack.push({ type: 'split', removed: target, created });
+    this.redoStack.length = 0;
+    this._onChange(this.strokes.length);
+    return true;
+  }
+
+  /**
+   * Aspiradora (Vacuum de Feather): borra trazos completos instantáneamente al tocarlos.
+   */
+  vacuumAtScreen(x, y, viewW, viewH, camera) {
     if (this.strokes.length === 0) return false;
     const ndc = new THREE.Vector2((x / Math.max(1, viewW)) * 2 - 1, -(y / Math.max(1, viewH)) * 2 + 1);
     const raycaster = new THREE.Raycaster();
@@ -538,6 +704,17 @@ export class Stroke3DManager {
       this.group.add(action.entry.mesh);
       if (action.entry.mirrorMesh) this.group.add(action.entry.mirrorMesh);
       this._onChange(this.strokes.length);
+    } else if (action.type === 'split') {
+      for (const c of action.created) {
+        const idx = this.strokes.indexOf(c);
+        if (idx >= 0) this.strokes.splice(idx, 1);
+        this.group.remove(c.mesh);
+        if (c.mirrorMesh) this.group.remove(c.mirrorMesh);
+      }
+      this.strokes.push(action.removed);
+      this.group.add(action.removed.mesh);
+      if (action.removed.mirrorMesh) this.group.add(action.removed.mirrorMesh);
+      this._onChange(this.strokes.length);
     } else if (action.type === 'guide_create') {
       this.guideManager.closeGuide();
       this._onGuideStateChange(false);
@@ -562,6 +739,17 @@ export class Stroke3DManager {
       if (idx >= 0) this.strokes.splice(idx, 1);
       this.group.remove(action.entry.mesh);
       if (action.entry.mirrorMesh) this.group.remove(action.entry.mirrorMesh);
+      this._onChange(this.strokes.length);
+    } else if (action.type === 'split') {
+      const idx = this.strokes.indexOf(action.removed);
+      if (idx >= 0) this.strokes.splice(idx, 1);
+      this.group.remove(action.removed.mesh);
+      if (action.removed.mirrorMesh) this.group.remove(action.removed.mirrorMesh);
+      for (const c of action.created) {
+        this.strokes.push(c);
+        this.group.add(c.mesh);
+        if (c.mirrorMesh) this.group.add(c.mirrorMesh);
+      }
       this._onChange(this.strokes.length);
     } else if (action.type === 'guide_create') {
       this.guideManager.restoreGuide(action.guide);

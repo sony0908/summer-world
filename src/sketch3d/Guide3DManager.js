@@ -6,17 +6,12 @@ import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeome
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 
 /**
- * Guía 3D fiel a Feather 3D (Sketchsoft):
- * - Ciclo de 2 pasos:
- *   1) Sin guía activa: el primer trazo del usuario se extruye perpendicular a su vista
- *      formando una hoja 3D translúcida con cuadrícula de secciones y borde de origen naranja.
- *   2) Con guía activa: la hoja queda FIJA en el espacio 3D aunque el usuario orbite o haga zoom.
- *      Todos los trazos se proyectan sobre ambas caras de esa hoja 3D.
- * - Controles fieles a Feather:
- *   - Cerrar guía (×) para crear la siguiente desde otro ángulo (deshacible).
- *   - Ajustar opacidad de la guía (0%–70%) deslizando el botón × a los lados.
- *   - Guardar guía deslizando × hacia arriba.
- *   - Doblar (Bend) desde la línea naranja para formas curvas/orgánicas.
+ * Guía 3D fiel a Feather 3D (Bloque 1 + Bloque 2):
+ * - Draw: extruye un trazo 2D perpendicular a la cámara (hoja plana o curva con borde naranja).
+ * - Loft: conecta 2 o más curvas ya dibujadas en secuencia con slider de Tensión (0..1).
+ * - Primitivas: Esfera, Cilindro, Cono y Anillo (Torus) como Guías 3D para dibujar encima.
+ * - Doblar (Bend) desde la línea naranja, opacidad ajustable (× ←→) y guardado (× ↑).
+ * - La Guía 3D permanece 100% FIJA en el espacio al orbitar.
  */
 
 const DEPTH_SEGMENTS = 10;
@@ -29,19 +24,27 @@ export class Guide3DManager {
     this.group.name = 'Feather_3DGuide';
     this.scene.add(this.group);
 
-    this.activeGuide = null; // { id, root, surfaceMesh, gridLines, originLine, originPoints, extrudeDir, depth, bendAmount, opacity }
+    this.activeGuide = null;
+    this.previewGuide = null; // Preview temporal para Loft o Primitivas antes de confirmar "Listo"
     this.savedGuides = [];
     this._nextGuideId = 1;
-    this.guideOpacity = 0.22; // Opacidad translúcida por defecto (0 a 0.70)
+    this.guideOpacity = 0.22;
 
     this._isDark = false;
     this._resolution = new THREE.Vector2(window.innerWidth || 1280, window.innerHeight || 720);
 
-    // Materiales de la hoja 3D translúcida + líneas de sección + borde naranja de origen
     this._surfaceMat = new THREE.MeshBasicMaterial({
       color: 0x56a3b8,
       transparent: true,
       opacity: this.guideOpacity,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+
+    this._previewMat = new THREE.MeshBasicMaterial({
+      color: 0xf27d26,
+      transparent: true,
+      opacity: 0.22,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
@@ -54,6 +57,14 @@ export class Guide3DManager {
       opacity: 0.34,
       depthTest: true,
       resolution: this._resolution,
+    });
+
+    this._wireMat = new THREE.MeshBasicMaterial({
+      color: 0x45606e,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.26,
+      depthWrite: false,
     });
 
     this._originOrangeMat = new LineMaterial({
@@ -70,7 +81,6 @@ export class Guide3DManager {
     this._ndc = new THREE.Vector2();
     this._tempPlane = new THREE.Plane();
     this._tempNormal = new THREE.Vector3();
-    this._tempHit = new THREE.Vector3();
   }
 
   get hasGuide() {
@@ -87,23 +97,23 @@ export class Guide3DManager {
     this._isDark = Boolean(isDark);
     this._surfaceMat.color.setHex(this._isDark ? 0x5fb8cf : 0x56a3b8);
     this._gridMat.color.setHex(this._isDark ? 0x9ac6d4 : 0x45606e);
+    this._wireMat.color.setHex(this._isDark ? 0x9ac6d4 : 0x45606e);
   }
 
   setOpacity(alpha) {
     this.guideOpacity = THREE.MathUtils.clamp(alpha, 0, 0.68);
     this._surfaceMat.opacity = this.guideOpacity;
     this._gridMat.opacity = this.guideOpacity <= 0.01 ? 0.08 : Math.min(0.6, this.guideOpacity * 1.55);
+    this._wireMat.opacity = this.guideOpacity <= 0.01 ? 0.08 : Math.min(0.48, this.guideOpacity * 1.3);
     this._originOrangeMat.opacity = this.guideOpacity <= 0.01 ? 0.35 : 0.95;
   }
 
-  /**
-   * Paso 1 de Feather 3D: crea una Guía 3D extruyendo un trazo 2D perpendicular a la cámara.
-   * Si el trazo es recto -> hoja plana (pared/techo/piso). Si es curvo -> hoja curva.
-   */
+  // =========================================================================
+  // 1. CREAR GUÍA 3D POR TRAZO (DRAW)
+  // =========================================================================
   createGuideFromScreenPoints(pts2D, viewW, viewH, camera, anchor3D) {
     if (!pts2D || pts2D.length < 2) return null;
 
-    // Proyectar los puntos 2D sobre un plano perpendicular a la cámara pasando por anchor3D
     const camForward = new THREE.Vector3();
     camera.getWorldDirection(camForward).normalize();
     this._tempNormal.copy(camForward).negate();
@@ -122,13 +132,13 @@ export class Guide3DManager {
     }
     if (pts3D.length < 2) return null;
 
-    // Remuestrear limpiamente para obtener una malla subdividida ligera (apta para UHD 620)
     const curve = new THREE.CatmullRomCurve3(pts3D);
     const uSamples = Math.min(28, Math.max(6, pts3D.length));
     const sampled = curve.getPoints(uSamples);
 
     const guide = {
       id: this._nextGuideId++,
+      kind: 'extrude',
       root: new THREE.Group(),
       surfaceMesh: null,
       gridLines: null,
@@ -139,9 +149,205 @@ export class Guide3DManager {
       bendAmount: 0,
     };
 
+    this.clearPreview();
     this._setActiveGuideObject(guide);
-    this._rebuildGuideMesh(guide);
+    this._rebuildExtrudeGuideMesh(guide);
     return guide;
+  }
+
+  // =========================================================================
+  // 2. CREAR GUÍA 3D POR LOFT (CONECTAR 2+ CURVAS EN SECUENCIA + TENSIÓN)
+  // =========================================================================
+  buildLoftPreview(curvesWorldPoints, tension = 0.5, isPreview = true) {
+    if (!curvesWorldPoints || curvesWorldPoints.length < 2) {
+      if (isPreview) this.clearPreview();
+      return null;
+    }
+
+    const uCount = 24;
+    const resampled = curvesWorldPoints.map((pts) => {
+      const c = new THREE.CatmullRomCurve3(pts);
+      return c.getPoints(uCount - 1);
+    });
+
+    // Alinear orientación entre curvas consecutivas para evitar que el Loft se retuerza
+    for (let k = 1; k < resampled.length; k++) {
+      const prev = resampled[k - 1];
+      const cur = resampled[k];
+      const dSame = prev[0].distanceToSquared(cur[0]) + prev[uCount - 1].distanceToSquared(cur[uCount - 1]);
+      const dFlip = prev[0].distanceToSquared(cur[uCount - 1]) + prev[uCount - 1].distanceToSquared(cur[0]);
+      if (dFlip < dSame) cur.reverse();
+    }
+
+    const vSegs = Math.max(8, (resampled.length - 1) * 8);
+    const vCount = vSegs + 1;
+    const positions = new Float32Array(uCount * vCount * 3);
+    const uvs = new Float32Array(uCount * vCount * 2);
+    const indices = [];
+
+    // Por cada columna u, interpolar a través de las curvas seleccionadas usando tensión (Catmull-Rom vs lineal)
+    const smoothWeight = THREE.MathUtils.clamp(tension, 0, 1);
+    for (let iu = 0; iu < uCount; iu++) {
+      const colPts = resampled.map((c) => c[iu]);
+      const smoothCurve = colPts.length >= 3 ? new THREE.CatmullRomCurve3(colPts, false, 'centripetal', 0.5) : null;
+
+      for (let iv = 0; iv < vCount; iv++) {
+        const v = iv / vSegs;
+        // Interpolación lineal por tramos
+        const segFloat = v * (colPts.length - 1);
+        const sIdx = Math.min(colPts.length - 2, Math.floor(segFloat));
+        const sFrac = segFloat - sIdx;
+        const pLin = new THREE.Vector3().lerpVectors(colPts[sIdx], colPts[sIdx + 1], sFrac);
+
+        let pFinal = pLin;
+        if (smoothCurve && smoothWeight > 0.01) {
+          const pCat = smoothCurve.getPoint(v);
+          pFinal = pLin.lerp(pCat, smoothWeight);
+        }
+
+        const idx = iu * vCount + iv;
+        positions[idx * 3] = pFinal.x;
+        positions[idx * 3 + 1] = pFinal.y;
+        positions[idx * 3 + 2] = pFinal.z;
+        uvs[idx * 2] = iu / (uCount - 1);
+        uvs[idx * 2 + 1] = v;
+      }
+    }
+
+    for (let iu = 0; iu < uCount - 1; iu++) {
+      for (let iv = 0; iv < vSegs; iv++) {
+        const a = iu * vCount + iv;
+        const b = a + 1;
+        const c = (iu + 1) * vCount + iv;
+        const d = c + 1;
+        indices.push(a, c, b, b, c, d);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+
+    const root = new THREE.Group();
+    const surfaceMesh = new THREE.Mesh(geo, isPreview ? this._previewMat : this._surfaceMat);
+    surfaceMesh.renderOrder = 1;
+    root.add(surfaceMesh);
+
+    // Cuadrícula de secciones
+    const gridCoords = [];
+    const ptAt = (iu, iv) => {
+      const k = (iu * vCount + iv) * 3;
+      return [positions[k], positions[k + 1], positions[k + 2]];
+    };
+    for (let iu = 0; iu < uCount; iu += 4) {
+      for (let iv = 0; iv < vSegs; iv++) gridCoords.push(...ptAt(iu, iv), ...ptAt(iu, iv + 1));
+    }
+    for (let iv = 0; iv <= vSegs; iv += 2) {
+      for (let iu = 0; iu < uCount - 1; iu++) gridCoords.push(...ptAt(iu, iv), ...ptAt(iu + 1, iv));
+    }
+    const gridGeo = new LineSegmentsGeometry();
+    gridGeo.setPositions(gridCoords);
+    const gridLines = new LineSegments2(gridGeo, this._gridMat);
+    gridLines.renderOrder = 2;
+    root.add(gridLines);
+
+    // Borde naranja en la primera curva
+    const originCoords = [];
+    for (const p of resampled[0]) originCoords.push(p.x, p.y, p.z);
+    const originGeo = new LineGeometry();
+    originGeo.setPositions(originCoords);
+    const originLine = new Line2(originGeo, this._originOrangeMat);
+    originLine.renderOrder = 4;
+    root.add(originLine);
+
+    const guide = {
+      id: this._nextGuideId++,
+      kind: 'loft',
+      root,
+      surfaceMesh,
+      gridLines,
+      originLine,
+    };
+
+    if (isPreview) {
+      this._setPreviewGuideObject(guide);
+    } else {
+      this.clearPreview();
+      this._setActiveGuideObject(guide);
+    }
+    return guide;
+  }
+
+  // =========================================================================
+  // 3. CREAR GUÍA 3D PRIMITIVA (ESFERA, CILINDRO, CONO, ANILLO)
+  // =========================================================================
+  buildPrimitiveGuide(type, center3D, size = 1.6, isPreview = true) {
+    let geo;
+    const s = Math.max(0.35, size);
+    if (type === 'cylinder') {
+      geo = new THREE.CylinderGeometry(s * 0.65, s * 0.65, s * 2.1, 24, 8, false);
+    } else if (type === 'cone') {
+      geo = new THREE.ConeGeometry(s * 0.85, s * 2.1, 24, 8, false);
+    } else if (type === 'ring') {
+      geo = new THREE.TorusGeometry(s * 0.85, s * 0.3, 14, 28);
+    } else {
+      // sphere por defecto
+      geo = new THREE.SphereGeometry(s, 22, 16);
+    }
+
+    const root = new THREE.Group();
+    root.position.copy(center3D);
+
+    const surfaceMesh = new THREE.Mesh(geo, isPreview ? this._previewMat : this._surfaceMat);
+    surfaceMesh.renderOrder = 1;
+    root.add(surfaceMesh);
+
+    const wireMesh = new THREE.Mesh(geo, this._wireMat);
+    wireMesh.renderOrder = 2;
+    root.add(wireMesh);
+
+    const guide = {
+      id: this._nextGuideId++,
+      kind: 'primitive',
+      primitiveType: type,
+      root,
+      surfaceMesh,
+      wireMesh,
+    };
+
+    if (isPreview) {
+      this._setPreviewGuideObject(guide);
+    } else {
+      this.clearPreview();
+      this._setActiveGuideObject(guide);
+    }
+    return guide;
+  }
+
+  confirmPreviewAsActive() {
+    if (!this.previewGuide) return null;
+    const g = this.previewGuide;
+    this.previewGuide = null;
+    if (g.root.parent === this.group) this.group.remove(g.root);
+    if (g.surfaceMesh) g.surfaceMesh.material = this._surfaceMat;
+    this._setActiveGuideObject(g);
+    return g;
+  }
+
+  _setPreviewGuideObject(guide) {
+    this.clearPreview();
+    this.previewGuide = guide;
+    if (guide?.root) this.group.add(guide.root);
+  }
+
+  clearPreview() {
+    if (this.previewGuide?.root) {
+      this.previewGuide.root.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+      this.group.remove(this.previewGuide.root);
+    }
+    this.previewGuide = null;
   }
 
   _setActiveGuideObject(guide) {
@@ -154,10 +360,8 @@ export class Guide3DManager {
     }
   }
 
-  /**
-   * Restaura una guía previa (para Deshacer / Rehacer o cargar guía guardada).
-   */
   restoreGuide(guide) {
+    this.clearPreview();
     if (!guide) {
       this._setActiveGuideObject(null);
       return;
@@ -165,9 +369,6 @@ export class Guide3DManager {
     this._setActiveGuideObject(guide);
   }
 
-  /**
-   * Cierra la Guía 3D activa (botón × de Feather) y devuelve el objeto para poder deshacer.
-   */
   closeGuide() {
     if (!this.activeGuide) return null;
     const prev = this.activeGuide;
@@ -178,38 +379,23 @@ export class Guide3DManager {
     return prev;
   }
 
-  /**
-   * Guarda una copia de la Guía 3D actual en la lista de guías guardadas (deslizar × hacia arriba).
-   */
   saveCurrentGuide() {
     if (!this.activeGuide) return null;
-    const g = this.activeGuide;
-    const saved = {
-      id: this._nextGuideId++,
-      originPoints: g.originPoints.map((p) => p.clone()),
-      extrudeDir: g.extrudeDir.clone(),
-      depth: g.depth,
-      bendAmount: g.bendAmount,
-    };
-    this.savedGuides.push(saved);
-    return saved;
+    this.savedGuides.push(this.activeGuide);
+    return this.activeGuide;
   }
 
-  /**
-   * Dobla la Guía 3D activa desde la línea naranja de origen.
-   */
   applyBendFromDrag(deltaYNorm) {
-    if (!this.activeGuide) return;
+    if (!this.activeGuide || this.activeGuide.kind !== 'extrude') return;
     this.activeGuide.bendAmount = THREE.MathUtils.clamp(
       this.activeGuide.bendAmount + deltaYNorm * 2.0,
       -1.5,
       1.5
     );
-    this._rebuildGuideMesh(this.activeGuide);
+    this._rebuildExtrudeGuideMesh(this.activeGuide);
   }
 
   _evalSurfaceOffset(vNorm, depth, extrudeDir, bendAmount, bendNormal) {
-    // vNorm en [-0.35, +0.65] -> la línea naranja queda justo donde el usuario trazó (vNorm = 0)
     const dist = vNorm * depth;
     const bendDisp = vNorm * vNorm * Math.sign(vNorm || 1) * bendAmount * depth * 0.35;
     return new THREE.Vector3()
@@ -217,7 +403,7 @@ export class Guide3DManager {
       .addScaledVector(bendNormal, bendDisp);
   }
 
-  _rebuildGuideMesh(guide) {
+  _rebuildExtrudeGuideMesh(guide) {
     while (guide.root.children.length > 0) {
       const c = guide.root.children[0];
       c.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
@@ -247,7 +433,7 @@ export class Guide3DManager {
       const u = iu / Math.max(1, uCount - 1);
       for (let iv = 0; iv < vCount; iv++) {
         const vFrac = iv / DEPTH_SEGMENTS;
-        const vNorm = -0.35 + vFrac; // rango [-0.35, +0.65]
+        const vNorm = -0.35 + vFrac;
         const off = this._evalSurfaceOffset(vNorm, guide.depth, guide.extrudeDir, guide.bendAmount, bendNormal);
         const idx = iu * vCount + iv;
         positions[idx * 3] = p0.x + off.x;
@@ -279,7 +465,6 @@ export class Guide3DManager {
     guide.root.add(surfaceMesh);
     guide.surfaceMesh = surfaceMesh;
 
-    // Líneas de sección en cuadrícula suave sobre la hoja 3D (idénticas a Feather 3D)
     const segCoords = [];
     const uStep = Math.max(1, Math.floor((uCount - 1) / 6));
     for (let iu = 0; iu < uCount; iu += uStep) {
@@ -287,13 +472,11 @@ export class Guide3DManager {
         segCoords.push(...gridPoint(iu, iv), ...gridPoint(iu, iv + 1));
       }
     }
-    // Asegurar borde final en u
     if ((uCount - 1) % uStep !== 0) {
       for (let iv = 0; iv < DEPTH_SEGMENTS; iv++) {
         segCoords.push(...gridPoint(uCount - 1, iv), ...gridPoint(uCount - 1, iv + 1));
       }
     }
-    // Secciones transversales en v
     const vStep = Math.max(1, Math.floor(DEPTH_SEGMENTS / 5));
     for (let iv = 0; iv <= DEPTH_SEGMENTS; iv += vStep) {
       for (let iu = 0; iu < uCount - 1; iu++) {
@@ -308,7 +491,6 @@ export class Guide3DManager {
     guide.root.add(gridLines);
     guide.gridLines = gridLines;
 
-    // Línea de origen NARANJA justo sobre el perfil trazado por el usuario (vNorm = 0)
     const originCoords = [];
     for (const p of pts) originCoords.push(p.x, p.y, p.z);
     const originGeo = new LineGeometry();
@@ -320,10 +502,11 @@ export class Guide3DManager {
   }
 
   /**
-   * Proyecta un punto 2D de pantalla sobre la Guía 3D activa (funciona en ambas caras y en guías curvas).
+   * Proyecta un punto 2D de pantalla sobre la Guía 3D activa (extruida, Loft o Primitiva).
    */
   projectScreenToGuide(x, y, viewW, viewH, camera) {
     if (!this.activeGuide?.surfaceMesh) return null;
+    this.activeGuide.root.updateMatrixWorld(true);
     this._ndc.set((x / Math.max(1, viewW)) * 2 - 1, -(y / Math.max(1, viewH)) * 2 + 1);
     this._raycaster.setFromCamera(this._ndc, camera);
 
@@ -335,16 +518,15 @@ export class Guide3DManager {
       ? hit.face.normal.clone().transformDirection(this.activeGuide.surfaceMesh.matrixWorld).normalize()
       : new THREE.Vector3(0, 0, 1);
 
-    // Orientar la normal hacia la cámara para que la cinta se vea bien desde ambos lados
     const toCam = camera.position.clone().sub(hit.point);
     if (normal.dot(toCam) < 0) normal.negate();
 
-    // Pequeño offset (0.004m) para evitar z-fighting sobre la hoja translúcida
-    const point = hit.point.clone().addScaledVector(normal, 0.004);
+    const point = hit.point.clone().addScaledVector(normal, 0.006);
     return { point, normal };
   }
 
   clearAll() {
+    this.clearPreview();
     if (this.activeGuide?.root) {
       this.activeGuide.root.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
       this.group.remove(this.activeGuide.root);

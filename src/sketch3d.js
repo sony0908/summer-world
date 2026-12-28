@@ -7,10 +7,9 @@ import { Guide3DManager } from './sketch3d/Guide3DManager.js';
 import { Stroke3DManager } from './sketch3d/Stroke3DManager.js';
 
 const DARK_MODE_KEY = 'sketch3d_dark_mode_v1';
-const ORBIT_NEW_FACE_DEG = 16; // Ángulo mínimo de órbita para iniciar una nueva cara automáticamente
 
 // =========================================================================
-// 1. LIENZO 3D VACÍO ESTILO FEATHER 3D ("Dibuja de frente. Orbita. Dibuja.")
+// 1. LIENZO 3D FIEL A FEATHER 3D (PASO 1: GUÍA 3D -> PASO 2: DIBUJAR EN GUÍA)
 // =========================================================================
 const stageEl = document.getElementById('sketch-stage');
 const overlay2D = document.getElementById('sketch-overlay-2d');
@@ -25,22 +24,15 @@ const btnPenTest = document.getElementById('btn-sk-pen-test');
 const remoteJoystickEl = document.getElementById('remote-joystick');
 const rjPadEl = document.getElementById('rj-pad');
 const rjKnobEl = document.getElementById('rj-knob');
-const snapDotEl = document.getElementById('sk-snap-dot');
 
-function updateSnapDot(snap) {
-  if (!snapDotEl) return;
-  if (!snap) {
-    snapDotEl.classList.remove('show', 'edge');
-    return;
-  }
-  snapDotEl.style.transform = `translate3d(${snap.sx.toFixed(1)}px, ${snap.sy.toFixed(1)}px, 0)`;
-  snapDotEl.classList.toggle('edge', snap.kind === 'edge');
-  snapDotEl.classList.add('show');
-}
+const btnGuideClose = document.getElementById('btn-guide-close');
+const guideCloseLabel = document.getElementById('guide-close-label');
+const guideHintPill = document.getElementById('guide-hint-pill');
+const modePillEl = document.getElementById('sketch-mode-pill');
 
 if (versionEl) {
   const tag = typeof __STUDIO_BUILD__ !== 'undefined' ? __STUDIO_BUILD__ : 'dev';
-  versionEl.textContent = `Sketch3D ${tag} · Ctrl+Shift+R`;
+  versionEl.textContent = `Feather Web ${tag} · Ctrl+Shift+R`;
 }
 
 let toastTimer = null;
@@ -112,12 +104,26 @@ btnLiteEl?.addEventListener('click', () => {
 });
 
 // =========================================================================
-// 3. GUÍA SILENCIOSA + TRAZOS + HOLD-TO-CLEAN + MODO OSCURO
+// 3. GUÍA 3D FIEL A FEATHER + TRAZOS + MODO OSCURO
 // =========================================================================
 const guideManager = new Guide3DManager(scene);
 const strokeManager = new Stroke3DManager(scene, overlay2D, guideManager);
 strokeManager.resizeOverlay(window.innerWidth, window.innerHeight);
 strokeManager.onHoldClean((msg) => showToast(msg));
+
+function syncGuideUI() {
+  const hasGuide = guideManager.hasGuide;
+  btnGuideClose?.classList.toggle('hidden', !hasGuide);
+  guideHintPill?.classList.toggle('hidden', hasGuide);
+  modePillEl?.classList.toggle('hidden', !hasGuide);
+  if (!hasGuide && activeTool === 'bend') {
+    setActiveTool('ink');
+  }
+  if (guideCloseLabel) {
+    guideCloseLabel.textContent = 'Guía 3D';
+  }
+}
+strokeManager.onGuideStateChange(() => syncGuideUI());
 
 let isDarkMode = false;
 function setDarkMode(dark, { silent = false } = {}) {
@@ -136,7 +142,7 @@ function setDarkMode(dark, { silent = false } = {}) {
 }
 btnDarkEl?.addEventListener('click', () => setDarkMode(!isDarkMode));
 
-// Herramienta activa: 'ink' | 'paint' | 'select' | 'bend' | 'eraser'
+// Herramienta activa: 'ink' | 'paint' | 'eraser' | 'select' | 'bend'
 let activeTool = 'ink';
 let selectedGroupId = null;
 
@@ -154,18 +160,8 @@ function setActiveTool(tool) {
   if (activeTool !== 'select') {
     setSelectedGroup(null);
   }
-
-  if (activeTool === 'bend') {
-    const lastPts = strokeManager.getLastStrokePoints();
-    if (!lastPts) {
-      showToast('Dibuja primero un trazo base para doblarlo');
-      setActiveTool('ink');
-      return;
-    }
-    guideManager.setBendMode(true, lastPts, camera);
-    showToast('Arrastra arriba/abajo para doblar la guía; luego vuelve a ✒ o 🎨');
-  } else {
-    guideManager.setBendMode(false);
+  if (activeTool === 'bend' && guideManager.hasGuide) {
+    showToast('Arrastra arriba/abajo para doblar la Guía 3D');
   }
 }
 
@@ -173,7 +169,71 @@ document.querySelectorAll('[data-tool]').forEach((btn) => {
   btn.addEventListener('click', () => setActiveTool(btn.dataset.tool));
 });
 
-// Barra izquierda de pincel (Color / Grosor / Opacidad)
+// =========================================================================
+// 4. BOTÓN × DE GUÍA 3D (TOQUE = CERRAR · ←→ = OPACIDAD · ↑ = GUARDAR)
+// =========================================================================
+let gcDown = false;
+let gcStartX = 0;
+let gcStartY = 0;
+let gcStartOpacity = 0.22;
+let gcMode = 'tap'; // 'tap' | 'opacity' | 'save'
+
+btnGuideClose?.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  gcDown = true;
+  gcStartX = e.clientX;
+  gcStartY = e.clientY;
+  gcStartOpacity = guideManager.guideOpacity;
+  gcMode = 'tap';
+  try { btnGuideClose.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+});
+
+btnGuideClose?.addEventListener('pointermove', (e) => {
+  if (!gcDown || !guideManager.hasGuide) return;
+  const dx = e.clientX - gcStartX;
+  const dy = e.clientY - gcStartY;
+
+  if (gcMode === 'tap') {
+    if (dy < -24 && Math.abs(dy) > Math.abs(dx)) {
+      gcMode = 'save';
+      if (guideCloseLabel) guideCloseLabel.textContent = 'Soltar para guardar ↑';
+    } else if (Math.abs(dx) > 12) {
+      gcMode = 'opacity';
+    }
+  }
+
+  if (gcMode === 'opacity') {
+    const nextOp = THREE.MathUtils.clamp(gcStartOpacity + dx / 220, 0, 0.68);
+    guideManager.setOpacity(nextOp);
+    if (guideCloseLabel) guideCloseLabel.textContent = `Opacidad ${Math.round((nextOp / 0.68) * 100)}%`;
+  }
+});
+
+const endGuideCloseGesture = () => {
+  if (!gcDown) return;
+  gcDown = false;
+  if (gcMode === 'tap') {
+    const closed = guideManager.closeGuide();
+    if (closed) {
+      strokeManager.recordGuideClose(closed);
+      showToast('Guía cerrada · Traza la siguiente Guía 3D');
+    }
+  } else if (gcMode === 'save') {
+    const saved = guideManager.saveCurrentGuide();
+    if (saved) showToast(`Guía guardada (${guideManager.savedGuides.length})`);
+    if (guideCloseLabel) guideCloseLabel.textContent = 'Guía 3D';
+  } else if (gcMode === 'opacity') {
+    if (guideCloseLabel) guideCloseLabel.textContent = 'Guía 3D';
+  }
+  syncGuideUI();
+};
+
+btnGuideClose?.addEventListener('pointerup', endGuideCloseGesture);
+btnGuideClose?.addEventListener('pointercancel', endGuideCloseGesture);
+
+// =========================================================================
+// 5. BARRA IZQUIERDA DE PINCEL (COLOR + SLIDERS VERTICALES DIRECTOS)
+// =========================================================================
 const btnColorDot = document.getElementById('btn-sk-color');
 const inpColor = document.getElementById('inp-sk-color');
 const slWidth = document.getElementById('sl-sk-width');
@@ -190,13 +250,9 @@ function setBrushColor(hex) {
   });
 }
 
-function toggleBrushPopover() {
+btnColorDot?.addEventListener('click', () => {
   brushPopover?.classList.toggle('hidden');
-}
-
-btnColorDot?.addEventListener('click', toggleBrushPopover);
-document.getElementById('btn-w-toggle')?.addEventListener('click', toggleBrushPopover);
-document.getElementById('btn-op-toggle')?.addEventListener('click', toggleBrushPopover);
+});
 
 document.querySelectorAll('#sk-swatches .swatch').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -234,9 +290,8 @@ document.getElementById('btn-sk-redo')?.addEventListener('click', () => {
 document.getElementById('btn-sk-clear')?.addEventListener('click', () => {
   setSelectedGroup(null);
   strokeManager.clearAll();
-  guideManager.clearBendGuide();
-  guideManager.hasFace = false;
-  pendingNewFace = true;
+  guideManager.clearAll();
+  syncGuideUI();
   showToast('Lienzo en blanco');
 });
 
@@ -244,11 +299,10 @@ document.getElementById('btn-sk-reset-cam')?.addEventListener('click', () => {
   pivot.set(0, 1.6, 0);
   camera.position.set(0, 2.4, 9.5);
   camera.lookAt(pivot);
-  pendingNewFace = true;
 });
 
 // =========================================================================
-// 4. CONTROL REMOTO JOYSTICK EN EL BORDE (MOVER / ROTAR / ESCALAR GRUPO)
+// 6. CONTROL REMOTO JOYSTICK EN EL BORDE (MOVER / ROTAR / ESCALAR GRUPO)
 // =========================================================================
 document.getElementById('btn-rj-close')?.addEventListener('click', () => setSelectedGroup(null));
 document.getElementById('btn-rj-zf')?.addEventListener('click', () => {
@@ -286,7 +340,6 @@ rjPadEl?.addEventListener('pointermove', (e) => {
   const dy = e.clientY - rjLastY;
   rjLastX = e.clientX;
   rjLastY = e.clientY;
-  // Mover en ejes de cámara (derecha / arriba)
   const right = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 0);
   const up = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 1);
   const move = right.multiplyScalar(dx * 0.015).add(up.multiplyScalar(-dy * 0.015));
@@ -311,7 +364,7 @@ rjPadEl?.addEventListener('pointerup', endRjDrag);
 rjPadEl?.addEventListener('pointercancel', endRjDrag);
 
 // =========================================================================
-// 5. PANEL DE PRUEBA SURFACE PEN (COLAPSABLE)
+// 7. PANEL DE PRUEBA SURFACE PEN (COLAPSABLE)
 // =========================================================================
 const penTestPanel = new PenTestPanel(document.getElementById('pen-test-mount'));
 let penTestOpen = false;
@@ -326,25 +379,15 @@ try {
   if (localStorage.getItem(DARK_MODE_KEY) === '1') setDarkMode(true, { silent: true });
 } catch { /* ignore */ }
 
+syncGuideUI();
+
 // =========================================================================
-// 6. MECÁNICA CORE FEATHER: "ORBITAR = NUEVA CARA AUTOMÁTICA"
+// 8. NAVEGACIÓN LIBRE (ORBITAR NUNCA CAMBIA NI MUEVE LA GUÍA 3D ACTIVA)
 // =========================================================================
 const _orbitOffset = new THREE.Vector3();
 const _orbitSpherical = new THREE.Spherical();
 const _panRight = new THREE.Vector3();
 const _panUp = new THREE.Vector3();
-const _lastFaceViewDir = new THREE.Vector3(0, 0, -1);
-const _curViewDir = new THREE.Vector3();
-let pendingNewFace = true;
-
-function markOrbitCameraChanged() {
-  camera.getWorldDirection(_curViewDir).normalize();
-  const dot = THREE.MathUtils.clamp(_curViewDir.dot(_lastFaceViewDir), -1, 1);
-  const angleDeg = THREE.MathUtils.radToDeg(Math.acos(dot));
-  if (angleDeg >= ORBIT_NEW_FACE_DEG) {
-    pendingNewFace = true;
-  }
-}
 
 function applyOrbit(dx, dy) {
   _orbitOffset.copy(camera.position).sub(pivot);
@@ -354,7 +397,6 @@ function applyOrbit(dx, dy) {
   _orbitOffset.setFromSpherical(_orbitSpherical);
   camera.position.copy(pivot).add(_orbitOffset);
   camera.lookAt(pivot);
-  markOrbitCameraChanged();
 }
 
 function applyPinchPan(scaleDelta, dx, dy) {
@@ -384,13 +426,20 @@ const penInput = new SurfacePenInput(renderer.domElement, {
   onStrokeStart: (pt) => {
     brushPopover?.classList.add('hidden');
 
-    // 1) Modo Doblar guía (solo bajo demanda para formas redondas)
-    if (activeTool === 'bend') {
+    // Goma (extremo goma del Surface Pen o herramienta Borrador)
+    if (pt.isEraser || activeTool === 'eraser') {
+      isErasingDrag = true;
+      strokeManager.eraseAtScreen(pt.x, pt.y, window.innerWidth, window.innerHeight, camera);
+      return;
+    }
+
+    // Modo Doblar Guía 3D
+    if (activeTool === 'bend' && guideManager.hasGuide) {
       bendDragY = pt.y;
       return;
     }
 
-    // 2) Modo Seleccionar grupo -> abre Joystick remoto en el borde
+    // Modo Seleccionar grupo -> abre Joystick remoto en el borde
     if (activeTool === 'select') {
       const picked = strokeManager.pickStrokeAtScreen(pt.x, pt.y, window.innerWidth, window.innerHeight, camera);
       if (picked) {
@@ -402,48 +451,20 @@ const penInput = new SurfacePenInput(renderer.domElement, {
       return;
     }
 
-    // 3) Goma (extremo goma del Surface Pen o herramienta Goma)
-    if (pt.isEraser || activeTool === 'eraser') {
-      isErasingDrag = true;
-      strokeManager.eraseAtScreen(pt.x, pt.y, window.innerWidth, window.innerHeight, camera);
+    isErasingDrag = false;
+
+    // CICLO REAL DE FEATHER 3D:
+    // Paso 1: si NO hay Guía 3D abierta, tu trazo crea la Guía 3D
+    if (!guideManager.hasGuide) {
+      strokeManager.beginStroke(pt, 'guide');
       return;
     }
 
-    // 4) Buscar imán magnético (esquina o línea existente) ANTES de alinear cara
-    const mode = activeTool === 'paint' ? 'paint' : 'ink';
-    const startSnap =
-      mode === 'ink'
-        ? strokeManager.findMagneticSnap(pt.x, pt.y, window.innerWidth, window.innerHeight, camera)
-        : null;
-
-    // Regla core: si orbitaste con los dedos, el próximo trazo inicia automáticamente
-    // una nueva cara mirando a tu nueva vista, anclada al punto magnético exacto (o al dibujo existente)
-    if (pendingNewFace && !guideManager.bendGuide) {
-      const anchor = startSnap
-        ? startSnap.point3D.clone()
-        : strokeManager.findAnchorPointOnExistingStrokes(
-            pt.x, pt.y, window.innerWidth, window.innerHeight, camera, pivot
-          );
-      guideManager.alignFaceToView(camera, anchor);
-      camera.getWorldDirection(_lastFaceViewDir).normalize();
-      if (strokeManager.strokes.length > 0) strokeManager.startNewGroup();
-      pendingNewFace = false;
-    }
-
-    let activeStart3D = null;
-    if (!startSnap && mode === 'ink') {
-      const hitStart = guideManager.projectScreenToActiveFace(
-        pt.x, pt.y, window.innerWidth, window.innerHeight, camera, pivot
-      );
-      if (hitStart) activeStart3D = hitStart.point;
-    }
-
-    isErasingDrag = false;
-    updateSnapDot(startSnap);
-    strokeManager.beginStroke(pt, mode, startSnap, activeStart3D);
+    // Paso 2: si SÍ hay Guía 3D abierta, dibujas o pintas sobre ella
+    strokeManager.beginStroke(pt, activeTool === 'paint' ? 'paint' : 'ink');
   },
   onStrokePoint: (pt) => {
-    if (activeTool === 'bend') {
+    if (activeTool === 'bend' && guideManager.hasGuide) {
       const dyNorm = (bendDragY - pt.y) / Math.max(120, window.innerHeight * 0.4);
       bendDragY = pt.y;
       guideManager.applyBendFromDrag(dyNorm);
@@ -454,24 +475,18 @@ const penInput = new SurfacePenInput(renderer.domElement, {
       strokeManager.eraseAtScreen(pt.x, pt.y, window.innerWidth, window.innerHeight, camera);
       return;
     }
-    if (activeTool === 'ink') {
-      const endSnap = strokeManager.findMagneticSnap(
-        pt.x, pt.y, window.innerWidth, window.innerHeight, camera,
-        { includeActiveStart: true }
-      );
-      strokeManager.setLiveEndSnap(endSnap);
-      updateSnapDot(endSnap);
-    }
     strokeManager.appendPoint(pt);
   },
   onStrokeEnd: () => {
-    updateSnapDot(null);
     if (activeTool === 'bend' || activeTool === 'select') return;
     if (isErasingDrag) {
       isErasingDrag = false;
       return;
     }
-    strokeManager.endStroke(window.innerWidth, window.innerHeight, camera, pivot);
+    const res = strokeManager.endStroke(window.innerWidth, window.innerHeight, camera, pivot);
+    if (res?.kind === 'guide') {
+      showToast('Guía 3D lista · Orbita y dibuja encima (toca × para cerrarla)');
+    }
   },
   onUndo: () => {
     if (strokeManager.undo()) showToast('Deshacer');
@@ -481,17 +496,6 @@ const penInput = new SurfacePenInput(renderer.domElement, {
   },
 });
 penInput.attach();
-
-// Vista previa magnética al pasar el lápiz o cursor cerca de una esquina antes de tocar
-renderer.domElement.addEventListener('pointermove', (e) => {
-  if (e.buttons !== 0 || rmbOrbit || activeTool !== 'ink' || strokeManager._isDrawing) return;
-  if (e.pointerType === 'touch') return;
-  const hoverSnap = strokeManager.findMagneticSnap(
-    e.clientX, e.clientY, window.innerWidth, window.innerHeight, camera
-  );
-  updateSnapDot(hoverSnap);
-});
-renderer.domElement.addEventListener('pointerleave', () => updateSnapDot(null));
 
 // Fallback PC ratón (rueda = zoom, clic derecho = rotar)
 let rmbOrbit = false;
@@ -506,7 +510,6 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
     rmbOrbit = true;
     rmbX = e.clientX;
     rmbY = e.clientY;
-    updateSnapDot(null);
   }
 });
 window.addEventListener('pointermove', (e) => {
@@ -536,19 +539,15 @@ window.addEventListener('resize', () => {
 });
 
 // =========================================================================
-// 7. BUCLE DE RENDER + FADE SUAVE DE GUÍA + FPS EN VIVO
+// 9. BUCLE DE RENDER + FPS EN VIVO
 // =========================================================================
 let fpsFrames = 0;
 let fpsStart = performance.now();
-let lastFrameMs = performance.now();
 
 function animate() {
   requestAnimationFrame(animate);
   const now = performance.now();
-  const dt = Math.min(0.05, (now - lastFrameMs) / 1000);
-  lastFrameMs = now;
 
-  guideManager.update(dt);
   renderer.render(scene, camera);
 
   fpsFrames++;

@@ -4,21 +4,31 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2323252a'/%3E%3Cpath d='M8 22l3-9 11-5 2 2-5 11-9 3z' fill='%23f2efe8'/%3E%3C/svg%3E" />
-  <title>Sketch3D — Dibujo 3D</title>
+  <title>Sketch3D — Feather Web</title>
 </head>
 <body>
   <!-- Lienzo 3D vacío protagonista + Overlay 2D de baja latencia -->
   <div id="sketch-stage"></div>
   <canvas id="sketch-overlay-2d" aria-hidden="true"></canvas>
-  <div id="sk-snap-dot" aria-hidden="true"></div>
 
-  <!-- Barra superior mínima (igual al reel de Feather 3D) -->
+  <!-- Barra superior mínima (fiel a Feather 3D) -->
   <header id="sketch-topbar">
     <div class="tb-capsule">
       <a href="./studio.html" class="ic-btn" title="Volver al Estudio">⌂</a>
       <button id="btn-sk-reset-cam" class="ic-btn" type="button" title="Centrar vista">🎯</button>
       <button id="btn-sk-clear" class="ic-btn danger" type="button" title="Limpiar lienzo">🗑</button>
     </div>
+
+    <!-- Botón × flotante de Guía 3D (fiel a Feather: toque = cerrar guía, arrastrar ←→ = opacidad, ↑ = guardar) -->
+    <button
+      id="btn-guide-close"
+      class="guide-close-pill hidden"
+      type="button"
+      title="Toque: cerrar Guía 3D · Deslizar ←→: opacidad · Deslizar ↑: guardar guía"
+    >
+      <span class="gc-x">×</span>
+      <span id="guide-close-label" class="gc-lbl">Guía 3D</span>
+    </button>
 
     <div class="tb-capsule">
       <button id="btn-sk-mirror" class="ic-btn" type="button" title="Simetría espejo">🪞</button>
@@ -29,19 +39,20 @@
     </div>
   </header>
 
-  <!-- Barra fina izquierda (Color, Grosor, Opacidad %, Goma + Undo/Redo) -->
+  <!-- Barra izquierda fiel a Feather 3D: Color + Sliders verticales directos de Grosor y Opacidad + Undo/Redo -->
   <nav id="sketch-dock" aria-label="Pincel">
     <div class="dock-capsule">
       <button id="btn-sk-color" class="color-dot-btn" type="button" title="Color" style="background:#2b241d"></button>
-      <div class="dock-metric" title="Grosor">
-        <button id="btn-w-toggle" class="ic-btn sm" type="button">●</button>
+
+      <div class="v-slider-wrap" title="Grosor del pincel">
         <span id="val-sk-width" class="dock-num">32</span>
+        <input id="sl-sk-width" class="v-slider" type="range" min="0.015" max="0.14" step="0.005" value="0.032" orient="vertical" />
       </div>
-      <div class="dock-metric" title="Opacidad">
-        <button id="btn-op-toggle" class="ic-btn sm" type="button">◐</button>
+
+      <div class="v-slider-wrap" title="Opacidad del pincel">
         <span id="val-sk-opacity" class="dock-num">100%</span>
+        <input id="sl-sk-opacity" class="v-slider" type="range" min="0.15" max="1" step="0.05" value="1" orient="vertical" />
       </div>
-      <button type="button" class="ic-btn" data-tool="eraser" title="Goma (o extremo goma del lápiz)">🧹</button>
     </div>
 
     <div class="dock-capsule">
@@ -50,8 +61,8 @@
     </div>
   </nav>
 
-  <!-- Popover compacto de Color / Grosor / Opacidad (solo al tocar) -->
-  <div id="brush-popover" class="sk-popover hidden" aria-label="Color y pincel">
+  <!-- Popover compacto de Color (solo al tocar el círculo de color) -->
+  <div id="brush-popover" class="sk-popover hidden" aria-label="Color">
     <div class="swatch-grid" id="sk-swatches">
       <button type="button" class="swatch active" data-color="#2b241d" style="background:#2b241d" title="Tinta grafito"></button>
       <button type="button" class="swatch" data-color="#e8e2d5" style="background:#e8e2d5" title="Tiza crema"></button>
@@ -63,25 +74,23 @@
       <button type="button" class="swatch" data-color="#d8a24a" style="background:#d8a24a" title="Ocre cálido"></button>
       <input id="inp-sk-color" type="color" value="#2b241d" title="Color libre" />
     </div>
-    <div class="pop-slider-row">
-      <span>Grosor</span>
-      <input id="sl-sk-width" type="range" min="0.015" max="0.14" step="0.005" value="0.032" />
-    </div>
-    <div class="pop-slider-row">
-      <span>Opacidad</span>
-      <input id="sl-sk-opacity" type="range" min="0.15" max="1" step="0.05" value="1" />
-    </div>
   </div>
 
-  <!-- Cápsula contextual inferior (diminuta, igual al reel) -->
-  <div id="sketch-mode-pill" aria-label="Herramienta">
+  <!-- Cápsula contextual inferior (cambia entre Paso 1: Crear Guía 3D y Paso 2: Dibujar sobre Guía) -->
+  <div id="guide-hint-pill" class="guide-hint-pill">
+    <span class="gh-dot"></span>
+    <span>Paso 1 · Traza una línea o curva para crear tu <strong>Guía 3D</strong></span>
+  </div>
+
+  <div id="sketch-mode-pill" class="hidden" aria-label="Herramientas sobre Guía 3D">
     <button type="button" class="mode-ic active" data-tool="ink" title="Lápiz (mantén 400ms para enderezar)">✒</button>
-    <button type="button" class="mode-ic" data-tool="paint" title="Pintura acuarela / color plano">🎨</button>
+    <button type="button" class="mode-ic" data-tool="paint" title="Pincel ancho / relleno">🎨</button>
+    <button type="button" class="mode-ic" data-tool="eraser" title="Borrador (o extremo goma del lápiz)">🧹</button>
     <button type="button" class="mode-ic" data-tool="select" title="Seleccionar grupo para mover/rotar/escalar">✥</button>
-    <button type="button" class="mode-ic" data-tool="bend" title="Doblar guía (solo para formas redondas: pez, árbol, farol)">〰</button>
+    <button type="button" class="mode-ic" data-tool="bend" title="Doblar Guía 3D desde la línea naranja">〰</button>
   </div>
 
-  <!-- Control remoto Joystick en el borde inferior derecho (solo visible al seleccionar un grupo; nunca tapa el dibujo) -->
+  <!-- Control remoto Joystick en el borde inferior derecho (solo visible al seleccionar un grupo) -->
   <aside id="remote-joystick" class="sk-popover hidden" aria-label="Control remoto de grupo">
     <div class="rj-head">
       <span>Control de grupo</span>
@@ -100,13 +109,16 @@
     </div>
   </aside>
 
-  <!-- Popover colapsable del Panel de Prueba Surface Pen -->
-  <aside id="pen-test-popover" class="sk-popover hidden" aria-label="Panel de prueba Surface Pen">
+  <!-- Popover de prueba Surface Pen -->
+  <div id="pen-test-popover" class="sk-popover hidden">
     <div id="pen-test-mount"></div>
-  </aside>
+  </div>
 
+  <!-- Toast breve y discreto -->
   <div id="sk-toast" role="status" aria-live="polite"></div>
-  <div id="sk-version" aria-hidden="true"></div>
+
+  <!-- Versión discreta esquina inferior izquierda -->
+  <div id="sk-version"></div>
 
   <script type="module" src="/src/sketch3d.js"></script>
 </body>

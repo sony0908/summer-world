@@ -260,31 +260,93 @@ body.dark-canvas {
   gap: 4px;
 }
 
-/* Indicador magnético sutil al acercarse a una esquina o línea existente */
-#sk-snap-dot {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 14px;
-  height: 14px;
-  margin-left: -7px;
-  margin-top: -7px;
+/* Botón × flotante de Guía 3D (fiel a Feather 3D: toque = cerrar, ←→ = opacidad, ↑ = guardar) */
+.guide-close-pill {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px 5px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(242, 125, 38, 0.45);
+  background: rgba(34, 36, 40, 0.90);
+  color: #f4f3ef;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: none;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+  backdrop-filter: blur(10px);
+}
+.guide-close-pill.hidden {
+  display: none;
+}
+.guide-close-pill .gc-x {
+  width: 20px;
+  height: 20px;
   border-radius: 50%;
-  border: 2px solid #ff7a18;
-  background: rgba(255, 122, 24, 0.22);
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85);
+  background: #f27d26;
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  line-height: 1;
+}
+.guide-close-pill:hover {
+  background: rgba(46, 48, 54, 0.95);
+}
+
+/* Sliders verticales directos en la barra izquierda (fiel a Feather 3D) */
+.v-slider-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 0;
+}
+.v-slider {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  width: 22px;
+  height: 76px;
+  accent-color: #f27d26;
+  cursor: pointer;
+  touch-action: none;
+}
+
+/* Píldora inferior de Paso 1 (cuando aún no hay Guía 3D abierta) */
+.guide-hint-pill {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(34, 36, 40, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #ecebe7;
+  font-size: 12px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.20);
+  backdrop-filter: blur(10px);
   pointer-events: none;
-  z-index: 25;
-  opacity: 0;
-  will-change: transform, opacity;
-  transition: opacity 0.08s ease;
 }
-#sk-snap-dot.show {
-  opacity: 1;
+.guide-hint-pill.hidden {
+  display: none;
 }
-#sk-snap-dot.edge {
-  border-color: #3b82f6;
-  background: rgba(59, 130, 246, 0.22);
+.guide-hint-pill .gh-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #f27d26;
+  box-shadow: 0 0 0 3px rgba(242, 125, 38, 0.25);
+}
+#sketch-mode-pill.hidden {
+  display: none;
 }
 
 /* Popovers oscuros flotantes */

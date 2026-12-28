@@ -709,6 +709,11 @@ const endRjDrag = () => {
 rjPadEl?.addEventListener('pointerup', endRjDrag);
 rjPadEl?.addEventListener('pointercancel', endRjDrag);
 
+// Bloquear menú contextual al mantener presionado (Windows Ink / táctil) en joystick y controles
+window.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+});
+
 // =========================================================================
 // 8. PANEL DE PRUEBA SURFACE PEN
 // =========================================================================

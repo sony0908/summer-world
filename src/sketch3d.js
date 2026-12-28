@@ -126,7 +126,7 @@ strokeManager.onHoldClean((msg) => showToast(msg));
 
 let guideCreateMode = 'draw'; // 'draw' | 'loft' | 'primitive'
 let loftSelectedIds = [];
-let selectedPrimitive = 'sphere';
+let selectedPrimitive = 'cube';
 
 let activeTool = 'draw'; // 'draw' | 'eraser' | 'select' | 'bend'
 let eraserMode = 'erase'; // 'erase' (parcial) | 'vacuum' (aspiradora completa)
@@ -558,6 +558,11 @@ document.getElementById('btn-sk-clear')?.addEventListener('click', () => {
 });
 
 document.getElementById('btn-sk-reset-cam')?.addEventListener('click', () => {
+  if (guideManager.hasGuide || guideManager.previewGuide) {
+    framePerpendicularToGuide();
+    return;
+  }
+  camAnim = null;
   pivot.set(0, 1.6, 0);
   camera.position.set(0, 2.4, 9.5);
   camera.lookAt(pivot);
@@ -644,14 +649,35 @@ try {
 syncGuideUI();
 
 // =========================================================================
-// 9. NAVEGACIÓN LIBRE + INTERACCIÓN LÁPIZ (FEATHER 2-STEP + LOFT + ERASE/VACUUM)
+// 9. NAVEGACIÓN LIBRE + ENCUADRE PERPENDICULAR (DOBLE TOQUE DEDO / 🎯 / F)
 // =========================================================================
 const _orbitOffset = new THREE.Vector3();
 const _orbitSpherical = new THREE.Spherical();
 const _panRight = new THREE.Vector3();
 const _panUp = new THREE.Vector3();
 
+let camAnim = null; // { startMs, durMs, fromPos, toPos, fromPivot, toPivot }
+
+function framePerpendicularToGuide() {
+  const view = guideManager.getPerpendicularView(camera);
+  if (!view) {
+    showToast('Crea una Guía 3D primero para encuadrar de frente');
+    return false;
+  }
+  camAnim = {
+    startMs: performance.now(),
+    durMs: 240,
+    fromPos: camera.position.clone(),
+    toPos: view.camPos,
+    fromPivot: pivot.clone(),
+    toPivot: view.pivot,
+  };
+  showToast('Vista perpendicular a la Guía 3D ✓');
+  return true;
+}
+
 function applyOrbit(dx, dy) {
+  camAnim = null;
   _orbitOffset.copy(camera.position).sub(pivot);
   _orbitSpherical.setFromVector3(_orbitOffset);
   _orbitSpherical.theta -= dx * 0.006;
@@ -662,6 +688,7 @@ function applyOrbit(dx, dy) {
 }
 
 function applyPinchPan(scaleDelta, dx, dy) {
+  camAnim = null;
   _orbitOffset.copy(camera.position).sub(pivot);
   const dist = _orbitOffset.length();
   const nextDist = THREE.MathUtils.clamp(dist / Math.max(0.5, Math.min(2, scaleDelta)), 1.6, 45);
@@ -693,6 +720,7 @@ const penInput = new SurfacePenInput(renderer.domElement, {
   },
   onOrbitDelta: (dx, dy) => applyOrbit(dx, dy),
   onPinchPan: (scaleDelta, dx, dy) => applyPinchPan(scaleDelta, dx, dy),
+  onDoubleTap: () => framePerpendicularToGuide(),
   onStrokeStart: (pt) => {
     brushPopover?.classList.add('hidden');
     presetsPopover?.classList.add('hidden');
@@ -730,7 +758,6 @@ const penInput = new SurfacePenInput(renderer.domElement, {
         return;
       }
       if (guideCreateMode === 'primitive') {
-        // En modo primitiva, el usuario elige tipo/tamaño y pulsa Listo
         return;
       }
       isErasingDrag = false;
@@ -783,7 +810,7 @@ const penInput = new SurfacePenInput(renderer.domElement, {
     }
     const res = strokeManager.endStroke(window.innerWidth, window.innerHeight, camera, pivot);
     if (res?.kind === 'guide') {
-      showToast('Guía 3D lista · Orbita y dibuja encima (× para cerrar)');
+      showToast('Guía 3D lista · Doble toque con el dedo para verla de frente');
     }
   },
   onUndo: () => {
@@ -825,6 +852,8 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     if (e.shiftKey) strokeManager.redo();
     else strokeManager.undo();
+  } else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'f') {
+    framePerpendicularToGuide();
   }
 });
 
@@ -837,7 +866,7 @@ window.addEventListener('resize', () => {
 });
 
 // =========================================================================
-// 10. BUCLE DE RENDER + FPS EN VIVO
+// 10. BUCLE DE RENDER + ANIMACIÓN SUAVE DE ENCUADRE + FPS EN VIVO
 // =========================================================================
 let fpsFrames = 0;
 let fpsStart = performance.now();
@@ -845,6 +874,15 @@ let fpsStart = performance.now();
 function animate() {
   requestAnimationFrame(animate);
   const now = performance.now();
+
+  if (camAnim) {
+    const t = Math.min(1, (now - camAnim.startMs) / camAnim.durMs);
+    const ease = 1 - Math.pow(1 - t, 3);
+    camera.position.lerpVectors(camAnim.fromPos, camAnim.toPos, ease);
+    pivot.lerpVectors(camAnim.fromPivot, camAnim.toPivot, ease);
+    camera.lookAt(pivot);
+    if (t >= 1) camAnim = null;
+  }
 
   renderer.render(scene, camera);
 

@@ -33,6 +33,9 @@ export class SurfacePenInput {
     this._prevPinchDist = 0;
     this._prevPinchCx = 0;
     this._prevPinchCy = 0;
+    this._lastSingleTapMs = 0;
+    this._lastSingleTapX = 0;
+    this._lastSingleTapY = 0;
 
     // Punto reutilizable para evitar alocaciones dentro de pointermove
     this._pointBuf = {
@@ -307,13 +310,27 @@ export class SurfacePenInput {
       if (this._touches.size === 2) {
         this._initPinchState();
       }
-      // Al soltar todos los dedos: detectar tap rápido de 2 dedos (Undo) o 3 dedos (Redo)
+      // Al soltar todos los dedos: detectar doble toque (1 dedo), Undo (2 dedos) o Redo (3 dedos)
       if (this._touches.size === 0) {
-        const elapsed = performance.now() - this._touchGestureStartMs;
+        const now = performance.now();
+        const elapsed = now - this._touchGestureStartMs;
         if (!this._touchMovedTooFar && elapsed <= TAP_MAX_DURATION_MS && !this.isPalmRejected()) {
-          if (this._maxConcurrentTouches === 2) {
+          if (this._maxConcurrentTouches === 1) {
+            const dtTap = now - this._lastSingleTapMs;
+            const distTap = Math.hypot(e.clientX - this._lastSingleTapX, e.clientY - this._lastSingleTapY);
+            if (dtTap > 0 && dtTap <= 340 && distTap <= 44) {
+              this._lastSingleTapMs = 0;
+              this.cb.onDoubleTap?.();
+            } else {
+              this._lastSingleTapMs = now;
+              this._lastSingleTapX = e.clientX;
+              this._lastSingleTapY = e.clientY;
+            }
+          } else if (this._maxConcurrentTouches === 2) {
+            this._lastSingleTapMs = 0;
             this.cb.onUndo?.();
           } else if (this._maxConcurrentTouches === 3) {
+            this._lastSingleTapMs = 0;
             this.cb.onRedo?.();
           }
         }

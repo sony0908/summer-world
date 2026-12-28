@@ -281,12 +281,19 @@ export class Guide3DManager {
   }
 
   // =========================================================================
-  // 3. CREAR GUÍA 3D PRIMITIVA (ESFERA, CILINDRO, CONO, ANILLO)
+  // 3. CREAR GUÍA 3D PRIMITIVA (PLANO, CUBO, PIRÁMIDE, ESFERA, CILINDRO, CONO, ANILLO)
   // =========================================================================
   buildPrimitiveGuide(type, center3D, size = 1.6, isPreview = true) {
     let geo;
     const s = Math.max(0.35, size);
-    if (type === 'cylinder') {
+    if (type === 'plane') {
+      geo = new THREE.PlaneGeometry(s * 2.4, s * 2.4, 8, 8);
+    } else if (type === 'cube') {
+      geo = new THREE.BoxGeometry(s * 1.8, s * 1.8, s * 1.8, 4, 4, 4);
+    } else if (type === 'pyramid') {
+      geo = new THREE.ConeGeometry(s * 1.15, s * 1.8, 4, 4, false);
+      geo.rotateY(Math.PI * 0.25);
+    } else if (type === 'cylinder') {
       geo = new THREE.CylinderGeometry(s * 0.65, s * 0.65, s * 2.1, 24, 8, false);
     } else if (type === 'cone') {
       geo = new THREE.ConeGeometry(s * 0.85, s * 2.1, 24, 8, false);
@@ -324,6 +331,97 @@ export class Guide3DManager {
       this._setActiveGuideObject(guide);
     }
     return guide;
+  }
+
+  /**
+   * Calcula posición de cámara y pivote exactamente PERPENDICULARES a la Guía 3D activa
+   * (al hacer doble toque con el dedo o pulsar Encuadrar).
+   */
+  getPerpendicularView(camera) {
+    const g = this.activeGuide || this.previewGuide;
+    if (!g?.surfaceMesh) return null;
+
+    g.root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(g.surfaceMesh);
+    if (box.isEmpty()) return null;
+
+    const center = new THREE.Vector3();
+    const size = new THREE.Vector3();
+    box.getCenter(center);
+    box.getSize(size);
+    const radius = Math.max(1.2, size.length() * 0.5);
+    const toCam = camera.position.clone().sub(center);
+    if (toCam.lengthSq() < 1e-4) toCam.set(0, 0, 1);
+    const toCamDir = toCam.clone().normalize();
+
+    const normal = new THREE.Vector3(0, 0, 1);
+
+    if (g.kind === 'extrude' && g.originPoints?.length >= 2) {
+      // Normal de la hoja extruida = producto cruz entre la dirección del perfil y extrudeDir
+      const pFirst = g.originPoints[0];
+      const pLast = g.originPoints[g.originPoints.length - 1];
+      const uVec = pLast.clone().sub(pFirst);
+      if (uVec.lengthSq() < 0.01 && g.originPoints.length >= 3) {
+        uVec.copy(g.originPoints[Math.floor(g.originPoints.length / 2)]).sub(pFirst);
+      }
+      normal.crossVectors(uVec, g.extrudeDir);
+      if (normal.lengthSq() < 1e-4) normal.copy(toCamDir);
+      else normal.normalize();
+      if (normal.dot(toCamDir) < 0) normal.negate();
+    } else if (g.kind === 'primitive') {
+      if (g.primitiveType === 'plane') {
+        normal.set(0, 0, 1).transformDirection(g.surfaceMesh.matrixWorld).normalize();
+        if (normal.dot(toCamDir) < 0) normal.negate();
+      } else if (g.primitiveType === 'cube') {
+        // Encuadrar perpendicular a la cara del cubo más cercana a la cámara actual
+        const axes = [
+          new THREE.Vector3(1, 0, 0), new THREE.Vector3(-1, 0, 0),
+          new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -1, 0),
+          new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, -1),
+        ];
+        let bestDot = -Infinity;
+        for (const ax of axes) {
+          const d = ax.dot(toCamDir);
+          if (d > bestDot) {
+            bestDot = d;
+            normal.copy(ax);
+          }
+        }
+      } else {
+        // Esfera, cilindro, cono, pirámide, anillo: nivelar horizonte manteniendo el ángulo horizontal actual
+        normal.set(toCamDir.x, 0, toCamDir.z);
+        if (normal.lengthSq() < 1e-4) normal.set(0, 0, 1);
+        else normal.normalize();
+      }
+    } else {
+      // Loft: promedio de normales de la malla orientado hacia la cámara
+      const nAttr = g.surfaceMesh.geometry?.getAttribute('normal');
+      if (nAttr && nAttr.count > 0) {
+        normal.set(0, 0, 0);
+        const tmp = new THREE.Vector3();
+        const step = Math.max(1, Math.floor(nAttr.count / 32));
+        for (let i = 0; i < nAttr.count; i += step) {
+          tmp.fromBufferAttribute(nAttr, i);
+          normal.add(tmp);
+        }
+        if (normal.lengthSq() < 1e-4) normal.copy(toCamDir);
+        else normal.normalize();
+        if (normal.dot(toCamDir) < 0) normal.negate();
+      } else {
+        normal.copy(toCamDir);
+      }
+    }
+
+    // Evitar gimbal lock exactamente en los polos (+Y / -Y) al usar camera.lookAt
+    if (Math.abs(normal.y) > 0.985) {
+      normal.x += 0.001;
+      normal.z += 0.08;
+      normal.normalize();
+    }
+
+    const dist = THREE.MathUtils.clamp(radius * 2.15, 4.2, 18.0);
+    const camPos = center.clone().addScaledVector(normal, dist);
+    return { pivot: center, camPos };
   }
 
   confirmPreviewAsActive() {

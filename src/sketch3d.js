@@ -6,6 +6,7 @@ import { PenTestPanel } from './sketch3d/PenTestPanel.js';
 import { Guide3DManager } from './sketch3d/Guide3DManager.js';
 import { Stroke3DManager } from './sketch3d/Stroke3DManager.js';
 import { StageResourcesManager } from './sketch3d/StageResourcesManager.js';
+import { GoogleDriveSync } from './studio/GoogleDriveSync.js';
 
 const DARK_MODE_KEY = 'sketch3d_dark_mode_v1';
 const PRESETS_KEY = 'feather_web_brush_presets_v1';
@@ -1577,7 +1578,151 @@ btnAiRun?.addEventListener('click', async () => {
 });
 
 // =========================================================================
-// 10. BUCLE DE RENDER + ANIMACIÓN SUAVE + TURNTABLE 360° + FPS EN VIVO
+// 9C. ANIMACIONES LIGERAS (BISAGRA / VIENTO) + GOOGLE DRIVE (PARA ESTUDIO)
+// =========================================================================
+let animPlaying = false;
+let animElapsed = 0;
+const btnAnimPlay = document.getElementById('btn-anim-play');
+
+function setAnimPlaying(playing) {
+  animPlaying = Boolean(playing);
+  if (!animPlaying) strokeManager.resetAnimationPose();
+  if (btnAnimPlay) {
+    btnAnimPlay.textContent = animPlaying ? '⏹ Detener Bisagra / Viento' : '▶ Previsualizar Bisagra / Viento';
+    btnAnimPlay.classList.toggle('accent', animPlaying);
+  }
+}
+
+document.getElementById('btn-rj-anim-hinge')?.addEventListener('click', () => {
+  if (selectedGroupId == null) return;
+  strokeManager.setGroupAnimation(selectedGroupId, { type: 'hinge', angleDeg: 18, speed: 1.8 });
+  setAnimPlaying(true);
+  showToast('Animación Bisagra activada en grupo 🚪');
+});
+document.getElementById('btn-rj-anim-wind')?.addEventListener('click', () => {
+  if (selectedGroupId == null) return;
+  strokeManager.setGroupAnimation(selectedGroupId, { type: 'wind', angleDeg: 12, speed: 1.4 });
+  setAnimPlaying(true);
+  showToast('Animación Viento activada en grupo 🍃');
+});
+document.getElementById('btn-rj-anim-none')?.addEventListener('click', () => {
+  if (selectedGroupId == null) return;
+  strokeManager.setGroupAnimation(selectedGroupId, { type: 'none' });
+  showToast('Animación quitada del grupo ⏹');
+});
+btnAnimPlay?.addEventListener('click', () => setAnimPlaying(!animPlaying));
+
+// Google Drive directo a GhibliStudio/assets-3d/ (aparece automático en studio.html)
+const driveSync = new GoogleDriveSync();
+const btnDriveConnect = document.getElementById('btn-drive-connect');
+const btnDriveSave = document.getElementById('btn-drive-save');
+const inpDriveName = document.getElementById('inp-drive-name');
+const driveDrawingsListEl = document.getElementById('drive-drawings-list');
+
+async function refreshDriveDrawings() {
+  if (!driveDrawingsListEl || !driveSync.isConnected()) return;
+  driveDrawingsListEl.innerHTML = '<div style="font-size:11px;color:#9ea2ad;padding:3px 2px;">Cargando Drive...</div>';
+  try {
+    const files = await driveSync.listFiles('assets');
+    const projects = files.filter((f) => /\.feather\.json$/i.test(f.name));
+    driveDrawingsListEl.innerHTML = '';
+    if (projects.length === 0) {
+      driveDrawingsListEl.innerHTML = '<div style="font-size:11px;color:#9ea2ad;padding:3px 2px;">Sin dibujos guardados aún en Drive</div>';
+      return;
+    }
+    for (const f of projects) {
+      const row = document.createElement('div');
+      row.className = 'rj-group-item';
+      const cleanName = f.name.replace(/\.feather\.json$/i, '');
+      row.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">☁ ${cleanName}</span><span style="opacity:0.75;">Abrir</span>`;
+      row.addEventListener('click', async () => {
+        showToast(`Abriendo ${cleanName} desde Drive...`);
+        try {
+          const blob = await driveSync.downloadBlob(f.id);
+          const data = JSON.parse(await blob.text());
+          if (strokeManager.loadProject(data)) {
+            if (inpDriveName) inpDriveName.value = cleanName;
+            renderGroupsList();
+            showToast(`${cleanName} cargado desde Drive ✓`);
+          }
+        } catch {
+          showToast('Error al descargar proyecto desde Drive');
+        }
+      });
+      driveDrawingsListEl.appendChild(row);
+    }
+  } catch {
+    driveDrawingsListEl.innerHTML = '<div style="font-size:11px;color:#f3a3a3;padding:3px 2px;">No se pudo listar Drive</div>';
+  }
+}
+
+driveSync.onStatusChange((connected) => {
+  if (btnDriveConnect) {
+    btnDriveConnect.textContent = connected ? '☁ Drive ON ✓' : '☁ Conectar Drive';
+    btnDriveConnect.classList.toggle('accent', connected);
+  }
+  if (connected) refreshDriveDrawings();
+});
+
+btnDriveConnect?.addEventListener('click', async () => {
+  if (driveSync.isConnected()) {
+    await refreshDriveDrawings();
+    showToast('Drive conectado ✓');
+    return;
+  }
+  try {
+    await driveSync.connect();
+    showToast('Conectado a Google Drive ☁');
+  } catch (err) {
+    showToast(err?.message || 'No se pudo conectar Google Drive');
+  }
+});
+
+btnDriveSave?.addEventListener('click', async () => {
+  if (strokeManager.strokes.length === 0) {
+    showToast('Dibuja algo primero para guardar en Drive');
+    return;
+  }
+  try {
+    if (!driveSync.isConnected()) {
+      await driveSync.connect();
+    }
+    const rawName = (inpDriveName?.value || 'mi_modelo_feather').trim().replace(/[^a-zA-Z0-9_\-]/g, '_');
+    const baseName = rawName || 'mi_modelo_feather';
+
+    if (btnDriveSave) {
+      btnDriveSave.disabled = true;
+      btnDriveSave.textContent = '⏳ Subiendo...';
+    }
+    const prevSel = selectedGroupId;
+    const wasAnim = animPlaying;
+    setAnimPlaying(false);
+    setSelectedGroup(null);
+
+    // 1) Subir .glb listo para colocar en studio.html (GhibliStudio/assets-3d/)
+    const glbBlob = await resourcesManager.buildGLBBlob(strokeManager.group);
+    await driveSync.uploadBlob('assets', `${baseName}.glb`, glbBlob, 'model/gltf-binary', { overwrite: true });
+
+    // 2) Subir proyecto editable .feather.json para poder reabrirlo y seguir editando
+    const projectJson = strokeManager.serializeProject();
+    await driveSync.uploadJson('assets', `${baseName}.feather.json`, projectJson, { overwrite: true });
+
+    if (prevSel !== null) setSelectedGroup(prevSel);
+    if (wasAnim) setAnimPlaying(true);
+    await refreshDriveDrawings();
+    showToast(`Guardado en Drive: ${baseName}.glb (listo en Studio) ☁✓`);
+  } catch (err) {
+    showToast(err?.message || 'Error al guardar en Drive');
+  } finally {
+    if (btnDriveSave) {
+      btnDriveSave.disabled = false;
+      btnDriveSave.textContent = '☁ Guardar en Drive';
+    }
+  }
+});
+
+// =========================================================================
+// 10. BUCLE DE RENDER + ANIMACIÓN SUAVE + TURNTABLE 360° + BISAGRA/VIENTO + FPS
 // =========================================================================
 let fpsFrames = 0;
 let fpsStart = performance.now();
@@ -1588,6 +1733,11 @@ function animate() {
   const now = performance.now();
   const dt = Math.min(0.05, (now - lastTickMs) / 1000);
   lastTickMs = now;
+
+  if (animPlaying || turntableRecording) {
+    animElapsed += dt;
+    strokeManager.updateAnimations(animElapsed);
+  }
 
   if (camAnim) {
     const t = Math.min(1, (now - camAnim.startMs) / camAnim.durMs);

@@ -537,13 +537,45 @@ export class ScenePropManager {
       wrapper.userData.studioItemId = id;
       this.group.add(wrapper);
 
+      // Detectar animaciones ligeras (Bisagra / Viento) creadas en Feather Web (userData.featherAnim)
+      const featherAnimated = [];
+      root.traverse((child) => {
+        if (child.userData?.featherAnim && child.userData.featherAnim.type !== 'none') {
+          featherAnimated.push({
+            obj: child,
+            anim: child.userData.featherAnim,
+            baseRot: child.rotation.clone(),
+          });
+        }
+      });
+
+      const featherUpdater =
+        featherAnimated.length > 0
+          ? (elapsed) => {
+              for (const item of featherAnimated) {
+                const rad = THREE.MathUtils.degToRad(item.anim.angleDeg || 16);
+                const spd = item.anim.speed || 1.5;
+                const b = item.baseRot;
+                if (item.anim.type === 'hinge') {
+                  item.obj.rotation.set(b.x, b.y + Math.sin(elapsed * spd) * rad, b.z);
+                } else if (item.anim.type === 'wind') {
+                  item.obj.rotation.set(
+                    b.x + Math.sin(elapsed * spd * 1.1) * (rad * 0.35),
+                    b.y,
+                    b.z + Math.sin(elapsed * spd * 0.85 + 0.7) * (rad * 0.55)
+                  );
+                }
+              }
+            }
+          : null;
+
       const entry = {
         id,
         type: 'glb',
         driveFileId,
         label: String(filename || 'modelo.glb').replace(/\.(glb|gltf)$/i, ''),
         object: wrapper,
-        updater: null,
+        updater: featherUpdater,
         customMats,
         mixer,
         animClips,

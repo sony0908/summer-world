@@ -695,6 +695,69 @@ export class Stroke3DManager {
     return nextLocked;
   }
 
+  getGroupAnimation(groupId) {
+    return this.groupMeta.get(groupId)?.anim || { type: 'none', angleDeg: 16, speed: 1.5 };
+  }
+
+  setGroupAnimation(groupId, anim) {
+    const prev = this.groupMeta.get(groupId) || { name: '', locked: false };
+    const cleanAnim = anim && anim.type && anim.type !== 'none'
+      ? { type: anim.type, angleDeg: Number(anim.angleDeg) || 16, speed: Number(anim.speed) || 1.5 }
+      : { type: 'none', angleDeg: 16, speed: 1.5 };
+    this.groupMeta.set(groupId, { ...prev, anim: cleanAnim });
+
+    // Guardar en userData.featherAnim para que GLTFExporter lo conserve en studio.html
+    for (const s of this.strokes) {
+      if (s.groupId !== groupId) continue;
+      for (const obj of [s.mesh, s.mirrorMesh]) {
+        if (!obj) continue;
+        if (cleanAnim.type === 'none') delete obj.userData.featherAnim;
+        else obj.userData.featherAnim = { ...cleanAnim };
+      }
+    }
+    this.resetAnimationPose();
+  }
+
+  resetAnimationPose() {
+    for (const s of this.strokes) {
+      for (const obj of [s.mesh, s.mirrorMesh]) {
+        if (!obj) continue;
+        if (obj.userData._baseRot) {
+          obj.rotation.copy(obj.userData._baseRot);
+          delete obj.userData._baseRot;
+        }
+      }
+    }
+  }
+
+  updateAnimations(elapsed) {
+    for (const s of this.strokes) {
+      const anim = this.groupMeta.get(s.groupId)?.anim;
+      if (!anim || anim.type === 'none') continue;
+      const rad = THREE.MathUtils.degToRad(anim.angleDeg || 16);
+      const spd = anim.speed || 1.5;
+
+      for (const obj of [s.mesh, s.mirrorMesh]) {
+        if (!obj) continue;
+        if (!obj.userData._baseRot) {
+          obj.userData._baseRot = obj.rotation.clone();
+        }
+        const base = obj.userData._baseRot;
+        if (anim.type === 'hinge') {
+          // Vaivén de bisagra (letreros colgantes, puertas, alas, banderas)
+          obj.rotation.set(base.x, base.y + Math.sin(elapsed * spd) * rad, base.z);
+        } else if (anim.type === 'wind') {
+          // Vaivén orgánico de viento (árboles, cortinas, plantas, pelo)
+          obj.rotation.set(
+            base.x + Math.sin(elapsed * spd * 1.1) * (rad * 0.35),
+            base.y,
+            base.z + Math.sin(elapsed * spd * 0.85 + 0.7) * (rad * 0.55)
+          );
+        }
+      }
+    }
+  }
+
   pickStrokeAtScreen(x, y, viewW, viewH, camera, { fallbackRadiusPx = 28, respectIsolation = true, ignoreLocked = false } = {}) {
     if (this.strokes.length === 0) return null;
     const ndc = new THREE.Vector2((x / Math.max(1, viewW)) * 2 - 1, -(y / Math.max(1, viewH)) * 2 + 1);

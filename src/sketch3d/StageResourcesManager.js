@@ -206,20 +206,24 @@ export class StageResourcesManager {
   // =========================================================================
   // EXPORTACIÓN (.GLB, .OBJ, PNG LIMPIO, PROYECTO .FEATHER.JSON)
   // =========================================================================
-  exportGLB(strokesGroup, filename = 'feather-web-modelo.glb') {
+  buildGLBBlob(strokesGroup) {
     return new Promise((resolve, reject) => {
       const exporter = new GLTFExporter();
       exporter.parse(
         strokesGroup,
         (result) => {
-          const blob = new Blob([result], { type: 'model/gltf-binary' });
-          downloadBlob(blob, filename);
-          resolve(true);
+          resolve(new Blob([result], { type: 'model/gltf-binary' }));
         },
         (err) => reject(err),
         { binary: true }
       );
     });
+  }
+
+  async exportGLB(strokesGroup, filename = 'feather-web-modelo.glb') {
+    const blob = await this.buildGLBBlob(strokesGroup);
+    downloadBlob(blob, filename);
+    return true;
   }
 
   exportOBJ(strokesGroup, filename = 'feather-web-modelo.obj') {

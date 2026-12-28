@@ -189,6 +189,11 @@
       <button type="button" class="mini-btn" id="btn-rj-mat-shaded" title="Material Sombreado al grupo">☀</button>
       <button type="button" class="mini-btn" id="btn-rj-mat-unlit" title="Material Plano al grupo">◻</button>
     </div>
+    <div class="rj-actions-row">
+      <button type="button" class="mini-btn" id="btn-rj-anim-hinge" title="Animación Bisagra (letrero, puerta, ala)">🚪 Bisagra</button>
+      <button type="button" class="mini-btn" id="btn-rj-anim-wind" title="Animación Viento (árbol, tela, hoja)">🍃 Viento</button>
+      <button type="button" class="mini-btn" id="btn-rj-anim-none" title="Quitar animación">⏹</button>
+    </div>
     <div id="rj-pad" class="rj-pad" title="Arrastra para mover X/Y">
       <div id="rj-knob" class="rj-knob"></div>
     </div>
@@ -244,7 +249,7 @@
       <div id="stage-saved-guides-list" class="stage-list"></div>
     </div>
 
-    <!-- Pestaña Entorno y Exportar -->
+    <!-- Pestaña Entorno, Drive y Exportar -->
     <div id="stage-tab-env" class="stage-pane hidden">
       <div class="pop-slider-row">
         <span>Luz ángulo</span>
@@ -264,18 +269,27 @@
         <label class="chk-inline"><input id="chk-env-grid" type="checkbox" checked /> Piso</label>
       </div>
 
-      <div class="stage-sub-title" style="margin-top:8px;">Turntable 360° (Video rotando)</div>
+      <div class="stage-sub-title" style="margin-top:8px;">Turntable 360° y Animación</div>
       <div class="stage-btn-grid">
         <button type="button" id="btn-tt-toggle" class="mini-btn">▶ Girar 360°</button>
         <button type="button" id="btn-tt-record" class="mini-btn accent">🎬 Grabar 360°</button>
       </div>
+      <button type="button" id="btn-anim-play" class="mini-btn" style="width:100%;">▶ Previsualizar Bisagra / Viento</button>
 
-      <div class="stage-sub-title" style="margin-top:8px;">Exportar y Proyecto</div>
+      <div class="stage-sub-title" style="margin-top:8px;">☁ Google Drive (para Estudio)</div>
+      <input id="inp-drive-name" class="ai-hint-input" type="text" value="mi_modelo_feather" placeholder="Nombre del modelo (sin extensión)" />
       <div class="stage-btn-grid">
-        <button type="button" id="btn-exp-glb" class="mini-btn accent">⬇ .GLB</button>
+        <button type="button" id="btn-drive-connect" class="mini-btn">☁ Conectar Drive</button>
+        <button type="button" id="btn-drive-save" class="mini-btn accent">☁ Guardar en Drive</button>
+      </div>
+      <div id="drive-drawings-list" class="stage-list"></div>
+
+      <div class="stage-sub-title" style="margin-top:8px;">Exportar local</div>
+      <div class="stage-btn-grid">
+        <button type="button" id="btn-exp-glb" class="mini-btn">⬇ .GLB</button>
         <button type="button" id="btn-exp-obj" class="mini-btn">⬇ .OBJ</button>
         <button type="button" id="btn-exp-png" class="mini-btn">📷 PNG</button>
-        <button type="button" id="btn-exp-json" class="mini-btn">💾 Guardar</button>
+        <button type="button" id="btn-exp-json" class="mini-btn">💾 .json</button>
       </div>
       <label class="mini-btn file-btn" style="margin-top:5px;width:100%;justify-content:center;">
         📂 Abrir proyecto (.feather.json)

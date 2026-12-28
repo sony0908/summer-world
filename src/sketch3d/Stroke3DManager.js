@@ -446,80 +446,128 @@ export class Stroke3DManager {
     return { kind: 'stroke', entry };
   }
 
-  _getWatercolorTextures() {
-    if (this._wcTextures) return this._wcTextures;
-    const size = 256;
-
-    // 1) Mapa tonal de acuarela: grano de papel prensado en frío + borde de pigmento más oscuro
-    const cColor = document.createElement('canvas');
-    cColor.width = size;
-    cColor.height = size;
-    const ctxC = cColor.getContext('2d');
-    const imgC = ctxC.createImageData(size, size);
-
-    // 2) Mapa alfa: bordes orgánicos suaves que simulan sangrado de agua
-    const cAlpha = document.createElement('canvas');
-    cAlpha.width = size;
-    cAlpha.height = size;
-    const ctxA = cAlpha.getContext('2d');
-    const imgA = ctxA.createImageData(size, size);
-
-    // Ruido determinista liviano (sin dependencias)
-    const hash = (x, y) => {
-      const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
-      return n - Math.floor(n);
+  /**
+   * Inyecta shader procedural de Acuarela Studio Ghibli sobre MeshLambertMaterial / MeshBasicMaterial
+   * (compatible 100% con GLTFExporter, luces de escena, recolor y resaltado de grupo):
+   * - Puntas orgánicas redondeadas (cápsula en espacio de longitud real, cero pellizcos poligonales).
+   * - Bordes ondulados por ruido FBM multi-octava (sangrado de agua en papel prensado en frío).
+   * - Acumulación de pigmento más oscuro y saturado en el borde húmedo (backrun / wet-edge).
+   * - Manchas suaves de aguada en el interior + grano de papel algodón + ligero toque de pincel seco.
+   */
+  _applyWatercolorShader(mat, seed = 0, strokeAspect = 4.0) {
+    mat.userData.wcUniforms = {
+      uWcSeed: { value: seed },
+      uWcAspect: { value: Math.max(1.2, strokeAspect) },
     };
+    mat.customProgramCacheKey = () => 'feather_ghibli_watercolor_v2';
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uWcSeed = mat.userData.wcUniforms.uWcSeed;
+      shader.uniforms.uWcAspect = mat.userData.wcUniforms.uWcAspect;
 
-    for (let y = 0; y < size; y++) {
-      const v = y / (size - 1); // a lo ancho del pincel (0..1)
-      const edgeDist = Math.min(v, 1 - v); // 0 en los bordes, 0.5 en el centro
-      // Acumulación de pigmento (pigment pooling) cerca de los bordes (0.08..0.22)
-      const rimPool = Math.exp(-Math.pow((edgeDist - 0.14) / 0.085, 2));
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          varying vec2 vWcUv;
+          varying vec3 vWcWorldPos;`
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          vWcUv = uv;
+          vWcWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+        );
 
-      for (let x = 0; x < size; x++) {
-        const u = x / (size - 1); // a lo largo del trazo
-        const grain = (hash(x, y) - 0.5) * 0.12;
-        const wash = Math.sin(u * Math.PI * 5 + Math.sin(v * Math.PI * 3)) * 0.055;
-        const wobble = (hash(Math.floor(x / 6), Math.floor(y / 6)) - 0.5) * 0.09;
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          uniform float uWcSeed;
+          uniform float uWcAspect;
+          varying vec2 vWcUv;
+          varying vec3 vWcWorldPos;
 
-        // Tono: centro ligeramente más luminoso, borde de pigmento 18% más oscuro (efecto acuarela real)
-        const shade = THREE.MathUtils.clamp(0.98 + wash + grain - rimPool * 0.19, 0.68, 1.0);
-        const lum = Math.round(shade * 255);
+          float wcHash(vec2 p) {
+            p = fract(p * vec2(123.34, 456.21));
+            p += dot(p, p + 45.32);
+            return fract(p.x * p.y);
+          }
 
-        // Alfa: borde suave con ligera irregularidad orgánica de papel
-        const softEdge = THREE.MathUtils.smoothstep(edgeDist + wobble * 0.35, 0.015, 0.14);
-        const endFade = THREE.MathUtils.smoothstep(Math.min(u, 1 - u), 0.0, 0.04);
-        const aVal = Math.round(THREE.MathUtils.clamp(softEdge * endFade * (0.94 + grain * 0.4), 0, 1) * 255);
+          float wcNoise(vec2 p) {
+            vec2 i = floor(p);
+            vec2 f = fract(p);
+            f = f * f * (3.0 - 2.0 * f);
+            float a = wcHash(i);
+            float b = wcHash(i + vec2(1.0, 0.0));
+            float c = wcHash(i + vec2(0.0, 1.0));
+            float d = wcHash(i + vec2(1.0, 1.0));
+            return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+          }
 
-        const idx = (y * size + x) * 4;
-        imgC.data[idx] = lum;
-        imgC.data[idx + 1] = lum;
-        imgC.data[idx + 2] = Math.round(Math.min(255, lum * 1.01));
-        imgC.data[idx + 3] = 255;
+          float wcFbm(vec2 p) {
+            float v = 0.0;
+            float a = 0.58;
+            mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+            for (int i = 0; i < 2; i++) {
+              v += a * wcNoise(p);
+              p = rot * p * 2.07 + vec2(17.1, 31.7);
+              a *= 0.48;
+            }
+            return v;
+          }`
+        )
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+          // Coordenadas en proporción real del trazo (sin deformar en trazos largos o cortos)
+          vec2 pStroke = vec2(vWcUv.x * uWcAspect, vWcUv.y);
+          vec2 nCoord = pStroke * 1.65 + vec2(uWcSeed * 7.3, uWcSeed * 3.1);
 
-        imgA.data[idx] = aVal;
-        imgA.data[idx + 1] = aVal;
-        imgA.data[idx + 2] = aVal;
-        imgA.data[idx + 3] = 255;
-      }
-    }
-    ctxC.putImageData(imgC, 0, 0);
-    ctxA.putImageData(imgA, 0, 0);
+          // Ruido orgánico optimizado para Intel UHD 620 (aguada + borde ondulado + grano de papel)
+          float fbmSlow = wcFbm(nCoord * 0.75);
+          float fbmMed = wcFbm(nCoord * 2.1 + vec2(fbmSlow * 1.1));
+          float paperTooth = wcNoise(vWcWorldPos.xy * 18.0 + vWcWorldPos.zy * 14.0);
 
-    const map = new THREE.CanvasTexture(cColor);
-    map.wrapS = THREE.RepeatWrapping;
-    map.wrapT = THREE.ClampToEdgeWrapping;
-    map.colorSpace = THREE.SRGBColorSpace;
+          // Distancia firmada a cápsula redondeada (elimina por completo las puntas pellizcadas)
+          float capR = 0.44;
+          float segMin = min(capR, uWcAspect * 0.5);
+          float segMax = max(uWcAspect - capR, uWcAspect * 0.5);
+          vec2 closestPt = vec2(clamp(pStroke.x, segMin, segMax), 0.5);
+          float capsuleDist = length(pStroke - closestPt) / capR; // 0 centro -> 1 borde
 
-    const alphaMap = new THREE.CanvasTexture(cAlpha);
-    alphaMap.wrapS = THREE.ClampToEdgeWrapping;
-    alphaMap.wrapT = THREE.ClampToEdgeWrapping;
+          // Perturbar el borde con FBM para simular sangrado orgánico en papel de algodón
+          float edgeWarp = (fbmSlow - 0.5) * 0.24 + (fbmMed - 0.5) * 0.14 + (paperTooth - 0.5) * 0.06;
+          float d = capsuleDist + edgeWarp;
 
-    this._wcTextures = { map, alphaMap };
-    return this._wcTextures;
+          // Alfa orgánica suave con ligera textura de pincel seco en el borde
+          float alphaMask = 1.0 - smoothstep(0.76, 1.02, d);
+          if (alphaMask < 0.02) discard;
+
+          // Borde húmedo con acumulación de pigmento (wet-edge backrun real de acuarela)
+          float wetRim = smoothstep(0.56, 0.84, d) * (1.0 - smoothstep(0.86, 1.02, d));
+
+          // Aguada interior: el centro es un poco más luminoso/transparente y con nubes de pigmento
+          float washCloud = mix(0.84, 1.08, fbmMed);
+          float paperMod = mix(0.93, 1.04, paperTooth);
+
+          // Concentración de pigmento en el borde (más oscuro y ligeramente más saturado)
+          vec3 baseCol = diffuseColor.rgb;
+          vec3 richEdgeCol = pow(max(baseCol, vec3(0.001)), vec3(1.28)) * 0.78;
+          vec3 lightCenterCol = mix(baseCol, vec3(1.0, 0.99, 0.96), 0.14);
+
+          vec3 wcColor = mix(lightCenterCol, baseCol, clamp(fbmSlow * 1.15, 0.0, 1.0));
+          wcColor = mix(wcColor, richEdgeCol, wetRim * 0.72);
+          wcColor *= washCloud * paperMod;
+
+          diffuseColor.rgb = wcColor;
+          // El centro de la acuarela respira con ligera transparencia de agua, el borde concentra más pigmento
+          float pigmentAlpha = mix(0.76, 1.0, fbmSlow * 0.55 + wetRim * 0.55);
+          diffuseColor.a *= alphaMask * pigmentAlpha;`
+        );
+    };
   }
 
-  _makeMaterial(color, opacity, materialMode, isFlat) {
+  _makeMaterial(color, opacity, materialMode, isFlat, wcSeed = 0, strokeAspect = 4.0) {
     const common = {
       color: new THREE.Color(color),
       transparent: isFlat || opacity < 0.99,
@@ -527,22 +575,29 @@ export class Stroke3DManager {
       side: THREE.DoubleSide,
       depthWrite: !isFlat && opacity >= 0.95,
     };
+    const mat =
+      materialMode === 'shaded'
+        ? new THREE.MeshLambertMaterial(common)
+        : new THREE.MeshBasicMaterial(common);
+
     if (isFlat) {
-      const wc = this._getWatercolorTextures();
-      common.map = wc.map;
-      common.alphaMap = wc.alphaMap;
-      common.alphaTest = 0.02;
+      this._applyWatercolorShader(mat, wcSeed, strokeAspect);
     }
-    if (materialMode === 'shaded') {
-      return new THREE.MeshLambertMaterial(common);
-    }
-    return new THREE.MeshBasicMaterial(common);
+    return mat;
   }
 
   _buildStrokeMesh(points, normals, pressures, tilts, color, baseWidth, opacity, brushType, materialMode, capOpts = {}) {
     const curve = new THREE.CatmullRomCurve3(points);
     const isFlat = brushType === 'flat';
-    const mat = this._makeMaterial(color, opacity, materialMode, isFlat);
+
+    // Calcular relación largo/ancho real para que el shader de acuarela no se estire nunca
+    const curveLen = Math.max(0.05, curve.getLength());
+    const approxFullWidth = Math.max(0.05, baseWidth * 2.1);
+    const strokeAspect = Math.max(1.2, curveLen / approxFullWidth);
+    const wcSeed = capOpts.wcSeed ?? (Math.random() * 100);
+    if (isFlat && capOpts.wcSeed === undefined) capOpts.wcSeed = wcSeed;
+
+    const mat = this._makeMaterial(color, opacity, materialMode, isFlat, wcSeed, strokeAspect);
 
     // Pincel Tubo 3D redondo (volumen cilíndrico real que recibe luz desde cualquier ángulo)
     if (brushType === 'tube') {
@@ -554,9 +609,9 @@ export class Stroke3DManager {
       return mesh;
     }
 
-    // Pincel Cinta (Tinta o Acuarela Ghibli con UVs)
+    // Pincel Cinta (Tinta o Acuarela Ghibli con UVs en proporción real)
     const { calligraphicLine = false } = capOpts;
-    const segs = calligraphicLine ? 48 : Math.min(96, Math.max(8, points.length * 3));
+    const segs = calligraphicLine ? 48 : Math.min(96, Math.max(12, points.length * 3));
     const sampled = curve.getPoints(segs);
 
     const positions = new Float32Array((segs + 1) * 2 * 3);
@@ -583,8 +638,10 @@ export class Stroke3DManager {
 
       let halfW;
       if (isFlat) {
-        const endTaper = Math.sin(Math.min(1, t * 6) * Math.PI * 0.5) * Math.sin(Math.min(1, (1 - t) * 6) * Math.PI * 0.5);
-        halfW = baseWidth * (0.72 + tilt * 1.15) * Math.max(0.45, endTaper);
+        // Sin pellizco en extremos: el shader de cápsula FBM dibuja puntas redondeadas y orgánicas
+        halfW = baseWidth * (0.95 + tilt * 0.95 + press * 0.25);
+        if (i === 0) pWork.addScaledVector(tangent, -halfW * 0.45);
+        else if (i === segs) pWork.addScaledVector(tangent, halfW * 0.45);
       } else if (calligraphicLine) {
         // Perfil caligráfico pulido estilo Feather 3D: más grueso al centro, fino y elegante en los extremos
         const bell = Math.pow(Math.sin(t * Math.PI), 0.55);

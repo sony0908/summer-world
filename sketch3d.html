@@ -159,11 +159,17 @@
     <button type="button" class="mode-ic" data-tool="bend" title="Doblar Guía 3D desde la línea naranja">〰</button>
   </div>
 
-  <!-- Control remoto Joystick en el borde inferior derecho -->
+  <!-- Control remoto Joystick + Selector de Grupos en el borde inferior derecho -->
   <aside id="remote-joystick" class="sk-popover hidden" aria-label="Control remoto de grupo">
     <div class="rj-head">
-      <span>Control de grupo</span>
+      <span>Grupos y Mover</span>
       <button type="button" id="btn-rj-close" class="mini-btn">×</button>
+    </div>
+    <div id="rj-groups-list" class="rj-groups-list" aria-label="Lista de grupos"></div>
+    <div class="rj-actions-row">
+      <button type="button" class="mini-btn" id="btn-rj-new-group" title="Empezar un grupo nuevo para los próximos trazos">+ Nuevo</button>
+      <button type="button" class="mini-btn" id="btn-rj-dup" title="Duplicar grupo seleccionado">⧉ Duplicar</button>
+      <button type="button" class="mini-btn danger" id="btn-rj-del" title="Borrar grupo seleccionado">🗑</button>
     </div>
     <div id="rj-pad" class="rj-pad" title="Arrastra para mover X/Y">
       <div id="rj-knob" class="rj-knob"></div>

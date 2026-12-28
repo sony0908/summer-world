@@ -672,6 +672,88 @@ export class Stroke3DManager {
     }
   }
 
+  getGroupsSummary() {
+    const map = new Map();
+    for (const s of this.strokes) {
+      let g = map.get(s.groupId);
+      if (!g) {
+        g = { groupId: s.groupId, count: 0, color: s.color, visible: s.mesh.visible };
+        map.set(s.groupId, g);
+      }
+      g.count++;
+      if (s.mesh.visible) g.visible = true;
+    }
+    return Array.from(map.values()).sort((a, b) => a.groupId - b.groupId);
+  }
+
+  toggleGroupVisibility(groupId) {
+    const members = this.strokes.filter((s) => s.groupId === groupId);
+    if (members.length === 0) return true;
+    const nextVis = !members.some((m) => m.mesh.visible);
+    for (const m of members) {
+      m.mesh.visible = nextVis;
+      if (m.mirrorMesh) m.mirrorMesh.visible = nextVis;
+    }
+    return nextVis;
+  }
+
+  duplicateGroup(groupId) {
+    const members = this.strokes.filter((s) => s.groupId === groupId);
+    if (members.length === 0) return null;
+    const newGroupId = this.startNewGroup();
+    const created = [];
+
+    for (const m of members) {
+      const clone = this._createStrokeEntry({
+        points: m.points.map((p) => p.clone()),
+        normals: (m.normals || []).map((n) => n.clone()),
+        pressures: [...(m.pressures || [])],
+        tilts: [...(m.tilts || [])],
+        groupId: newGroupId,
+        color: m.color,
+        baseWidth: m.baseWidth,
+        opacity: m.opacity,
+        brushType: m.brushType,
+        materialMode: m.materialMode,
+        mirrorX: m.mirrorX,
+        capOpts: { ...(m.capOpts || {}) },
+      });
+      clone.mesh.position.copy(m.mesh.position).x += 0.35;
+      clone.mesh.rotation.copy(m.mesh.rotation);
+      clone.mesh.scale.copy(m.mesh.scale);
+      if (clone.mirrorMesh && m.mirrorMesh) {
+        clone.mirrorMesh.position.copy(m.mirrorMesh.position).x -= 0.35;
+        clone.mirrorMesh.rotation.copy(m.mirrorMesh.rotation);
+        clone.mirrorMesh.scale.copy(m.mirrorMesh.scale);
+      }
+      this.strokes.push(clone);
+      created.push(clone);
+    }
+
+    this.undoStack.push({ type: 'add_batch', entries: created });
+    this.redoStack.length = 0;
+    this._onChange(this.strokes.length);
+    return newGroupId;
+  }
+
+  deleteGroup(groupId) {
+    const removed = [];
+    for (let i = this.strokes.length - 1; i >= 0; i--) {
+      const s = this.strokes[i];
+      if (s.groupId === groupId) {
+        this.strokes.splice(i, 1);
+        this.group.remove(s.mesh);
+        if (s.mirrorMesh) this.group.remove(s.mirrorMesh);
+        removed.push(s);
+      }
+    }
+    if (removed.length === 0) return false;
+    this.undoStack.push({ type: 'remove_batch', entries: removed });
+    this.redoStack.length = 0;
+    this._onChange(this.strokes.length);
+    return true;
+  }
+
   /**
    * Borrador parcial (Erase de Feather): elimina puntos de la curva dentro del radio
    * y divide el trazo en segmentos sobrevivientes (con Undo/Redo).
@@ -808,6 +890,21 @@ export class Stroke3DManager {
       this.group.add(action.removed.mesh);
       if (action.removed.mirrorMesh) this.group.add(action.removed.mirrorMesh);
       this._onChange(this.strokes.length);
+    } else if (action.type === 'add_batch') {
+      for (const e of action.entries) {
+        const idx = this.strokes.indexOf(e);
+        if (idx >= 0) this.strokes.splice(idx, 1);
+        this.group.remove(e.mesh);
+        if (e.mirrorMesh) this.group.remove(e.mirrorMesh);
+      }
+      this._onChange(this.strokes.length);
+    } else if (action.type === 'remove_batch') {
+      for (const e of action.entries) {
+        this.strokes.push(e);
+        this.group.add(e.mesh);
+        if (e.mirrorMesh) this.group.add(e.mirrorMesh);
+      }
+      this._onChange(this.strokes.length);
     } else if (action.type === 'guide_create') {
       this.guideManager.closeGuide();
       this._onGuideStateChange(false);
@@ -842,6 +939,21 @@ export class Stroke3DManager {
         this.strokes.push(c);
         this.group.add(c.mesh);
         if (c.mirrorMesh) this.group.add(c.mirrorMesh);
+      }
+      this._onChange(this.strokes.length);
+    } else if (action.type === 'add_batch') {
+      for (const e of action.entries) {
+        this.strokes.push(e);
+        this.group.add(e.mesh);
+        if (e.mirrorMesh) this.group.add(e.mirrorMesh);
+      }
+      this._onChange(this.strokes.length);
+    } else if (action.type === 'remove_batch') {
+      for (const e of action.entries) {
+        const idx = this.strokes.indexOf(e);
+        if (idx >= 0) this.strokes.splice(idx, 1);
+        this.group.remove(e.mesh);
+        if (e.mirrorMesh) this.group.remove(e.mirrorMesh);
       }
       this._onChange(this.strokes.length);
     } else if (action.type === 'guide_create') {

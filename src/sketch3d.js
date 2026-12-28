@@ -135,10 +135,49 @@ let eraserMode = 'erase'; // 'erase' (parcial) | 'vacuum' (aspiradora completa)
 let eyedropperActive = false;
 let selectedGroupId = null;
 
+const rjGroupsListEl = document.getElementById('rj-groups-list');
+
+function renderGroupsList() {
+  if (!rjGroupsListEl) return;
+  const groups = strokeManager.getGroupsSummary();
+  rjGroupsListEl.innerHTML = '';
+  if (groups.length === 0) {
+    rjGroupsListEl.innerHTML = '<div style="font-size:11px;color:#9ea2ad;padding:4px 2px;">Sin grupos aún</div>';
+    return;
+  }
+  groups.forEach((g, idx) => {
+    const row = document.createElement('div');
+    row.className = 'rj-group-item' + (g.groupId === selectedGroupId ? ' active' : '') + (!g.visible ? ' is-hidden' : '');
+    row.innerHTML = `
+      <span style="display:inline-flex;align-items:center;gap:6px;">
+        <span class="preset-swatch" style="background:${g.color}"></span>
+        <span>Grupo ${idx + 1} <small style="opacity:0.7">(${g.count})</small></span>
+      </span>
+      <button type="button" class="mini-btn" data-vis="${g.groupId}" title="Mostrar / Ocultar grupo">${g.visible ? '👁' : '🙈'}</button>
+    `;
+    row.addEventListener('click', (e) => {
+      const visBtn = e.target.closest('[data-vis]');
+      if (visBtn) {
+        strokeManager.toggleGroupVisibility(g.groupId);
+        renderGroupsList();
+        return;
+      }
+      setSelectedGroup(g.groupId);
+      showToast(`Grupo ${idx + 1} seleccionado`);
+    });
+    rjGroupsListEl.appendChild(row);
+  });
+}
+
+strokeManager.onChange(() => {
+  if (selectedGroupId !== null) renderGroupsList();
+});
+
 function setSelectedGroup(groupId) {
   selectedGroupId = groupId;
   strokeManager.setSelectedGroupHighlight(selectedGroupId);
   remoteJoystickEl?.classList.toggle('hidden', selectedGroupId === null);
+  if (selectedGroupId !== null) renderGroupsList();
 }
 
 function autoSelectLatestGroupIfNeeded() {
@@ -592,6 +631,26 @@ document.getElementById('btn-sk-reset-cam')?.addEventListener('click', () => {
 // 7. CONTROL REMOTO JOYSTICK EN EL BORDE (MOVER / ROTAR / ESCALAR GRUPO)
 // =========================================================================
 document.getElementById('btn-rj-close')?.addEventListener('click', () => setSelectedGroup(null));
+document.getElementById('btn-rj-new-group')?.addEventListener('click', () => {
+  strokeManager.startNewGroup();
+  showToast('Nuevo grupo activo · tus próximos trazos irán separados');
+});
+document.getElementById('btn-rj-dup')?.addEventListener('click', () => {
+  if (selectedGroupId == null) return;
+  const newId = strokeManager.duplicateGroup(selectedGroupId);
+  if (newId != null) {
+    setSelectedGroup(newId);
+    showToast('Grupo duplicado ✓');
+  }
+});
+document.getElementById('btn-rj-del')?.addEventListener('click', () => {
+  if (selectedGroupId == null) return;
+  if (strokeManager.deleteGroup(selectedGroupId)) {
+    const remaining = strokeManager.getGroupsSummary();
+    setSelectedGroup(remaining.length > 0 ? remaining[remaining.length - 1].groupId : null);
+    showToast('Grupo borrado (Ctrl+Z / 2 dedos para deshacer)');
+  }
+});
 document.getElementById('btn-rj-zf')?.addEventListener('click', () => {
   if (selectedGroupId != null) strokeManager.transformGroup(selectedGroupId, { dz: -0.25 });
 });

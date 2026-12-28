@@ -25,6 +25,18 @@ const btnPenTest = document.getElementById('btn-sk-pen-test');
 const remoteJoystickEl = document.getElementById('remote-joystick');
 const rjPadEl = document.getElementById('rj-pad');
 const rjKnobEl = document.getElementById('rj-knob');
+const snapDotEl = document.getElementById('sk-snap-dot');
+
+function updateSnapDot(snap) {
+  if (!snapDotEl) return;
+  if (!snap) {
+    snapDotEl.classList.remove('show', 'edge');
+    return;
+  }
+  snapDotEl.style.transform = `translate3d(${snap.sx.toFixed(1)}px, ${snap.sy.toFixed(1)}px, 0)`;
+  snapDotEl.classList.toggle('edge', snap.kind === 'edge');
+  snapDotEl.classList.add('show');
+}
 
 if (versionEl) {
   const tag = typeof __STUDIO_BUILD__ !== 'undefined' ? __STUDIO_BUILD__ : 'dev';
@@ -397,20 +409,38 @@ const penInput = new SurfacePenInput(renderer.domElement, {
       return;
     }
 
-    // 4) Regla core: si orbitaste con los dedos, el próximo trazo inicia automáticamente
-    //    una nueva cara mirando a tu nueva vista, anclada al dibujo existente (cero botones)
+    // 4) Buscar imán magnético (esquina o línea existente) ANTES de alinear cara
+    const mode = activeTool === 'paint' ? 'paint' : 'ink';
+    const startSnap =
+      mode === 'ink'
+        ? strokeManager.findMagneticSnap(pt.x, pt.y, window.innerWidth, window.innerHeight, camera)
+        : null;
+
+    // Regla core: si orbitaste con los dedos, el próximo trazo inicia automáticamente
+    // una nueva cara mirando a tu nueva vista, anclada al punto magnético exacto (o al dibujo existente)
     if (pendingNewFace && !guideManager.bendGuide) {
-      const anchor = strokeManager.findAnchorPointOnExistingStrokes(
-        pt.x, pt.y, window.innerWidth, window.innerHeight, camera, pivot
-      );
+      const anchor = startSnap
+        ? startSnap.point3D.clone()
+        : strokeManager.findAnchorPointOnExistingStrokes(
+            pt.x, pt.y, window.innerWidth, window.innerHeight, camera, pivot
+          );
       guideManager.alignFaceToView(camera, anchor);
       camera.getWorldDirection(_lastFaceViewDir).normalize();
       if (strokeManager.strokes.length > 0) strokeManager.startNewGroup();
       pendingNewFace = false;
     }
 
+    let activeStart3D = null;
+    if (!startSnap && mode === 'ink') {
+      const hitStart = guideManager.projectScreenToActiveFace(
+        pt.x, pt.y, window.innerWidth, window.innerHeight, camera, pivot
+      );
+      if (hitStart) activeStart3D = hitStart.point;
+    }
+
     isErasingDrag = false;
-    strokeManager.beginStroke(pt, activeTool === 'paint' ? 'paint' : 'ink');
+    updateSnapDot(startSnap);
+    strokeManager.beginStroke(pt, mode, startSnap, activeStart3D);
   },
   onStrokePoint: (pt) => {
     if (activeTool === 'bend') {
@@ -424,9 +454,18 @@ const penInput = new SurfacePenInput(renderer.domElement, {
       strokeManager.eraseAtScreen(pt.x, pt.y, window.innerWidth, window.innerHeight, camera);
       return;
     }
+    if (activeTool === 'ink') {
+      const endSnap = strokeManager.findMagneticSnap(
+        pt.x, pt.y, window.innerWidth, window.innerHeight, camera,
+        { includeActiveStart: true }
+      );
+      strokeManager.setLiveEndSnap(endSnap);
+      updateSnapDot(endSnap);
+    }
     strokeManager.appendPoint(pt);
   },
   onStrokeEnd: () => {
+    updateSnapDot(null);
     if (activeTool === 'bend' || activeTool === 'select') return;
     if (isErasingDrag) {
       isErasingDrag = false;
@@ -443,6 +482,17 @@ const penInput = new SurfacePenInput(renderer.domElement, {
 });
 penInput.attach();
 
+// Vista previa magnética al pasar el lápiz o cursor cerca de una esquina antes de tocar
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (e.buttons !== 0 || rmbOrbit || activeTool !== 'ink' || strokeManager._isDrawing) return;
+  if (e.pointerType === 'touch') return;
+  const hoverSnap = strokeManager.findMagneticSnap(
+    e.clientX, e.clientY, window.innerWidth, window.innerHeight, camera
+  );
+  updateSnapDot(hoverSnap);
+});
+renderer.domElement.addEventListener('pointerleave', () => updateSnapDot(null));
+
 // Fallback PC ratón (rueda = zoom, clic derecho = rotar)
 let rmbOrbit = false;
 let rmbX = 0;
@@ -456,6 +506,7 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
     rmbOrbit = true;
     rmbX = e.clientX;
     rmbY = e.clientY;
+    updateSnapDot(null);
   }
 });
 window.addEventListener('pointermove', (e) => {

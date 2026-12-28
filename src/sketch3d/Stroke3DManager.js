@@ -59,6 +59,25 @@ export class Stroke3DManager {
     this._holdAnchorY = 0;
     this._cleaned2D = null; // null | { kind: 'line'|'circle', pts: [{x,y,p,t}] }
 
+    // Buffers pre-alocados para imán magnético de esquinas/líneas (cero GC en pointermove)
+    this._snapProj = new THREE.Vector3();
+    this._snapWorldA = new THREE.Vector3();
+    this._snapWorldB = new THREE.Vector3();
+    this._snapBestPt = new THREE.Vector3();
+    this._snapResult = { kind: 'endpoint', point3D: this._snapBestPt, sx: 0, sy: 0, dist: 0 };
+
+    this._hasStartSnap = false;
+    this._startSnapPt = new THREE.Vector3();
+    this._startSnapX = 0;
+    this._startSnapY = 0;
+    this._hasActiveStart3D = false;
+    this._activeStart3D = new THREE.Vector3();
+
+    this._hasEndSnap = false;
+    this._endSnapPt = new THREE.Vector3();
+    this._endSnapX = 0;
+    this._endSnapY = 0;
+
     this._onChange = () => {};
     this._onHoldClean = () => {};
   }
@@ -148,15 +167,207 @@ export class Stroke3DManager {
     return fallbackPivot.clone();
   }
 
-  beginStroke(pt, mode = 'ink') {
+  /**
+   * Busca el punto magnético más cercano (prioridad 1: extremos/esquinas; prioridad 2: cuerpo de una línea).
+   * Cero alocaciones por llamada para sostener 60 FPS en Intel UHD 620.
+   */
+  findMagneticSnap(
+    x,
+    y,
+    viewW,
+    viewH,
+    camera,
+    { endpointRadiusPx = 22, edgeRadiusPx = 15, includeActiveStart = false } = {}
+  ) {
+    let bestKind = null;
+    let bestDist = Infinity;
+    let bestSx = 0;
+    let bestSy = 0;
+
+    const proj = this._snapProj;
+    const wA = this._snapWorldA;
+    const wB = this._snapWorldB;
+    const bestPt = this._snapBestPt;
+
+    // 1) Prioridad máxima: extremos y esquinas de trazos de tinta existentes
+    let bestEpDist = endpointRadiusPx;
+    for (let si = 0; si < this.strokes.length; si++) {
+      const s = this.strokes[si];
+      if (s.isPaint || !s.mesh.visible || s.points.length < 2) continue;
+      s.mesh.updateMatrixWorld();
+      const mat = s.mesh.matrixWorld;
+      const pts = s.points;
+      const lastIdx = pts.length - 1;
+
+      for (let k = 0; k < 2; k++) {
+        wA.copy(pts[k === 0 ? 0 : lastIdx]).applyMatrix4(mat);
+        proj.copy(wA).project(camera);
+        if (proj.z < -1 || proj.z > 1) continue;
+        const sx = (proj.x * 0.5 + 0.5) * viewW;
+        const sy = (-proj.y * 0.5 + 0.5) * viewH;
+        const d = Math.hypot(sx - x, sy - y);
+        if (d < bestEpDist) {
+          bestEpDist = d;
+          bestKind = 'endpoint';
+          bestDist = d;
+          bestSx = sx;
+          bestSy = sy;
+          bestPt.copy(wA);
+        }
+      }
+
+      if (s.mirrorMesh?.visible) {
+        s.mirrorMesh.updateMatrixWorld();
+        const mMat = s.mirrorMesh.matrixWorld;
+        for (let k = 0; k < 2; k++) {
+          const src = pts[k === 0 ? 0 : lastIdx];
+          wA.set(-src.x, src.y, src.z).applyMatrix4(mMat);
+          proj.copy(wA).project(camera);
+          if (proj.z < -1 || proj.z > 1) continue;
+          const sx = (proj.x * 0.5 + 0.5) * viewW;
+          const sy = (-proj.y * 0.5 + 0.5) * viewH;
+          const d = Math.hypot(sx - x, sy - y);
+          if (d < bestEpDist) {
+            bestEpDist = d;
+            bestKind = 'endpoint';
+            bestDist = d;
+            bestSx = sx;
+            bestSy = sy;
+            bestPt.copy(wA);
+          }
+        }
+      }
+    }
+
+    // Permitir cerrar un trazo actual pegando su final con su propio inicio (si ya recorrió >32px)
+    if (includeActiveStart && this._isDrawing && this._hasActiveStart3D && this._bufCount > 8) {
+      const startX = this._bufX[0];
+      const startY = this._bufY[0];
+      const d = Math.hypot(startX - x, startY - y);
+      if (d < bestEpDist) {
+        // Verificar que realmente se alejó del inicio antes de volver a cerrar
+        let maxAway = 0;
+        for (let i = 1; i < this._bufCount; i += 2) {
+          const dd = Math.hypot(this._bufX[i] - startX, this._bufY[i] - startY);
+          if (dd > maxAway) maxAway = dd;
+        }
+        if (maxAway > 32) {
+          bestEpDist = d;
+          bestKind = 'endpoint';
+          bestDist = d;
+          bestSx = startX;
+          bestSy = startY;
+          bestPt.copy(this._activeStart3D);
+        }
+      }
+    }
+
+    if (bestKind === 'endpoint') {
+      this._snapResult.kind = 'endpoint';
+      this._snapResult.sx = bestSx;
+      this._snapResult.sy = bestSy;
+      this._snapResult.dist = bestDist;
+      return this._snapResult;
+    }
+
+    // 2) Prioridad secundaria: cuerpo de cualquier línea de tinta existente
+    let bestEdgeDist = edgeRadiusPx;
+    for (let si = 0; si < this.strokes.length; si++) {
+      const s = this.strokes[si];
+      if (s.isPaint || !s.mesh.visible || s.points.length < 2) continue;
+      const mat = s.mesh.matrixWorld;
+      const pts = s.points;
+      const step = Math.max(1, Math.floor(pts.length / 16));
+
+      for (let i = 0; i < pts.length - 1; i += step) {
+        const j = Math.min(pts.length - 1, i + step);
+        wA.copy(pts[i]).applyMatrix4(mat);
+        wB.copy(pts[j]).applyMatrix4(mat);
+
+        proj.copy(wA).project(camera);
+        if (proj.z < -1 || proj.z > 1) continue;
+        const ax = (proj.x * 0.5 + 0.5) * viewW;
+        const ay = (-proj.y * 0.5 + 0.5) * viewH;
+
+        proj.copy(wB).project(camera);
+        if (proj.z < -1 || proj.z > 1) continue;
+        const bx = (proj.x * 0.5 + 0.5) * viewW;
+        const by = (-proj.y * 0.5 + 0.5) * viewH;
+
+        const abx = bx - ax;
+        const aby = by - ay;
+        const abLenSq = abx * abx + aby * aby;
+        if (abLenSq < 1e-4) continue;
+        const t = THREE.MathUtils.clamp(((x - ax) * abx + (y - ay) * aby) / abLenSq, 0, 1);
+        const cx = ax + abx * t;
+        const cy = ay + aby * t;
+        const d = Math.hypot(cx - x, cy - y);
+
+        if (d < bestEdgeDist) {
+          bestEdgeDist = d;
+          bestKind = 'edge';
+          bestDist = d;
+          bestSx = cx;
+          bestSy = cy;
+          bestPt.lerpVectors(wA, wB, t);
+        }
+      }
+    }
+
+    if (bestKind === 'edge') {
+      this._snapResult.kind = 'edge';
+      this._snapResult.sx = bestSx;
+      this._snapResult.sy = bestSy;
+      this._snapResult.dist = bestDist;
+      return this._snapResult;
+    }
+
+    return null;
+  }
+
+  setLiveEndSnap(snap) {
+    if (snap) {
+      this._hasEndSnap = true;
+      this._endSnapPt.copy(snap.point3D);
+      this._endSnapX = snap.sx;
+      this._endSnapY = snap.sy;
+    } else {
+      this._hasEndSnap = false;
+    }
+  }
+
+  beginStroke(pt, mode = 'ink', startSnap = null, activeStart3D = null) {
     this._clearHoldTimer();
     this._cleaned2D = null;
     this._bufCount = 0;
     this._isDrawing = true;
     this._activeMode = mode;
+    this._hasEndSnap = false;
+
+    if (startSnap && mode === 'ink') {
+      this._hasStartSnap = true;
+      this._startSnapPt.copy(startSnap.point3D);
+      this._startSnapX = startSnap.sx;
+      this._startSnapY = startSnap.sy;
+      this._hasActiveStart3D = true;
+      this._activeStart3D.copy(startSnap.point3D);
+    } else {
+      this._hasStartSnap = false;
+      if (activeStart3D) {
+        this._hasActiveStart3D = true;
+        this._activeStart3D.copy(activeStart3D);
+      } else {
+        this._hasActiveStart3D = false;
+      }
+    }
+
     this.clearOverlay();
     this.guideManager.setDrawingActive(true);
-    this.appendPoint(pt);
+    if (this._hasStartSnap) {
+      this.appendPoint({ ...pt, x: this._startSnapX, y: this._startSnapY });
+    } else {
+      this.appendPoint(pt);
+    }
   }
 
   appendPoint(pt) {
@@ -289,12 +500,19 @@ export class Stroke3DManager {
       return;
     }
 
-    // Caso B: Línea recta con snap de ángulo a 0° / 45° / 90° (±7°)
-    const rawRad = Math.atan2(y1 - y0, x1 - x0);
-    const snappedRad = snapAngleRad(rawRad, 7);
-    const len = Math.max(8, endDist);
-    const nx1 = x0 + Math.cos(snappedRad) * len;
-    const ny1 = y0 + Math.sin(snappedRad) * len;
+    // Caso B: Línea recta (si el extremo está imantado a una esquina, ir directo a ella; si no, snap 0°/45°/90°)
+    let nx1;
+    let ny1;
+    if (this._hasEndSnap) {
+      nx1 = this._endSnapX;
+      ny1 = this._endSnapY;
+    } else {
+      const rawRad = Math.atan2(y1 - y0, x1 - x0);
+      const snappedRad = snapAngleRad(rawRad, 7);
+      const len = Math.max(8, endDist);
+      nx1 = x0 + Math.cos(snappedRad) * len;
+      ny1 = y0 + Math.sin(snappedRad) * len;
+    }
 
     const pts = [];
     const steps = 10;
@@ -309,7 +527,7 @@ export class Stroke3DManager {
     }
     this._cleaned2D = { kind: 'line', pts };
     this._redrawCleanOverlay(pts);
-    this._onHoldClean('Línea recta ✓');
+    this._onHoldClean(this._hasEndSnap ? 'Unión recta ✓' : 'Línea recta ✓');
   }
 
   _redrawCleanOverlay(pts) {
@@ -326,6 +544,11 @@ export class Stroke3DManager {
     this._isDrawing = false;
     this.clearOverlay();
 
+    const wasCleanLine = this._cleaned2D?.kind === 'line';
+    const wasCleanCircle = this._cleaned2D?.kind === 'circle';
+    const hasStartSnap = this._hasStartSnap && this._activeMode === 'ink';
+    const hasEndSnap = this._hasEndSnap && this._activeMode === 'ink' && !wasCleanCircle;
+
     // Elegir puntos (limpios por Hold-to-clean o crudos del buffer)
     const srcPts = [];
     if (this._cleaned2D?.pts?.length >= 2) {
@@ -336,6 +559,9 @@ export class Stroke3DManager {
       }
     }
     this._cleaned2D = null;
+    this._hasStartSnap = false;
+    this._hasEndSnap = false;
+    this._hasActiveStart3D = false;
     if (srcPts.length < 2) return null;
 
     const pts3D = [];
@@ -358,12 +584,51 @@ export class Stroke3DManager {
     }
     if (pts3D.length < 2) return null;
 
+    // Soldado magnético exacto en 3D para inicio y fin (sin huecos ni saltos)
+    if (hasStartSnap) {
+      const deltaStart = this._startSnapPt.clone().sub(pts3D[0]);
+      pts3D[0].copy(this._startSnapPt);
+      if (!wasCleanLine) {
+        const blendCount = Math.min(4, pts3D.length - 1);
+        for (let i = 1; i < blendCount; i++) {
+          const w = 1 - i / blendCount;
+          pts3D[i].addScaledVector(deltaStart, w * w);
+        }
+      }
+    }
+
+    if (hasEndSnap) {
+      const lastIdx = pts3D.length - 1;
+      const deltaEnd = this._endSnapPt.clone().sub(pts3D[lastIdx]);
+      pts3D[lastIdx].copy(this._endSnapPt);
+      if (!wasCleanLine) {
+        const blendCount = Math.min(4, pts3D.length - 1);
+        for (let i = 1; i < blendCount; i++) {
+          const w = 1 - i / blendCount;
+          pts3D[lastIdx - i].addScaledVector(deltaEnd, w * w);
+        }
+      }
+    }
+
+    // Si fue una línea recta limpia, interpolar linealmente entre los extremos 3D exactos (cero quiebre)
+    if (wasCleanLine && pts3D.length > 2) {
+      const p0 = pts3D[0].clone();
+      const p1 = pts3D[pts3D.length - 1].clone();
+      for (let i = 1; i < pts3D.length - 1; i++) {
+        pts3D[i].lerpVectors(p0, p1, i / (pts3D.length - 1));
+      }
+    }
+
     const isPaint = this._activeMode === 'paint';
     const effWidth = isPaint ? Math.max(0.12, this.baseWidth * 3.8) : this.baseWidth;
     const effOpacity = isPaint ? Math.min(0.86, this.opacity) : this.opacity;
+    const capOpts = {
+      noStartTaper: !isPaint && (hasStartSnap || wasCleanLine),
+      noEndTaper: !isPaint && (hasEndSnap || wasCleanLine),
+    };
     const entry = this._createRibbonEntry(
       pts3D, normals3D, pressures, tilts, this._activeGroupId,
-      this.color, effWidth, effOpacity, isPaint, this.mirrorX
+      this.color, effWidth, effOpacity, isPaint, this.mirrorX, capOpts
     );
 
     this.strokes.push(entry);
@@ -373,20 +638,22 @@ export class Stroke3DManager {
     return { kind: 'stroke', entry };
   }
 
-  _buildRibbonMesh(points, normals, pressures, tilts, color, baseWidth, opacity, isPaint) {
+  _buildRibbonMesh(points, normals, pressures, tilts, color, baseWidth, opacity, isPaint, capOpts = {}) {
     const curve = new THREE.CatmullRomCurve3(points);
     const segs = Math.min(96, Math.max(8, points.length * 3));
     const sampled = curve.getPoints(segs);
+    const { noStartTaper = false, noEndTaper = false } = capOpts;
 
     const positions = new Float32Array((segs + 1) * 2 * 3);
     const indices = [];
     const tangent = new THREE.Vector3();
     const side = new THREE.Vector3();
     const nVec = new THREE.Vector3();
+    const pWork = new THREE.Vector3();
 
     for (let i = 0; i <= segs; i++) {
       const t = i / segs;
-      const p = sampled[i];
+      pWork.copy(sampled[i]);
       curve.getTangent(t, tangent).normalize();
 
       const pIdx = Math.min(pressures.length - 1, Math.floor(t * (pressures.length - 1)));
@@ -398,19 +665,29 @@ export class Stroke3DManager {
       if (side.lengthSq() < 0.0001) side.set(-tangent.z, 0, tangent.x);
       side.normalize();
 
-      const endTaper = Math.sin(Math.min(1, t * 6) * Math.PI * 0.5) * Math.sin(Math.min(1, (1 - t) * 6) * Math.PI * 0.5);
+      const startFactor = noStartTaper ? 1.0 : Math.sin(Math.min(1, t * 6) * Math.PI * 0.5);
+      const endFactor = noEndTaper ? 1.0 : Math.sin(Math.min(1, (1 - t) * 6) * Math.PI * 0.5);
+      const endTaper = startFactor * endFactor;
+
       const halfW = isPaint
         ? baseWidth * (0.65 + tilt * 1.15) * Math.max(0.38, endTaper)
-        : baseWidth * (0.28 + press * 1.15) * Math.max(0.18, endTaper);
+        : baseWidth * (0.28 + press * 1.15) * Math.max(noStartTaper || noEndTaper ? 0.88 : 0.18, endTaper);
+
+      // En extremos soldados/rectos, extender 45% del ancho a lo largo de la tangente para cerrar la esquina sin grieta
+      if (i === 0 && noStartTaper) {
+        pWork.addScaledVector(tangent, -halfW * 0.45);
+      } else if (i === segs && noEndTaper) {
+        pWork.addScaledVector(tangent, halfW * 0.45);
+      }
 
       const v = i * 2;
-      positions[v * 3] = p.x - side.x * halfW;
-      positions[v * 3 + 1] = p.y - side.y * halfW;
-      positions[v * 3 + 2] = p.z - side.z * halfW;
+      positions[v * 3] = pWork.x - side.x * halfW;
+      positions[v * 3 + 1] = pWork.y - side.y * halfW;
+      positions[v * 3 + 2] = pWork.z - side.z * halfW;
 
-      positions[(v + 1) * 3] = p.x + side.x * halfW;
-      positions[(v + 1) * 3 + 1] = p.y + side.y * halfW;
-      positions[(v + 1) * 3 + 2] = p.z + side.z * halfW;
+      positions[(v + 1) * 3] = pWork.x + side.x * halfW;
+      positions[(v + 1) * 3 + 1] = pWork.y + side.y * halfW;
+      positions[(v + 1) * 3 + 2] = pWork.z + side.z * halfW;
 
       if (i < segs) {
         const a = v;
@@ -439,15 +716,15 @@ export class Stroke3DManager {
     return mesh;
   }
 
-  _createRibbonEntry(points, normals, pressures, tilts, groupId, color, baseWidth, opacity, isPaint, mirrorX) {
-    const mesh = this._buildRibbonMesh(points, normals, pressures, tilts, color, baseWidth, opacity, isPaint);
+  _createRibbonEntry(points, normals, pressures, tilts, groupId, color, baseWidth, opacity, isPaint, mirrorX, capOpts = {}) {
+    const mesh = this._buildRibbonMesh(points, normals, pressures, tilts, color, baseWidth, opacity, isPaint, capOpts);
     this.group.add(mesh);
 
     let mirrorMesh = null;
     if (mirrorX) {
       const mPts = points.map((p) => new THREE.Vector3(-p.x, p.y, p.z));
       const mNorms = normals.map((n) => new THREE.Vector3(-n.x, n.y, n.z));
-      mirrorMesh = this._buildRibbonMesh(mPts, mNorms, pressures, tilts, color, baseWidth, opacity, isPaint);
+      mirrorMesh = this._buildRibbonMesh(mPts, mNorms, pressures, tilts, color, baseWidth, opacity, isPaint, capOpts);
       this.group.add(mirrorMesh);
     }
 

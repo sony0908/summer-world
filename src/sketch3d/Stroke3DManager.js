@@ -781,72 +781,230 @@ export class Stroke3DManager {
 
   /**
    * Construye la geometría 3D del trazo (usada UNA SOLA VEZ para previo y conservada intacta al soltar).
+   * - Remuestreo por longitud de arco proporcional al ancho del pincel (pincel ancho = puntos más espaciados).
+   * - Suavizado de curva y tangentes para evitar escalones y temblores al mover lento el lápiz.
+   * - Vector lateral (normal × tangente) con continuidad garantizada (nunca invierte signo).
+   * - Prevención de auto-intersección en el borde interior de curvas cerradas o giros en L con pincel ancho:
+   *   redondea esquinas cerradas y limita el borde interior para que los quads nunca se doblen ni se encimen.
    */
   _buildStrokeGeometry(points, normals, pressures, tilts, brushSize, brushType, capOpts = {}) {
     if (!points || points.length < 2) return null;
-    const curve = new THREE.CatmullRomCurve3(points);
+
+    // 1. Filtrar puntos demasiado juntos según el grosor del pincel (espaciado mínimo >= width * 0.28)
+    const minSpacing = Math.max(0.012, brushSize * 0.28);
+    const minSpacingSq = minSpacing * minSpacing;
+    const decPts = [points[0].clone()];
+    const decNorms = [(normals[0] || new THREE.Vector3(0, 0, 1)).clone().normalize()];
+    const decPress = [pressures[0] ?? 0.5];
+
+    for (let i = 1; i < points.length - 1; i++) {
+      if (points[i].distanceToSquared(decPts[decPts.length - 1]) >= minSpacingSq) {
+        decPts.push(points[i].clone());
+        decNorms.push((normals[i] || decNorms[decNorms.length - 1]).clone().normalize());
+        decPress.push(pressures[i] ?? 0.5);
+      }
+    }
+    const lastIdx = points.length - 1;
+    if (points[lastIdx].distanceToSquared(decPts[decPts.length - 1]) > 1e-6) {
+      decPts.push(points[lastIdx].clone());
+      decNorms.push((normals[lastIdx] || decNorms[decNorms.length - 1]).clone().normalize());
+      decPress.push(pressures[lastIdx] ?? 0.5);
+    }
+    if (decPts.length < 2) return null;
+
+    // 2. Redondeo suave de puntos de control (regla artística: un pincel ancho redondea esquinas agudas)
+    // Conserva exactamente el primer y el último punto para no acortar nunca el trazo.
+    const smoothPasses = brushSize >= 0.14 ? 3 : (brushSize >= 0.07 ? 2 : 1);
+    let ctrlPts = decPts;
+    for (let pass = 0; pass < smoothPasses && ctrlPts.length >= 3; pass++) {
+      const next = [ctrlPts[0].clone()];
+      for (let i = 1; i < ctrlPts.length - 1; i++) {
+        next.push(
+          new THREE.Vector3()
+            .addScaledVector(ctrlPts[i - 1], 0.25)
+            .addScaledVector(ctrlPts[i], 0.5)
+            .addScaledVector(ctrlPts[i + 1], 0.25)
+        );
+      }
+      next.push(ctrlPts[ctrlPts.length - 1].clone());
+      ctrlPts = next;
+    }
+
+    // Curva Catmull-Rom centrípeta (nunca crea lazos ni picos con puntos desiguales)
+    const curve = new THREE.CatmullRomCurve3(ctrlPts, false, 'centripetal', 0.5);
 
     // Pincel Tubo 3D redondo (radio = brushSize / 2)
     if (brushType === 'tube') {
-      const tubularSegs = Math.min(84, Math.max(10, points.length * 3));
+      const tubularSegs = Math.min(96, Math.max(12, Math.round(curve.getLength() / Math.max(0.015, brushSize * 0.25))));
       const radius = Math.max(0.004, brushSize * 0.5);
       return new THREE.TubeGeometry(curve, tubularSegs, radius, 8, false);
     }
 
-    // Pincel Cinta plana 3D (idéntica para Tinta y Acuarela: misma silueta, mismo ancho, mismas puntas)
+    // 3. Remuestreo uniforme por longitud de arco (espaciado proporcional al ancho del pincel)
     const { calligraphicLine = false } = capOpts;
-    const segs = calligraphicLine ? 48 : Math.min(96, Math.max(12, points.length * 3));
-    const sampled = curve.getPoints(segs);
+    const totalLen = Math.max(0.005, curve.getLength());
+    const targetStep = Math.max(0.010, brushSize * 0.20);
+    const segs = calligraphicLine
+      ? 48
+      : Math.min(140, Math.max(14, Math.round(totalLen / targetStep)));
 
-    const positions = new Float32Array((segs + 1) * 2 * 3);
-    const uvs = new Float32Array((segs + 1) * 2 * 2);
-    const indices = [];
-    const tangent = new THREE.Vector3();
-    const side = new THREE.Vector3();
-    const nVec = new THREE.Vector3();
-    const pWork = new THREE.Vector3();
+    const sampled = curve.getSpacedPoints(segs);
+    const count = sampled.length;
+    if (count < 2) return null;
 
-    for (let i = 0; i <= segs; i++) {
-      const t = i / segs;
-      pWork.copy(sampled[i]);
-      curve.getTangent(t, tangent).normalize();
+    // 4. Calcular tangentes centradas, suavizarlas y estabilizar normales del plano
+    const tangents = new Array(count);
+    const smoothNorms = new Array(count);
+    for (let i = 0; i < count; i++) {
+      const t = i / (count - 1);
+      const pPrev = sampled[Math.max(0, i - 1)];
+      const pNext = sampled[Math.min(count - 1, i + 1)];
+      const tan = new THREE.Vector3().subVectors(pNext, pPrev);
+      if (tan.lengthSq() < 1e-8) {
+        tan.copy(i > 0 ? tangents[i - 1] : new THREE.Vector3(1, 0, 0));
+      } else {
+        tan.normalize();
+      }
+      tangents[i] = tan;
 
-      const pIdx = Math.min(pressures.length - 1, Math.floor(t * (pressures.length - 1)));
-      const press = pressures[pIdx] ?? 0.5;
-      nVec.copy(normals[pIdx] || new THREE.Vector3(0, 0, 1));
+      const nIdx = Math.min(decNorms.length - 1, Math.round(t * (decNorms.length - 1)));
+      smoothNorms[i] = decNorms[nIdx].clone();
+    }
 
-      side.crossVectors(tangent, nVec);
-      if (side.lengthSq() < 0.0001) side.set(-tangent.z, 0, tangent.x);
-      side.normalize();
+    // Suavizado ligero de tangentes para eliminar cualquier giro brusco residual
+    const smoothTangents = tangents.map((tan, i) => {
+      if (i === 0 || i === count - 1) return tan.clone();
+      const avg = new THREE.Vector3()
+        .addScaledVector(tangents[i - 1], 0.25)
+        .addScaledVector(tan, 0.5)
+        .addScaledVector(tangents[i + 1], 0.25);
+      return avg.lengthSq() > 1e-8 ? avg.normalize() : tan.clone();
+    });
 
-      const halfW = this._computeHalfWidth(brushSize, press, t, calligraphicLine);
+    // 5. Vector lateral (plano normal × tangente) con continuidad de signo garantizada (nunca flip)
+    const sides = new Array(count);
+    for (let i = 0; i < count; i++) {
+      const s = new THREE.Vector3().crossVectors(smoothNorms[i], smoothTangents[i]);
+      if (s.lengthSq() < 1e-6) {
+        s.set(-smoothTangents[i].z, 0, smoothTangents[i].x);
+      }
+      s.normalize();
+      if (i > 0 && s.dot(sides[i - 1]) < 0) {
+        s.negate();
+      }
+      sides[i] = s;
+    }
 
+    // 6. Calcular bordes izquierdo y derecho con límite de radio de curvatura + guarda anti-pliegue
+    const leftPts = new Array(count);
+    const rightPts = new Array(count);
+    const crossTmp = new THREE.Vector3();
+    const segDir = new THREE.Vector3();
+    const deltaEdge = new THREE.Vector3();
+
+    for (let i = 0; i < count; i++) {
+      const t = i / (count - 1);
+      const pIdx = Math.min(decPress.length - 1, Math.floor(t * (decPress.length - 1)));
+      const press = decPress[pIdx] ?? 0.5;
+      const baseHalfW = this._computeHalfWidth(brushSize, press, t, calligraphicLine);
+
+      let leftW = baseHalfW;
+      let rightW = baseHalfW;
+
+      // Medir curvatura local para evitar que el borde interior se pliegue sobre sí mismo
+      if (i > 0 && i < count - 1 && baseHalfW > 0.001) {
+        const tIn = smoothTangents[i - 1];
+        const tOut = smoothTangents[i + 1];
+        const cosA = THREE.MathUtils.clamp(tIn.dot(tOut), -1, 1);
+        const turnRad = Math.acos(cosA);
+        if (turnRad > 0.05) {
+          const ds = 0.5 * (sampled[i].distanceTo(sampled[i - 1]) + sampled[i + 1].distanceTo(sampled[i]));
+          const radius = ds / Math.max(0.05, turnRad * 0.5);
+          // Determinar qué lado es el interior del giro
+          crossTmp.crossVectors(tIn, tOut);
+          const turnSign = crossTmp.dot(smoothNorms[i]);
+          const maxInnerW = Math.max(baseHalfW * 0.15, radius * 0.82);
+          if (turnSign > 0) {
+            // Giro hacia +side -> lado derecho (+side) es el interior
+            rightW = Math.min(rightW, maxInnerW);
+          } else {
+            // Giro hacia -side -> lado izquierdo (-side) es el interior
+            leftW = Math.min(leftW, maxInnerW);
+          }
+        }
+      }
+
+      const lPt = sampled[i].clone().addScaledVector(sides[i], -leftW);
+      const rPt = sampled[i].clone().addScaledVector(sides[i], rightW);
+
+      // Guarda estricta anti-retroceso: ningún borde puede cruzar detrás del segmento anterior
+      // (elimina por completo triángulos encimados y pliegues oscuros en acuarela transparente)
+      if (i > 0) {
+        segDir.subVectors(sampled[i], sampled[i - 1]);
+        const segLen = segDir.length();
+        if (segLen > 1e-6) {
+          segDir.divideScalar(segLen);
+
+          deltaEdge.subVectors(lPt, leftPts[i - 1]);
+          const projL = deltaEdge.dot(segDir);
+          if (projL < 0.0005) {
+            lPt.addScaledVector(segDir, 0.0005 - projL);
+          }
+
+          deltaEdge.subVectors(rPt, rightPts[i - 1]);
+          const projR = deltaEdge.dot(segDir);
+          if (projR < 0.0005) {
+            rPt.addScaledVector(segDir, 0.0005 - projR);
+          }
+        }
+      }
+
+      leftPts[i] = lPt;
+      rightPts[i] = rPt;
+    }
+
+    // 7. Empaquetar malla continua de cinta plana
+    const positions = new Float32Array(count * 2 * 3);
+    const uvs = new Float32Array(count * 2 * 2);
+    const indices = new Uint32Array((count - 1) * 6);
+
+    for (let i = 0; i < count; i++) {
+      const t = i / (count - 1);
       const v = i * 2;
-      positions[v * 3] = pWork.x - side.x * halfW;
-      positions[v * 3 + 1] = pWork.y - side.y * halfW;
-      positions[v * 3 + 2] = pWork.z - side.z * halfW;
+      const l = leftPts[i];
+      const r = rightPts[i];
+
+      positions[v * 3] = l.x;
+      positions[v * 3 + 1] = l.y;
+      positions[v * 3 + 2] = l.z;
       uvs[v * 2] = t;
       uvs[v * 2 + 1] = 0;
 
-      positions[(v + 1) * 3] = pWork.x + side.x * halfW;
-      positions[(v + 1) * 3 + 1] = pWork.y + side.y * halfW;
-      positions[(v + 1) * 3 + 2] = pWork.z + side.z * halfW;
+      positions[(v + 1) * 3] = r.x;
+      positions[(v + 1) * 3 + 1] = r.y;
+      positions[(v + 1) * 3 + 2] = r.z;
       uvs[(v + 1) * 2] = t;
       uvs[(v + 1) * 2 + 1] = 1;
 
-      if (i < segs) {
+      if (i < count - 1) {
         const a = v;
         const b = v + 1;
         const c = v + 2;
         const d = v + 3;
-        indices.push(a, c, b, b, c, d);
+        const idx = i * 6;
+        indices[idx] = a;
+        indices[idx + 1] = c;
+        indices[idx + 2] = b;
+        indices[idx + 3] = b;
+        indices[idx + 4] = c;
+        indices[idx + 5] = d;
       }
     }
 
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-    geo.setIndex(indices);
+    geo.setIndex(new THREE.BufferAttribute(indices, 1));
     geo.computeVertexNormals();
     return geo;
   }

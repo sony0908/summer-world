@@ -617,6 +617,42 @@ slStab?.addEventListener('input', (e) => {
   if (valStab) valStab.textContent = `${Math.round(v * 100)}%`;
 });
 
+// Control "Intensidad acuarela" (0..100, suave por defecto = 10, persistido en localStorage)
+const WC_INTENSITY_KEY = 'feather_wc_intensity_v1';
+const slWcIntensity = document.getElementById('sl-wc-intensity');
+const valWcIntensity = document.getElementById('val-wc-intensity');
+
+function applyWatercolorIntensityUI(rawVal, { save = true, updateSelected = true } = {}) {
+  const v = Math.max(0, Math.min(100, Math.round(Number(rawVal))));
+  const safeVal = Number.isFinite(v) ? v : 10;
+  strokeManager.watercolorIntensity = safeVal;
+  if (slWcIntensity) slWcIntensity.value = String(safeVal);
+  if (valWcIntensity) valWcIntensity.textContent = String(safeVal);
+  if (save) {
+    try { localStorage.setItem(WC_INTENSITY_KEY, String(safeVal)); } catch { /* ignore */ }
+  }
+  // Solo modifica trazos ya dibujados si el usuario tiene un grupo seleccionado
+  if (updateSelected && selectedGroupId !== null) {
+    strokeManager.setGroupWatercolorIntensity(selectedGroupId, safeVal);
+  }
+}
+
+(() => {
+  let initial = 10; // Suave por defecto siempre
+  try {
+    const saved = localStorage.getItem(WC_INTENSITY_KEY);
+    if (saved !== null) {
+      const parsed = Number(saved);
+      if (Number.isFinite(parsed)) initial = Math.max(0, Math.min(100, Math.round(parsed)));
+    }
+  } catch { /* ignore */ }
+  applyWatercolorIntensityUI(initial, { save: false, updateSelected: false });
+})();
+
+slWcIntensity?.addEventListener('input', (e) => {
+  applyWatercolorIntensityUI(e.target.value, { save: true, updateSelected: true });
+});
+
 // Presets de pincel guardables (fiel a Feather 3D)
 const DEFAULT_PRESETS = [
   { name: 'Tinta grafito', brush: 'ink', mat: 'unlit', color: '#2b241d', width: 0.028, opacity: 1.0 },

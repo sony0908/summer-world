@@ -50,6 +50,7 @@ export class Stroke3DManager {
     this.brushType = 'ink'; // 'ink' | 'flat' | 'tube'
     this.materialMode = 'shaded'; // 'unlit' | 'shaded'
     this.stabilizer = 0.25; // 0..1 (Stable Strokes)
+    this.watercolorIntensity = 10; // 0..100 (suave por defecto siempre)
     this.mirrorX = false;
     this.darkMode = false;
 
@@ -85,6 +86,8 @@ export class Stroke3DManager {
     this._liveMaterialMode = 'shaded';
     this._liveMirrorX = false;
     this._liveCalligraphic = false;
+    this._liveWcIntensity = 10;
+    this._liveWcSeed = 0;
 
     this._projVec = new THREE.Vector3();
     this._worldVec = new THREE.Vector3();
@@ -172,16 +175,6 @@ export class Stroke3DManager {
     }
   }
 
-  _makeSolidPreviewMaterial(color, opacity, isFlat) {
-    return new THREE.MeshBasicMaterial({
-      color: new THREE.Color(color),
-      transparent: isFlat || opacity < 0.99,
-      opacity: isFlat ? Math.min(0.88, opacity) : opacity,
-      side: THREE.DoubleSide,
-      depthWrite: !isFlat && opacity >= 0.99,
-    });
-  }
-
   _syncLivePreviewMesh() {
     if (this._livePts3D.length < 2) return;
 
@@ -199,7 +192,15 @@ export class Stroke3DManager {
     if (!nextGeo) return;
 
     if (!this._livePreviewMesh) {
-      const mat = this._makeSolidPreviewMaterial(this._liveColor, this._liveOpacity, isFlat);
+      // Mismo material final desde el primer fotograma: cero salto visual entre lápiz apoyado y levantado
+      const mat = this._makeMaterial(
+        this._liveColor,
+        this._liveOpacity,
+        this._liveMaterialMode,
+        isFlat,
+        this._liveWcSeed,
+        this._liveWcIntensity
+      );
       this._livePreviewMesh = new THREE.Mesh(nextGeo, mat);
       this._livePreviewMesh.renderOrder = isFlat ? 3 : 4;
       this.group.add(this._livePreviewMesh);
@@ -223,7 +224,14 @@ export class Stroke3DManager {
       );
       if (mGeo) {
         if (!this._liveMirrorMesh) {
-          const mMat = this._makeSolidPreviewMaterial(this._liveColor, this._liveOpacity, isFlat);
+          const mMat = this._makeMaterial(
+            this._liveColor,
+            this._liveOpacity,
+            this._liveMaterialMode,
+            isFlat,
+            this._liveWcSeed + 17.3,
+            this._liveWcIntensity
+          );
           this._liveMirrorMesh = new THREE.Mesh(mGeo, mMat);
           this._liveMirrorMesh.renderOrder = isFlat ? 3 : 4;
           this.group.add(this._liveMirrorMesh);
@@ -277,6 +285,8 @@ export class Stroke3DManager {
     this._liveMaterialMode = this.materialMode;
     this._liveMirrorX = this.mirrorX;
     this._liveCalligraphic = false;
+    this._liveWcIntensity = this.watercolorIntensity;
+    this._liveWcSeed = Math.random() * 100;
 
     this._stabX = pt.x;
     this._stabY = pt.y;
@@ -574,8 +584,8 @@ export class Stroke3DManager {
 
     this._cleaned2D = null;
 
-    // REGLA NO NEGOCIABLE: NO reconstruir la geometría al levantar el lápiz.
-    // Reutilizamos EXACTAMENTE la misma malla 3D del previo y solo cambiamos el material.
+    // REGLA NO NEGOCIABLE: NO reconstruir geometría NI cambiar material al levantar el lápiz.
+    // La vista previa en vivo ya usa exactamente la misma malla, semilla e intensidad final.
     if (!this._livePreviewMesh || this._livePts3D.length < 2) {
       this._disposeLivePreview();
       return null;
@@ -587,19 +597,6 @@ export class Stroke3DManager {
     this._liveMirrorMesh = null;
 
     const brush = this._liveBrushType;
-    const isFlat = brush === 'flat';
-    const wcSeed = Math.abs(this._livePts3D[0].x * 13.7 + this._livePts3D[0].y * 7.3 + this._livePts3D[0].z * 19.1) % 100;
-
-    // Cambiar únicamente el material sólido de vista previa al material final (acuarela o sombreado)
-    const oldMat = mesh.material;
-    mesh.material = this._makeMaterial(this._liveColor, this._liveOpacity, this._liveMaterialMode, isFlat, wcSeed);
-    oldMat?.dispose();
-
-    if (mirrorMesh) {
-      const oldMMat = mirrorMesh.material;
-      mirrorMesh.material = this._makeMaterial(this._liveColor, this._liveOpacity, this._liveMaterialMode, isFlat, wcSeed + 17.3);
-      oldMMat?.dispose();
-    }
 
     const entry = {
       id: this._nextId++,
@@ -616,7 +613,11 @@ export class Stroke3DManager {
       brushType: brush,
       materialMode: this._liveMaterialMode,
       mirrorX: this._liveMirrorX,
-      capOpts: { calligraphicLine: this._liveCalligraphic },
+      capOpts: {
+        calligraphicLine: this._liveCalligraphic,
+        wcSeed: this._liveWcSeed,
+        wcIntensity: this._liveWcIntensity,
+      },
     };
 
     this.strokes.push(entry);
@@ -627,21 +628,46 @@ export class Stroke3DManager {
   }
 
   /**
-   * Shader procedural de Acuarela estrictamente CONTENIDO dentro de la silueta de la cinta 3D:
-   * - Usa distancia exacta al borde de MI cinta (edgeDist = abs(vWcUv.y * 2.0 - 1.0)).
-   * - CERO cápsula, CERO expansión fuera de la silueta y CERO recorte de puntas.
-   * - Pigmento acumulado más oscuro justo dentro del borde.
-   * - Centro más luminoso y desigual con ruido de baja frecuencia en coordenadas de mundo
-   *   (no se estira ni repite en trazos largos vs cortos).
-   * - Grano de papel sutil 100% procedural (sin texturas externas).
+   * Actualiza la intensidad de acuarela únicamente en los trazos de acuarela del grupo seleccionado.
    */
-  _applyWatercolorShader(mat, seed = 0) {
+  setGroupWatercolorIntensity(groupId, intensity) {
+    const val = THREE.MathUtils.clamp(Number(intensity) || 0, 0, 100);
+    const norm = val / 100;
+    let changed = false;
+    for (const s of this.strokes) {
+      if (s.groupId !== groupId || s.brushType !== 'flat') continue;
+      if (!s.capOpts) s.capOpts = {};
+      s.capOpts.wcIntensity = val;
+      if (s.mesh?.material?.userData?.wcUniforms?.uWcIntensity) {
+        s.mesh.material.userData.wcUniforms.uWcIntensity.value = norm;
+      }
+      if (s.mirrorMesh?.material?.userData?.wcUniforms?.uWcIntensity) {
+        s.mirrorMesh.material.userData.wcUniforms.uWcIntensity.value = norm;
+      }
+      changed = true;
+    }
+    return changed;
+  }
+
+  /**
+   * Shader procedural de Acuarela controlado por "Intensidad acuarela" (0 a 100):
+   * - 0: color sólido plano y suave, sin variaciones.
+   * - 0-20 (zona suave por defecto, 10): casi plano (±4% luminosidad máx.), sin borde oscuro, color limpio.
+   * - 20-60 (medio): centro suavemente desigual, pigmento muy suave y orgánico (irregular, nunca tubo/dona), grano sutil.
+   * - 60-100 (fuerte): acumulación irregular más clara cerca del borde, aguada más marcada y grano visible,
+   *   conservando SIEMPRE el matiz original (menta sigue siendo menta, nunca gris-azulado).
+   * - Cero expansión fuera de la silueta y cero cambio entre lápiz apoyado y levantado.
+   */
+  _applyWatercolorShader(mat, seed = 0, intensity = 10) {
+    const normIntensity = THREE.MathUtils.clamp(Number(intensity) || 0, 0, 100) / 100;
     mat.userData.wcUniforms = {
       uWcSeed: { value: seed },
+      uWcIntensity: { value: normIntensity },
     };
-    mat.customProgramCacheKey = () => 'feather_ghibli_watercolor_v3_inner';
+    mat.customProgramCacheKey = () => 'feather_ghibli_watercolor_v4_intensity';
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uWcSeed = mat.userData.wcUniforms.uWcSeed;
+      shader.uniforms.uWcIntensity = mat.userData.wcUniforms.uWcIntensity;
 
       shader.vertexShader = shader.vertexShader
         .replace(
@@ -662,6 +688,7 @@ export class Stroke3DManager {
           '#include <common>',
           `#include <common>
           uniform float uWcSeed;
+          uniform float uWcIntensity;
           varying vec2 vWcUv;
           varying vec3 vWcWorldPos;
 
@@ -697,47 +724,71 @@ export class Stroke3DManager {
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
-          // Distancia exacta al borde de la cinta: 0 en el centro -> 1 en el borde geométrico
+          // Distancia al borde de la cinta: 0 centro -> 1 borde geométrico exacto
           float edgeDist = abs(vWcUv.y * 2.0 - 1.0);
-
-          // Coordenadas en espacio del mundo 3D: misma escala en trazos largos y cortos (sin estiramiento)
-          vec2 wPos = vWcWorldPos.xy + vec2(vWcWorldPos.z * 0.71, vWcWorldPos.z * 0.53);
-          vec2 cloudCoord = wPos * 2.4 + vec2(uWcSeed * 3.7, uWcSeed * 1.9);
-
-          // Ruido de baja frecuencia para aguada interior + grano de papel procedural sutil
-          float fbmLow = wcFbm(cloudCoord);
-          float paperTooth = wcNoise(wPos * 20.0);
-
-          // Acumulación de pigmento justo dentro del borde (pigment pooling interno, sin salirse)
-          float rimBand = smoothstep(0.56, 0.90, edgeDist) * (0.76 + 0.42 * fbmLow);
-
-          // Centro más claro y desigual (nubes suaves de agua, sin borrosidad)
-          float centerMask = 1.0 - smoothstep(0.10, 0.78, edgeDist);
-          float centerLift = centerMask * (0.35 + 0.65 * fbmLow);
-
-          vec3 baseCol = diffuseColor.rgb;
-          vec3 richEdgeCol = pow(max(baseCol, vec3(0.001)), vec3(1.26)) * 0.74;
-          vec3 lightCenterCol = mix(baseCol, vec3(1.0, 0.99, 0.96), 0.22);
-
-          vec3 wcColor = mix(baseCol, lightCenterCol, centerLift * 0.85);
-          wcColor = mix(wcColor, richEdgeCol, clamp(rimBand * 0.78, 0.0, 0.88));
-          // Grano de papel algodón procedural muy sutil
-          wcColor *= mix(0.95, 1.04, paperTooth);
-
-          // Suavizado antialias interno al borde exacto de la silueta (cero expansión, cero acortamiento)
           float aa = clamp(fwidth(edgeDist) * 1.15, 0.015, 0.12);
           float edgeAA = 1.0 - smoothstep(1.0 - aa, 1.0, edgeDist);
           if (edgeAA < 0.01) discard;
 
-          // Transparencia orgánica interior: centro ligeramente más aguado, borde con más pigmento
-          float pigmentAlpha = mix(0.76, 1.0, clamp(rimBand * 0.75 + (1.0 - fbmLow) * 0.35, 0.0, 1.0));
-          diffuseColor.rgb = wcColor;
-          diffuseColor.a *= edgeAA * pigmentAlpha;`
+          float k = clamp(uWcIntensity, 0.0, 1.0);
+          vec3 baseCol = diffuseColor.rgb;
+
+          if (k > 0.001) {
+            // Coordenadas de mundo 3D: misma escala en trazos largos y cortos (sin estiramiento)
+            vec2 wPos = vWcWorldPos.xy + vec2(vWcWorldPos.z * 0.71, vWcWorldPos.z * 0.53);
+            vec2 cloudCoord = wPos * 2.2 + vec2(uWcSeed * 3.7, uWcSeed * 1.9);
+
+            float fbmLow = wcFbm(cloudCoord);
+            // Ruido asimétrico para romper la simetría del borde (evita aspecto de tubo/dona 3D)
+            float fbmEdge = wcFbm(cloudCoord * 1.55 + vec2(vWcUv.y * 1.8, 7.3));
+            float paperTooth = wcNoise(wPos * 22.0);
+
+            // 1. Zonas graduales de intensidad:
+            //    0..0.20 -> casi plano (±4% máx.), sin borde oscuro
+            //    0.20..0.60 -> aguada interior suave + borde orgánico muy sutil
+            //    0.60..1.00 -> acuarela más marcada pero manteniendo el matiz puro
+            float washAmp = smoothstep(0.0, 1.0, k);
+            float edgeAmp = smoothstep(0.20, 1.0, k);
+            float grainAmp = smoothstep(0.15, 1.0, k);
+
+            // Pigmento concentrado del MISMO matiz (enriquece saturación sin volver gris ni desaturar)
+            vec3 deepPigment = baseCol * mix(vec3(1.0), clamp(baseCol * 1.08, 0.0, 1.0), 0.42) * 0.90;
+            // Aguada luminosa hacia blanco papel cálido
+            vec3 lightWash = mix(baseCol, vec3(1.0, 0.996, 0.985), 0.28);
+
+            // Variación suave de luminosidad en el interior (0-20: <= ±4%, 50: suave, 100: acuarela clara)
+            float centerMask = 1.0 - smoothstep(0.15, 0.85, edgeDist);
+            float softBreath = (fbmLow - 0.5) * 0.08 * min(1.0, k / 0.20);
+            float washLighten = centerMask * (0.35 + 0.65 * fbmLow) * smoothstep(0.15, 1.0, k) * 0.78;
+
+            vec3 wcColor = baseCol * (1.0 + softBreath);
+            wcColor = mix(wcColor, lightWash, washLighten);
+
+            // Acumulación orgánica y discontinua justo dentro del borde (solo > 20, nunca contorno uniforme de tubo)
+            float edgeBand = smoothstep(0.66, 0.95, edgeDist);
+            float patchyBreakup = smoothstep(0.26, 0.82, fbmEdge);
+            float poolWeight = edgeBand * patchyBreakup * edgeAmp * 0.58;
+            wcColor = mix(wcColor, deepPigment, clamp(poolWeight, 0.0, 0.55));
+
+            // Grano de papel algodón procedural sutil (casi nulo en 0-20, visible en 60-100)
+            float grainMod = 1.0 + (paperTooth - 0.5) * (0.015 * washAmp + 0.095 * grainAmp);
+            wcColor *= grainMod;
+
+            // Transparencia orgánica suave en el interior (0-20 casi uniforme, 100 aguada translúcida real)
+            float alphaDip = smoothstep(0.20, 1.0, k) * 0.18 * centerMask * fbmLow;
+            float pigmentAlpha = clamp(1.0 - alphaDip + poolWeight * 0.12, 0.78, 1.0);
+
+            diffuseColor.rgb = wcColor;
+            diffuseColor.a *= edgeAA * pigmentAlpha;
+          } else {
+            // Intensidad 0: color sólido limpio y plano
+            diffuseColor.a *= edgeAA;
+          }`
         );
     };
   }
 
-  _makeMaterial(color, opacity, materialMode, isFlat, wcSeed = 0) {
+  _makeMaterial(color, opacity, materialMode, isFlat, wcSeed = 0, wcIntensity = null) {
     const common = {
       color: new THREE.Color(color),
       transparent: isFlat || opacity < 0.99,
@@ -751,7 +802,7 @@ export class Stroke3DManager {
         : new THREE.MeshBasicMaterial(common);
 
     if (isFlat) {
-      this._applyWatercolorShader(mat, wcSeed);
+      this._applyWatercolorShader(mat, wcSeed, wcIntensity ?? this.watercolorIntensity);
     }
     return mat;
   }
@@ -1012,10 +1063,12 @@ export class Stroke3DManager {
   _buildStrokeMesh(points, normals, pressures, tilts, color, baseWidth, opacity, brushType, materialMode, capOpts = {}) {
     const isFlat = brushType === 'flat';
     const wcSeed = capOpts.wcSeed ?? (Math.random() * 100);
+    const wcIntensity = capOpts.wcIntensity ?? this.watercolorIntensity;
     if (isFlat && capOpts.wcSeed === undefined) capOpts.wcSeed = wcSeed;
+    if (isFlat && capOpts.wcIntensity === undefined) capOpts.wcIntensity = wcIntensity;
 
     const geo = this._buildStrokeGeometry(points, normals, pressures, tilts, baseWidth, brushType, capOpts);
-    const mat = this._makeMaterial(color, opacity, materialMode, isFlat, wcSeed);
+    const mat = this._makeMaterial(color, opacity, materialMode, isFlat, wcSeed, wcIntensity);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.renderOrder = isFlat ? 3 : 4;
     return mesh;

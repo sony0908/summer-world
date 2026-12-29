@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Trazo Fino 3D · Prueba de Cinta Plana</title>
+  <link rel="stylesheet" href="/src/trazo3d/trazo3d.css" />
+</head>
+<body>
+  <div id="trazo-stage">
+    <canvas id="trazo-canvas"></canvas>
+    <canvas id="trazo-overlay"></canvas>
+  </div>
+
+  <!-- Barra izquierda: dibujar, seleccionar grupo, borrar, orbitar y colores -->
+  <aside id="tr-left-bar" aria-label="Herramientas de trazo">
+    <button type="button" class="tr-btn active" data-tool="draw" title="Dibujar trazo fino">✒️</button>
+    <button type="button" class="tr-btn" data-tool="select" title="Seleccionar y mover grupo de trazos">☝️</button>
+    <button type="button" class="tr-btn" data-tool="eraser" title="Borrar trazo">🧹</button>
+    <button type="button" class="tr-btn" data-tool="orbit" title="Orbitar 360°">🔄</button>
+
+    <div class="tr-div"></div>
+
+    <div id="tr-colors" class="tr-colors" aria-label="Color de trazo"></div>
+
+    <div class="tr-div"></div>
+
+    <button type="button" id="tr-undo" class="tr-btn" title="Deshacer (2 dedos / Ctrl+Z)">↺</button>
+    <button type="button" id="tr-redo" class="tr-btn" title="Rehacer (3 dedos / Ctrl+Y)">↻</button>
+  </aside>
+
+  <!-- Barra contextual cuando hay trazos seleccionados -->
+  <div id="tr-sel-bar" aria-label="Acciones de selección">
+    <span id="tr-sel-count">0 trazos</span>
+    <button type="button" id="tr-copy-btn" class="tr-pill active">⧉ Copiar</button>
+    <button type="button" id="tr-del-btn" class="tr-pill">🗑 Borrar</button>
+    <button type="button" id="tr-desel-btn" class="tr-pill" title="Deseleccionar">×</button>
+  </div>
+
+  <!-- Control de tamaño en unidades del objeto + vista -->
+  <footer id="tr-bottom-bar" aria-label="Tamaño de pincel y vista">
+    <label class="tr-size-wrap" title="Tamaño real del trazo sobre el objeto 3D">
+      Tamaño
+      <input id="tr-size" type="range" min="4" max="90" step="1" value="20" />
+      <span id="tr-size-val">0.020</span>
+    </label>
+    <button type="button" class="tr-pill" data-preset-size="0.007">Fino</button>
+    <button type="button" class="tr-pill" data-preset-size="0.020">Medio</button>
+    <button type="button" class="tr-pill" data-preset-size="0.045">Firme</button>
+
+    <div class="tr-sep"></div>
+
+    <button type="button" id="tr-frame" class="tr-pill" title="Encuadrar pared de frente (F o doble toque)">🎯 Frente</button>
+    <button type="button" id="tr-guide" class="tr-pill active" title="Mostrar u ocultar cuadrícula guía">⊞ Guía</button>
+  </footer>
+
+  <div id="tr-toast" role="status" aria-live="polite"></div>
+  <div id="tr-build-tag"></div>
+
+  <script type="module" src="/src/trazo3d/TrazoApp.js"></script>
+</body>
+</html>

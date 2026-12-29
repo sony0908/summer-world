@@ -1,0 +1,229 @@
+/* Interfaz mínima para prueba de trazo fino 3D sobre pared azul oscuro */
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #070d1a;
+  color: #e8f1ff;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+#trazo-stage {
+  position: fixed;
+  inset: 0;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+#trazo-canvas,
+#trazo-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+#trazo-overlay {
+  pointer-events: none;
+}
+
+#tr-left-bar {
+  position: fixed;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 56px;
+  padding: 10px 6px;
+  border-radius: 18px;
+  background: rgba(13, 25, 48, 0.86);
+  border: 1px solid rgba(126, 200, 255, 0.18);
+  backdrop-filter: blur(12px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  z-index: 20;
+}
+
+.tr-div {
+  width: 30px;
+  height: 1px;
+  background: rgba(126, 200, 255, 0.18);
+}
+
+.tr-btn {
+  width: 40px;
+  height: 36px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  background: transparent;
+  color: #e2eeff;
+  font-size: 16px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tr-btn:hover {
+  background: rgba(96, 165, 250, 0.18);
+}
+
+.tr-btn.active {
+  background: rgba(56, 189, 248, 0.24);
+  border-color: #38bdf8;
+}
+
+.tr-colors {
+  display: grid;
+  grid-template-columns: repeat(2, 18px);
+  gap: 5px;
+}
+
+.tr-swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  padding: 0;
+  cursor: pointer;
+}
+
+.tr-swatch.active {
+  border-color: #38bdf8;
+  transform: scale(1.15);
+}
+
+#tr-bottom-bar {
+  position: fixed;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+  padding: 7px 14px;
+  border-radius: 16px;
+  background: rgba(13, 25, 48, 0.88);
+  border: 1px solid rgba(126, 200, 255, 0.18);
+  backdrop-filter: blur(12px);
+  z-index: 20;
+}
+
+.tr-size-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: #a9c4e8;
+}
+
+.tr-size-wrap input[type="range"] {
+  width: 110px;
+  accent-color: #38bdf8;
+}
+
+#tr-size-val {
+  min-width: 42px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: #e8fcff;
+}
+
+.tr-pill {
+  border: 1px solid rgba(126, 200, 255, 0.20);
+  background: rgba(255, 255, 255, 0.04);
+  color: #e2eeff;
+  padding: 5px 9px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tr-pill:hover {
+  background: rgba(56, 189, 248, 0.20);
+}
+
+.tr-pill.active {
+  background: rgba(56, 189, 248, 0.26);
+  border-color: #38bdf8;
+  color: #e8fcff;
+}
+
+.tr-sep {
+  width: 1px;
+  height: 20px;
+  background: rgba(126, 200, 255, 0.18);
+}
+
+/* Barra flotante superior cuando hay trazos seleccionados */
+#tr-sel-bar {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%) translateY(-14px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-radius: 14px;
+  background: rgba(13, 25, 48, 0.94);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  backdrop-filter: blur(12px);
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s, transform 0.16s;
+  z-index: 25;
+}
+
+#tr-sel-bar.show {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(-50%) translateY(0);
+}
+
+#tr-toast {
+  position: fixed;
+  top: 58px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 13px;
+  border-radius: 12px;
+  background: rgba(13, 25, 48, 0.92);
+  border: 1px solid rgba(126, 200, 255, 0.22);
+  font-size: 12px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s;
+  z-index: 30;
+}
+
+#tr-toast.show {
+  opacity: 1;
+}
+
+#tr-build-tag {
+  position: fixed;
+  left: 10px;
+  bottom: 6px;
+  font-size: 10px;
+  color: #88a4cc;
+  opacity: 0.48;
+  pointer-events: none;
+  z-index: 10;
+}

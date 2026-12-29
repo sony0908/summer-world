@@ -33,6 +33,7 @@ export default defineConfig({
         studio: resolve(import.meta.dirname, 'studio.html'),
         sketch3d: resolve(import.meta.dirname, 'sketch3d.html'),
         acuarela3d: resolve(import.meta.dirname, 'acuarela3d.html'),
+        trazo3d: resolve(import.meta.dirname, 'trazo3d.html'),
       },
     },
   },

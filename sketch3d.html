@@ -223,22 +223,33 @@
       </div>
     </div>
     <div id="rj-prim-only" class="rj-actions-row hidden">
-      <button type="button" class="mini-btn" id="btn-rj-reset-guide" title="Centrar y enderezar primitiva">↺ Centrar</button>
+      <button type="button" class="mini-btn" id="btn-rj-reset-guide" title="Centrar y enderezar guía">↺ Centrar</button>
     </div>
-    <div id="rj-pad" class="rj-pad" title="Arrastra para mover X/Y">
+
+    <!-- 3 modos simples estilo Feather (sin letras X, Y, Z) -->
+    <div id="rj-mode-tabs" class="rj-mode-tabs" role="tablist" aria-label="Modo de joystick">
+      <button type="button" class="rj-tab active" data-rj-mode="move" title="Mover en 2D según tu vista">✥ Mover</button>
+      <button type="button" class="rj-tab" data-rj-mode="rotate" title="Girar e inclinar">↻ Girar</button>
+      <button type="button" class="rj-tab" data-rj-mode="scale" title="Cambiar tamaño">⤢ Tamaño</button>
+    </div>
+
+    <div id="rj-pad" class="rj-pad" data-mode="move" title="Arrastra con el lápiz">
+      <span id="rj-pad-hint" class="rj-pad-hint">Mover en 2D</span>
       <div id="rj-knob" class="rj-knob"></div>
     </div>
-    <div class="rj-row">
-      <button type="button" class="mini-btn" id="btn-rj-zf">Z −</button>
-      <button type="button" class="mini-btn" id="btn-rj-zb">Z +</button>
-      <button type="button" class="mini-btn" id="btn-rj-sm">Esc −</button>
-      <button type="button" class="mini-btn" id="btn-rj-lg">Esc +</button>
-      <button type="button" class="mini-btn" id="btn-rj-rotl">Y ↺</button>
-      <button type="button" class="mini-btn" id="btn-rj-rotr">Y ↻</button>
-      <button type="button" class="mini-btn" id="btn-rj-rotxl">X ↺</button>
-      <button type="button" class="mini-btn" id="btn-rj-rotxr">X ↻</button>
-      <button type="button" class="mini-btn" id="btn-rj-rotzl">Z ↺</button>
-      <button type="button" class="mini-btn" id="btn-rj-rotzr">Z ↻</button>
+
+    <!-- Controles rápidos según el modo activo (sin X/Y/Z) -->
+    <div id="rj-sub-move" class="rj-sub-row">
+      <button type="button" class="mini-btn" id="btn-rj-far" title="Alejar hacia el fondo">↑ Alejar</button>
+      <button type="button" class="mini-btn" id="btn-rj-near" title="Acercar hacia ti">↓ Acercar</button>
+    </div>
+    <div id="rj-sub-rotate" class="rj-sub-row hidden">
+      <button type="button" class="mini-btn" id="btn-rj-rot90" title="Girar 90° de lado">↻ 90°</button>
+      <button type="button" class="mini-btn" id="btn-rj-tilt90" title="Acostar o parar 90° (techo / pared)">▭ Acostar</button>
+    </div>
+    <div id="rj-sub-scale" class="rj-sub-row hidden">
+      <button type="button" class="mini-btn" id="btn-rj-sm" title="Achicar un poco">− Achicar</button>
+      <button type="button" class="mini-btn" id="btn-rj-lg" title="Agrandar un poco">+ Agrandar</button>
     </div>
   </aside>
 

@@ -1044,20 +1044,60 @@ document.getElementById('btn-rj-mat-unlit')?.addEventListener('click', () => {
     showToast('Grupo en material Plano ◻');
   }
 });
-document.getElementById('btn-rj-zf')?.addEventListener('click', () => applyJoystickTransform({ dz: -0.25 }));
-document.getElementById('btn-rj-zb')?.addEventListener('click', () => applyJoystickTransform({ dz: 0.25 }));
-document.getElementById('btn-rj-rotl')?.addEventListener('click', () => applyJoystickTransform({ rotY: -Math.PI / 18 }));
-document.getElementById('btn-rj-rotr')?.addEventListener('click', () => applyJoystickTransform({ rotY: Math.PI / 18 }));
-document.getElementById('btn-rj-rotxl')?.addEventListener('click', () => applyJoystickTransform({ rotX: -Math.PI / 18 }));
-document.getElementById('btn-rj-rotxr')?.addEventListener('click', () => applyJoystickTransform({ rotX: Math.PI / 18 }));
-document.getElementById('btn-rj-rotzl')?.addEventListener('click', () => applyJoystickTransform({ rotZ: -Math.PI / 18 }));
-document.getElementById('btn-rj-rotzr')?.addEventListener('click', () => applyJoystickTransform({ rotZ: Math.PI / 18 }));
-document.getElementById('btn-rj-sm')?.addEventListener('click', () => applyJoystickTransform({ scaleFactor: 0.92 }));
-document.getElementById('btn-rj-lg')?.addEventListener('click', () => applyJoystickTransform({ scaleFactor: 1.09 }));
+// Control de 3 modos del Joystick: 'move' (2D en pantalla), 'rotate' (girar/inclinar), 'scale' (tamaño)
+let rjMode = 'move';
+const rjPadHintEl = document.getElementById('rj-pad-hint');
+const rjSubMoveEl = document.getElementById('rj-sub-move');
+const rjSubRotateEl = document.getElementById('rj-sub-rotate');
+const rjSubScaleEl = document.getElementById('rj-sub-scale');
+
+const RJ_HINTS = {
+  move: 'Mover en 2D',
+  rotate: 'Arrastra para girar',
+  scale: '↑ Agrandar · ↓ Achicar',
+};
+
+function setRjMode(mode) {
+  rjMode = mode === 'rotate' || mode === 'scale' ? mode : 'move';
+  document.querySelectorAll('#rj-mode-tabs [data-rj-mode]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.rjMode === rjMode);
+  });
+  if (rjPadEl) rjPadEl.dataset.mode = rjMode;
+  if (rjPadHintEl) rjPadHintEl.textContent = RJ_HINTS[rjMode];
+  rjSubMoveEl?.classList.toggle('hidden', rjMode !== 'move');
+  rjSubRotateEl?.classList.toggle('hidden', rjMode !== 'rotate');
+  rjSubScaleEl?.classList.toggle('hidden', rjMode !== 'scale');
+}
+
+document.querySelectorAll('#rj-mode-tabs [data-rj-mode]').forEach((btn) => {
+  btn.addEventListener('click', () => setRjMode(btn.dataset.rjMode));
+});
+
+// Alejar / Acercar siempre según hacia donde mira la cámara (sin adivinar Z)
+const _rjCamDir = new THREE.Vector3();
+function moveAlongCameraDepth(step) {
+  camera.getWorldDirection(_rjCamDir);
+  applyJoystickTransform({
+    dx: _rjCamDir.x * step,
+    dy: _rjCamDir.y * step,
+    dz: _rjCamDir.z * step,
+  });
+}
+
+document.getElementById('btn-rj-far')?.addEventListener('click', () => moveAlongCameraDepth(0.35));
+document.getElementById('btn-rj-near')?.addEventListener('click', () => moveAlongCameraDepth(-0.35));
+document.getElementById('btn-rj-rot90')?.addEventListener('click', () => applyJoystickTransform({ rotY: Math.PI / 2 }));
+document.getElementById('btn-rj-tilt90')?.addEventListener('click', () => applyJoystickTransform({ rotX: Math.PI / 2 }));
+document.getElementById('btn-rj-sm')?.addEventListener('click', () => applyJoystickTransform({ scaleFactor: 0.90 }));
+document.getElementById('btn-rj-lg')?.addEventListener('click', () => applyJoystickTransform({ scaleFactor: 1.11 }));
 
 let rjDragging = false;
 let rjLastX = 0;
 let rjLastY = 0;
+const _rjRight = new THREE.Vector3();
+const _rjUp = new THREE.Vector3();
+const _rjMove = new THREE.Vector3();
+
 rjPadEl?.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   rjDragging = true;
@@ -1065,25 +1105,39 @@ rjPadEl?.addEventListener('pointerdown', (e) => {
   rjLastY = e.clientY;
   try { rjPadEl.setPointerCapture(e.pointerId); } catch { /* ignore */ }
 });
+
 rjPadEl?.addEventListener('pointermove', (e) => {
   if (!rjDragging || (!getEditablePrimitiveGuide() && selectedGroupId == null)) return;
   const dx = e.clientX - rjLastX;
   const dy = e.clientY - rjLastY;
   rjLastX = e.clientX;
   rjLastY = e.clientY;
-  const right = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 0);
-  const up = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 1);
-  const move = right.multiplyScalar(dx * 0.015).add(up.multiplyScalar(-dy * 0.015));
-  applyJoystickTransform({ dx: move.x, dy: move.y, dz: move.z });
+
+  if (rjMode === 'move') {
+    // Mover en 2D paralelo a la pantalla actual (no cambia profundidad por accidente)
+    _rjRight.setFromMatrixColumn(camera.matrixWorld, 0);
+    _rjUp.setFromMatrixColumn(camera.matrixWorld, 1);
+    _rjMove.copy(_rjRight).multiplyScalar(dx * 0.015).addScaledVector(_rjUp, -dy * 0.015);
+    applyJoystickTransform({ dx: _rjMove.x, dy: _rjMove.y, dz: _rjMove.z });
+  } else if (rjMode === 'rotate') {
+    // Girar como bolita: izquierda/derecha gira de lado, arriba/abajo inclina
+    applyJoystickTransform({ rotY: dx * 0.018, rotX: dy * 0.018 });
+  } else if (rjMode === 'scale') {
+    // Arriba/derecha agranda, abajo/izquierda achica
+    const delta = (-dy + dx * 0.5) * 0.008;
+    const factor = THREE.MathUtils.clamp(1 + delta, 0.85, 1.15);
+    applyJoystickTransform({ scaleFactor: factor });
+  }
 
   if (rjKnobEl) {
     const rect = rjPadEl.getBoundingClientRect();
-    const kx = THREE.MathUtils.clamp(((e.clientX - rect.left) / rect.width) * 100, 15, 85);
+    const kx = THREE.MathUtils.clamp(((e.clientX - rect.left) / rect.width) * 100, 16, 84);
     const ky = THREE.MathUtils.clamp(((e.clientY - rect.top) / rect.height) * 100, 18, 82);
     rjKnobEl.style.left = `${kx}%`;
     rjKnobEl.style.top = `${ky}%`;
   }
 });
+
 const endRjDrag = () => {
   rjDragging = false;
   if (rjKnobEl) {

@@ -6,6 +6,7 @@ import { PenTestPanel } from './sketch3d/PenTestPanel.js';
 import { Guide3DManager } from './sketch3d/Guide3DManager.js';
 import { Stroke3DManager } from './sketch3d/Stroke3DManager.js';
 import { StageResourcesManager } from './sketch3d/StageResourcesManager.js';
+import { FeatherBrushPanel } from './sketch3d/FeatherBrushPanel.js';
 import { GoogleDriveSync } from './studio/GoogleDriveSync.js';
 import { AiTasteMemory } from './sketch3d/AiTasteMemory.js';
 import {
@@ -706,24 +707,24 @@ featherSwitch?.addEventListener('pointerup', endFeatherSwitchGesture);
 featherSwitch?.addEventListener('pointercancel', endFeatherSwitchGesture);
 
 // =========================================================================
-// 6. BARRA IZQUIERDA: COLOR, PINCELES, MATERIAL, ESTABILIZADOR, CUENTAGOTAS Y PRESETS
+// 6. BARRA IZQUIERDA ESTILO FEATHER: TIPO, COLOR (TAP/DRAG), TAMAÑO, OPACIDAD Y PRESIÓN
 // =========================================================================
-const btnColorDot = document.getElementById('btn-sk-color');
 const inpColor = document.getElementById('inp-sk-color');
-const slWidth = document.getElementById('sl-sk-width');
-const valWidth = document.getElementById('val-sk-width');
-const slOpacity = document.getElementById('sl-sk-opacity');
-const valOpacity = document.getElementById('val-sk-opacity');
 const slStab = document.getElementById('sl-sk-stab');
 const valStab = document.getElementById('val-sk-stab');
 
-function setBrushColor(hex) {
+let featherBrushPanel = null;
+
+function setBrushColor(hex, { syncPanel = true } = {}) {
+  // Cambiar el color afecta solo a los próximos trazos (nunca recolorea trazos ya dibujados)
   strokeManager.color = hex;
-  if (btnColorDot) btnColorDot.style.background = hex;
   if (inpColor) inpColor.value = hex;
   document.querySelectorAll('#sk-swatches .swatch').forEach((b) => {
     b.classList.toggle('active', b.dataset.color?.toLowerCase() === hex.toLowerCase());
   });
+  if (syncPanel && featherBrushPanel) {
+    featherBrushPanel.setColor(hex, { emit: false });
+  }
 }
 
 function setBrushType(brush) {
@@ -735,6 +736,7 @@ function setBrushType(brush) {
   if (drawBtn) {
     drawBtn.textContent = brush === 'flat' ? '🎨' : brush === 'tube' ? '◉' : '✒';
   }
+  featherBrushPanel?.setBrushTypeIcon(brush);
 }
 
 function setMaterialMode(mat) {
@@ -744,9 +746,38 @@ function setMaterialMode(mat) {
   });
 }
 
-btnColorDot?.addEventListener('click', () => {
-  presetsPopover?.classList.add('hidden');
-  brushPopover?.classList.toggle('hidden');
+featherBrushPanel = new FeatherBrushPanel({
+  stageEl,
+  initialColor: strokeManager.color,
+  initialSizeMm: Math.round(strokeManager.baseWidth * 1000),
+  initialOpacityPct: Math.round(strokeManager.opacity * 100),
+  onBrushTypeTap: () => {
+    presetsPopover?.classList.add('hidden');
+    brushPopover?.classList.toggle('hidden');
+  },
+  onColorChange: (hex) => {
+    setBrushColor(hex, { syncPanel: false });
+  },
+  onSizeChangeMm: (mm) => {
+    strokeManager.baseWidth = mm / 1000;
+  },
+  onOpacityChangePct: (pct) => {
+    strokeManager.opacity = pct / 100;
+  },
+  onPressureChange: (enabled) => {
+    strokeManager.pressureEnabled = enabled;
+    showToast(enabled ? 'Presión del lápiz ON 🪶' : 'Presión OFF (grosor constante)');
+  },
+  onEyedropperTap: () => {
+    eyedropperActive = true;
+    brushPopover?.classList.add('hidden');
+    showToast('Cuentagotas activo 💧 · Toca un trazo para copiar su color');
+  },
+  getPxPerWorldUnit: () => {
+    const dist = Math.max(0.5, camera.position.distanceTo(pivot));
+    const worldH = 2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+    return window.innerHeight / Math.max(0.1, worldH);
+  },
 });
 
 document.getElementById('btn-presets-toggle')?.addEventListener('click', () => {
@@ -816,18 +847,6 @@ document.querySelectorAll('#mat-mode-row [data-mat]').forEach((btn) => {
     setMaterialMode(btn.dataset.mat);
     showToast(btn.dataset.mat === 'shaded' ? 'Material Sombreado ☀' : 'Material Plano ◻');
   });
-});
-
-slWidth?.addEventListener('input', (e) => {
-  const v = Number(e.target.value) || 0.032;
-  strokeManager.baseWidth = v;
-  if (valWidth) valWidth.textContent = String(Math.round(v * 1000));
-});
-
-slOpacity?.addEventListener('input', (e) => {
-  const v = Number(e.target.value) || 1;
-  strokeManager.opacity = v;
-  if (valOpacity) valOpacity.textContent = `${Math.round(v * 100)}%`;
 });
 
 slStab?.addEventListener('input', (e) => {
@@ -915,10 +934,8 @@ function renderPresets() {
       setMaterialMode(p.mat || 'shaded');
       strokeManager.baseWidth = p.width;
       strokeManager.opacity = p.opacity;
-      if (slWidth) slWidth.value = String(p.width);
-      if (valWidth) valWidth.textContent = String(Math.round(p.width * 1000));
-      if (slOpacity) slOpacity.value = String(p.opacity);
-      if (valOpacity) valOpacity.textContent = `${Math.round(p.opacity * 100)}%`;
+      featherBrushPanel?.setSizeMm(Math.round(p.width * 1000), { emit: false });
+      featherBrushPanel?.setOpacityPct(Math.round(p.opacity * 100), { emit: false });
       presetsPopover?.classList.add('hidden');
       showToast(`Preset: ${p.name}`);
     });

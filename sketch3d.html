@@ -62,28 +62,87 @@
     </div>
   </header>
 
-  <!-- Barra izquierda fiel a Feather 3D: Presets + Color + Sliders verticales + Undo/Redo -->
-  <nav id="sketch-dock" aria-label="Pincel">
-    <div class="dock-capsule">
-      <button id="btn-presets-toggle" class="ic-btn sm" type="button" title="Presets de pincel">▾</button>
-      <button id="btn-sk-color" class="color-dot-btn" type="button" title="Color, pincel y material" style="background:#2b241d"></button>
+  <!-- Barra vertical fija izquierda estilo Feather 3D (mín 44px por control, sin modales) -->
+  <nav id="sketch-dock" aria-label="Panel de pincel">
+    <div class="dock-capsule feather-brush-dock">
+      <!-- 1) Ícono de tipo de pincel -->
+      <button id="btn-brush-type-dock" class="dock-btn" type="button" title="Tipo de pincel, brocha y presets">✒</button>
 
-      <div class="v-slider-wrap" title="Grosor del pincel">
-        <span id="val-sk-width" class="dock-num">32</span>
-        <input id="sl-sk-width" class="v-slider" type="range" min="0.015" max="0.35" step="0.005" value="0.08" orient="vertical" />
+      <!-- 2) Círculo de color activo (tap = selector Hue/SB, arrastrar = Saturación/Brillo) -->
+      <div class="color-dot-wrap">
+        <button id="btn-sk-color" class="color-dot-btn" type="button" title="Tap: selector de color · Mantener y arrastrar: Saturación ←→ / Brillo ↑↓" style="background:#2b241d"></button>
+        <span id="color-drag-badge" class="color-drag-badge hidden" aria-live="polite">S 50% · B 50%</span>
       </div>
 
-      <div class="v-slider-wrap" title="Opacidad del pincel">
-        <span id="val-sk-opacity" class="dock-num">100%</span>
-        <input id="sl-sk-opacity" class="v-slider" type="range" min="0.15" max="1" step="0.05" value="1" orient="vertical" />
+      <!-- 3) Slider vertical de tamaño (1..300 mm · arrastrar o tap para numpad exacto) -->
+      <div class="vslider-block" title="Tamaño del pincel (1–300 mm) · Arrastra ↑↓ o toca para valor exacto">
+        <div id="vslider-size" class="vslider-track" role="slider" aria-label="Tamaño de pincel en mm" aria-valuemin="1" aria-valuemax="300" aria-valuenow="32">
+          <div id="vslider-size-fill" class="vslider-fill" style="height:11%"></div>
+          <span class="vslider-val"><span id="val-sk-width">32</span><small>mm</small></span>
+        </div>
       </div>
+
+      <!-- 4) Slider vertical de opacidad (0..100% · arrastrar o tap para numpad exacto) -->
+      <div class="vslider-block" title="Opacidad del pincel (0–100%) · Arrastra ↑↓ o toca para valor exacto">
+        <div id="vslider-opacity" class="vslider-track" role="slider" aria-label="Opacidad de pincel" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+          <div id="vslider-opacity-fill" class="vslider-fill opacity-fill" style="height:100%"></div>
+          <span id="val-sk-opacity" class="vslider-val">100%</span>
+        </div>
+      </div>
+
+      <!-- 5) Toggle de presión del lápiz -->
+      <button id="btn-pressure-toggle" class="dock-btn active" type="button" aria-pressed="true" title="Presión del lápiz ACTIVA (toca para tamaño constante)">🪶</button>
     </div>
 
-    <div class="dock-capsule">
-      <button type="button" id="btn-sk-undo" class="ic-btn" title="Deshacer (tap 2 dedos)">↶</button>
-      <button type="button" id="btn-sk-redo" class="ic-btn" title="Rehacer (tap 3 dedos)">↷</button>
+    <div class="dock-capsule dock-history">
+      <button type="button" id="btn-sk-undo" class="dock-btn" title="Deshacer (tap 2 dedos)">↶</button>
+      <button type="button" id="btn-sk-redo" class="dock-btn" title="Rehacer (tap 3 dedos)">↷</button>
     </div>
   </nav>
+
+  <!-- Cursor circular en vivo (diámetro real + color activo) -->
+  <div id="brush-live-cursor" class="brush-live-cursor hidden" aria-hidden="true"></div>
+
+  <!-- Popover compacto de Color (Anillo Hue + Cuadrado S/B + Hex + Recientes) -->
+  <div id="color-popover" class="sk-popover hidden" aria-label="Selector de color">
+    <div class="pop-head-row">
+      <span>Color</span>
+      <button type="button" id="btn-color-eyedropper" class="mini-btn" title="Cuentagotas: toca un trazo para copiar su color">💧</button>
+    </div>
+    <canvas id="color-wheel-canvas" class="color-wheel-canvas" width="188" height="188"></canvas>
+    <div class="hex-row">
+      <label for="inp-color-hex">HEX</label>
+      <input id="inp-color-hex" type="text" maxlength="7" value="#2b241d" spellcheck="false" autocomplete="off" />
+    </div>
+    <div class="recent-label">Recientes</div>
+    <div id="recent-colors-row" class="recent-colors-row"></div>
+  </div>
+
+  <!-- Popover de teclado numérico exacto para Tamaño / Opacidad -->
+  <div id="slider-numpad-popover" class="sk-popover hidden" aria-label="Entrada exacta">
+    <div class="pop-head-row">
+      <span id="numpad-title">Tamaño (1–300 mm)</span>
+      <button type="button" id="btn-np-cancel" class="mini-btn">×</button>
+    </div>
+    <div class="numpad-input-row">
+      <input id="numpad-input" type="number" inputmode="numeric" min="1" max="300" value="32" />
+      <span id="numpad-unit" class="numpad-unit">mm</span>
+    </div>
+    <div class="numpad-grid">
+      <button type="button" class="np-key" data-np-digit="7">7</button>
+      <button type="button" class="np-key" data-np-digit="8">8</button>
+      <button type="button" class="np-key" data-np-digit="9">9</button>
+      <button type="button" class="np-key" data-np-digit="4">4</button>
+      <button type="button" class="np-key" data-np-digit="5">5</button>
+      <button type="button" class="np-key" data-np-digit="6">6</button>
+      <button type="button" class="np-key" data-np-digit="1">1</button>
+      <button type="button" class="np-key" data-np-digit="2">2</button>
+      <button type="button" class="np-key" data-np-digit="3">3</button>
+      <button type="button" class="np-key" id="btn-np-back">⌫</button>
+      <button type="button" class="np-key" data-np-digit="0">0</button>
+      <button type="button" class="np-key accent" id="btn-np-ok">OK</button>
+    </div>
+  </div>
 
   <!-- Popover de Presets de Pincel (fiel a Feather 3D) -->
   <div id="presets-popover" class="sk-popover hidden" aria-label="Presets de pincel">
@@ -94,11 +153,12 @@
     <div id="presets-list" class="presets-list"></div>
   </div>
 
-  <!-- Popover de Color, Tipo de Pincel, Material y Estabilizador -->
-  <div id="brush-popover" class="sk-popover hidden" aria-label="Color y pincel">
+  <!-- Popover de Tipo de Pincel, Forma de Brocha, Material y Estabilizador -->
+  <div id="brush-popover" class="sk-popover hidden" aria-label="Pincel y material">
     <div class="pop-head-row">
-      <span>Color y Pincel</span>
-      <button type="button" id="btn-eyedropper" class="mini-btn" title="Cuentagotas: toca un trazo para copiar su color">💧 Cuentagotas</button>
+      <span>Pincel</span>
+      <button type="button" id="btn-presets-toggle" class="mini-btn" title="Presets guardados">★ Presets</button>
+      <button type="button" id="btn-eyedropper" class="mini-btn" title="Cuentagotas: toca un trazo para copiar su color">💧</button>
     </div>
     <div class="swatch-grid" id="sk-swatches">
       <button type="button" class="swatch active" data-color="#2b241d" style="background:#2b241d" title="Tinta grafito"></button>

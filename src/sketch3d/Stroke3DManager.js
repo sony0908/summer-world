@@ -58,6 +58,7 @@ export class Stroke3DManager {
     this.materialMode = 'shaded'; // 'unlit' | 'shaded'
     this.stabilizer = 0.25; // 0..1 (Stable Strokes)
     this.watercolorIntensity = 10; // 0..100 (suave por defecto siempre)
+    this.pressureEnabled = true; // Si es false (o mouse/touch), tamaño constante
     this.mirrorX = false;
     this.darkMode = false;
 
@@ -634,10 +635,12 @@ export class Stroke3DManager {
       if (dx * dx + dy * dy < 3.0) return;
     }
 
+    // Presión efectiva: solo el lápiz con presión activa modula tamaño; mouse/touch o toggle OFF usan valor constante
+    const effPressure = (this.pressureEnabled && pt.pointerType === 'pen') ? pt.pressure : 0.5;
     const tiltMag = Math.min(60, Math.hypot(pt.tiltX || 0, pt.tiltY || 0)) / 60;
     this._bufX[idx] = px;
     this._bufY[idx] = py;
-    this._bufP[idx] = pt.pressure;
+    this._bufP[idx] = effPressure;
     this._bufT[idx] = tiltMag;
     this._bufCount++;
 
@@ -656,7 +659,7 @@ export class Stroke3DManager {
           this._liveStartOrigin = {
             point: hit.point.clone(),
             normal: hit.normal.clone(),
-            pressure: pt.pressure,
+            pressure: effPressure,
             tilt: tiltMag,
             screenX: px,
             screenY: py,
@@ -675,7 +678,7 @@ export class Stroke3DManager {
             this._liveStartDir = hit.point.clone().sub(this._liveStartOrigin.point).normalize();
             this._livePts3D = [this._liveStartOrigin.point.clone(), hit.point];
             this._liveNormals3D = [this._liveStartOrigin.normal.clone(), hit.normal];
-            this._livePressures = [this._liveStartOrigin.pressure, pt.pressure];
+            this._livePressures = [this._liveStartOrigin.pressure, effPressure];
             this._liveTilts = [this._liveStartOrigin.tilt, tiltMag];
             this._syncLivePreviewMesh();
           }
@@ -683,7 +686,7 @@ export class Stroke3DManager {
           // 4. Desde aquí en adelante, continuar exactamente con la lógica normal del trazo
           this._livePts3D.push(hit.point);
           this._liveNormals3D.push(hit.normal);
-          this._livePressures.push(pt.pressure);
+          this._livePressures.push(effPressure);
           this._liveTilts.push(tiltMag);
           this._syncLivePreviewMesh();
         }

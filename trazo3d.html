@@ -12,11 +12,12 @@
     <canvas id="trazo-overlay"></canvas>
   </div>
 
-  <!-- Barra izquierda: dibujar, seleccionar grupo, borrar, orbitar y colores -->
+  <!-- Barra izquierda: dibujar, seleccionar grupo, borrar, crear guía, orbitar y colores -->
   <aside id="tr-left-bar" aria-label="Herramientas de trazo">
     <button type="button" class="tr-btn active" data-tool="draw" title="Dibujar trazo fino">✒️</button>
     <button type="button" class="tr-btn" data-tool="select" title="Seleccionar y mover grupo de trazos">☝️</button>
     <button type="button" class="tr-btn" data-tool="eraser" title="Borrar trazo">🧹</button>
+    <button type="button" class="tr-btn" data-tool="create-guide" title="Crear Guía 3D dibujando un contorno cerrado">⬡</button>
     <button type="button" class="tr-btn" data-tool="orbit" title="Orbitar 360°">🔄</button>
 
     <div class="tr-div"></div>
@@ -37,8 +38,8 @@
     <button type="button" id="tr-desel-btn" class="tr-pill" title="Deseleccionar">×</button>
   </div>
 
-  <!-- Control de tamaño en unidades del objeto + vista -->
-  <footer id="tr-bottom-bar" aria-label="Tamaño de pincel y vista">
+  <!-- Control de tamaño en unidades del objeto + guía 3D + vista -->
+  <footer id="tr-bottom-bar" aria-label="Tamaño de pincel, guía y vista">
     <label class="tr-size-wrap" title="Tamaño real del trazo sobre el objeto 3D">
       Tamaño
       <input id="tr-size" type="range" min="4" max="90" step="1" value="20" />
@@ -50,8 +51,17 @@
 
     <div class="tr-sep"></div>
 
-    <button type="button" id="tr-frame" class="tr-pill" title="Encuadrar pared de frente (F o doble toque)">🎯 Frente</button>
-    <button type="button" id="tr-guide" class="tr-pill active" title="Mostrar u ocultar cuadrícula guía">⊞ Guía</button>
+    <label class="tr-size-wrap tr-opacity-wrap" title="Opacidad de la superficie de la Guía 3D (los trazos siguen opacos)">
+      Guía
+      <input id="tr-guide-opacity" type="range" min="0" max="80" step="1" value="80" />
+      <span id="tr-guide-opacity-val">80%</span>
+    </label>
+    <button type="button" id="tr-guide" class="tr-pill active" title="Mostrar u ocultar cuadrícula guía">⊞ Grilla</button>
+    <button type="button" id="tr-close-guide" class="tr-pill tr-danger" title="Cerrar Guía 3D activa (se puede deshacer)">× Cerrar guía</button>
+
+    <div class="tr-sep"></div>
+
+    <button type="button" id="tr-frame" class="tr-pill" title="Encuadrar guía de frente (F o doble toque)">🎯 Frente</button>
   </footer>
 
   <div id="tr-toast" role="status" aria-live="polite"></div>

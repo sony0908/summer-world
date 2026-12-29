@@ -255,16 +255,27 @@ export function createFineRibbonMaterial(colorHex = '#e6fbff', opacity = 0.90) {
 /**
  * Crea un objeto de trazo independiente listo para seleccionar, copiar, mover y borrar.
  */
-export function createStrokeObject({ id, rawPoints, smoothedPoints, color, opacity = 0.90, baseWidth = 0.020, offsetU = 0, offsetV = 0 }) {
+export function createStrokeObject({
+  id,
+  rawPoints,
+  smoothedPoints,
+  color,
+  opacity = 0.90,
+  baseWidth = 0.020,
+  offsetU = 0,
+  offsetV = 0,
+  side = 'front',
+}) {
   const pts = smoothedPoints || smoothHandPoints(rawPoints, baseWidth);
   const geometry = buildFineRibbonGeometry(pts, baseWidth);
   if (!geometry) return null;
 
   const material = createFineRibbonMaterial(color, opacity);
   const mesh = new THREE.Mesh(geometry, material);
-  mesh.position.set(offsetU, offsetV, 0);
+  mesh.position.set(offsetU, offsetV, side === 'back' ? -0.003 : 0.003);
   mesh.name = `FineStroke_${id}`;
   mesh.userData.strokeId = id;
+  mesh.userData.side = side;
 
   // Calcular caja delimitadora local del trazo (para selección rápida por clic o rectángulo)
   let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
@@ -284,6 +295,7 @@ export function createStrokeObject({ id, rawPoints, smoothedPoints, color, opaci
     baseWidth,
     offsetU,
     offsetV,
+    side,
     localBounds: { minU, maxU, minV, maxV },
     selected: false,
     mesh,
@@ -302,6 +314,7 @@ export function cloneStrokeObject(src, newId, shiftU = 0.35, shiftV = -0.15) {
     baseWidth: src.baseWidth,
     offsetU: src.offsetU + shiftU,
     offsetV: src.offsetV + shiftV,
+    side: src.side || 'front',
   });
 }
 

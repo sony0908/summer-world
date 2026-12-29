@@ -135,11 +135,17 @@ html, body {
   accent-color: #38bdf8;
 }
 
-#tr-size-val {
-  min-width: 42px;
+#tr-size-val,
+#tr-guide-opacity-val {
+  min-width: 38px;
   font-variant-numeric: tabular-nums;
   font-weight: 700;
   color: #e8fcff;
+}
+
+.tr-opacity-wrap input[type="range"] {
+  width: 78px;
+  accent-color: #f97316;
 }
 
 .tr-pill {
@@ -161,6 +167,22 @@ html, body {
   background: rgba(56, 189, 248, 0.26);
   border-color: #38bdf8;
   color: #e8fcff;
+}
+
+.tr-pill.tr-danger {
+  border-color: rgba(249, 115, 22, 0.35);
+  color: #fdba74;
+}
+
+.tr-pill.tr-danger:hover {
+  background: rgba(249, 115, 22, 0.22);
+  border-color: #f97316;
+  color: #fff;
+}
+
+.tr-pill:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
 }
 
 .tr-sep {

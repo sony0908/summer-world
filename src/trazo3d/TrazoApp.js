@@ -1,24 +1,34 @@
 /**
  * Escena de prueba y estudio de trazo fino de lápiz/tinta 3D (estilo Feather 3D).
- * - Pared vertical azul oscuro como plano activo único con guía recta generada por sistema.
- * - Trazos de cinta plana en unidades del mundo (se acortan en perspectiva al orbitar 360°).
- * - Cada trazo es un objeto independiente: seleccionar (clic o recuadro), copiar grupo, mover y borrar.
- * - Zoom profundo para añadir detalles mucho más finos encima de los trazos iniciales.
+ * - Guía 3D real (GuideObject) con superficie, cuadrícula del sistema, línea naranja de inicio
+ *   en el borde superior-izquierdo y grupo propio de trazos.
+ * - Proyección mediante raycast real contra la malla de la guía (rechaza fuera de límites y ángulos rasantes).
+ * - Oclusión de ambos lados (front/back): los trazos del lado oculto no se pueden seleccionar ni borrar.
+ * - Creación de nuevas Guías 3D dibujando un contorno cerrado perpendicular a la vista actual.
  */
 import * as THREE from 'three';
 import { SurfacePenInput } from '../sketch3d/SurfacePenInput.js';
 import { LiteModeManager } from '../sketch3d/LiteModeManager.js';
 import {
+  smoothHandPoints,
   createStrokeObject,
   cloneStrokeObject,
   distanceToStrokeObject,
   strokeIntersectsBox,
-  disposeStrokeObject,
 } from './FineRibbonStroke.js';
+import {
+  createRectangularGuide,
+  createShapeGuide,
+  GUIDE_DEFAULT_OPACITY,
+  GUIDE_MAX_OPACITY,
+  SIDE_Z_OFFSET,
+} from './GuideObject.js';
 
 const WALL_W = 7.6;
 const WALL_H = 4.8;
 const WALL_CENTER_Y = 2.4;
+const MAX_RAY_DISTANCE = 45;
+const MIN_GRAZING_DOT = 0.08;
 
 const STROKE_COLORS = [
   { name: 'Blanco Cian', hex: '#e8fcff' },
@@ -37,20 +47,35 @@ class TrazoApp {
     this.ctx2d = this.overlay2d.getContext('2d');
 
     // Estado de dibujo (tamaño en unidades reales del mundo 3D)
-    this.tool = 'draw'; // 'draw' | 'select' | 'eraser' | 'orbit'
+    this.tool = 'draw'; // 'draw' | 'select' | 'eraser' | 'create-guide' | 'orbit'
     this.color = STROKE_COLORS[0].hex;
     this.opacity = 0.90;
     this.baseWidth = 0.020; // unidades del mundo
+    this.guideOpacity = GUIDE_DEFAULT_OPACITY;
+    this.gridVisible = true;
 
-    // Lista de objetos de trazo independientes
-    this.strokes = [];
+    // Estructura preparada para múltiples guías (una guía activa a la vez por ahora)
+    this.guides = [];
+    this.activeGuide = null;
+    this._nextGuideId = 1;
     this._nextId = 1;
 
     // Estado de trazo en progreso
     this._drawing = false;
+    this._drawingSide = 'front';
     this._rawPlanePts = [];
     this._screenPts = [];
     this._lastSmoothSpeed = 0;
+
+    // Estado de creación de Guía 3D por contorno cerrado
+    this._gcRawPts = [];
+    this._gcPlane = new THREE.Plane();
+    this._gcOrigin = new THREE.Vector3();
+    this._gcRight = new THREE.Vector3();
+    this._gcUp = new THREE.Vector3();
+    this._gcNormal = new THREE.Vector3();
+    this._gcBasisMat = new THREE.Matrix4();
+    this._gcQuat = new THREE.Quaternion();
 
     // Estado de selección / arrastre de grupo
     this._selMode = null; // null | 'marquee' | 'move'
@@ -66,8 +91,13 @@ class TrazoApp {
     // Temporales reutilizables (cero alocaciones en pointermove)
     this._raycaster = new THREE.Raycaster();
     this._ndc = new THREE.Vector2();
-    this._wallMathPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+    this._intersections = [];
     this._hitPoint = new THREE.Vector3();
+    this._localHit = new THREE.Vector3();
+    this._tmpNormal = new THREE.Vector3();
+    this._tmpToCam = new THREE.Vector3();
+    this._tmpVecA = new THREE.Vector3();
+    this._tmpVecB = new THREE.Vector3();
 
     // Cámara orbital 360° con zoom profundo para micro-detalles
     this.orbit = {
@@ -95,6 +125,15 @@ class TrazoApp {
     window.__TRAZO_APP__ = this;
     this._loop = this._loop.bind(this);
     requestAnimationFrame(this._loop);
+  }
+
+  // Accesores de compatibilidad sobre la guía activa
+  get strokes() {
+    return this.activeGuide ? this.activeGuide.strokes : [];
+  }
+
+  get wallMesh() {
+    return this.activeGuide ? this.activeGuide.surfaceMesh : null;
   }
 
   _initScene() {
@@ -128,80 +167,101 @@ class TrazoApp {
     floorGrid.renderOrder = -40;
     this.scene.add(floorGrid);
 
-    // Grupo del plano vertical (pared azul oscuro)
-    this.wallGroup = new THREE.Group();
-    this.wallGroup.position.set(0, WALL_CENTER_Y, 0);
-    this.scene.add(this.wallGroup);
-
-    // 1. Pared vertical azul oscuro (polygonOffset para que las cintas en z=0 se vean limpias por ambos lados)
-    const wallGeo = new THREE.PlaneGeometry(WALL_W, WALL_H);
-    const wallMat = new THREE.MeshBasicMaterial({
-      color: 0x0f2142,
-      side: THREE.DoubleSide,
-      polygonOffset: true,
-      polygonOffsetFactor: 2,
-      polygonOffsetUnits: 2,
-    });
-    this.wallMesh = new THREE.Mesh(wallGeo, wallMat);
-    this.wallMesh.renderOrder = -20;
-    this.wallGroup.add(this.wallMesh);
-
-    // 2. Cuadrícula guía recta y uniforme sobre la pared (generada por sistema, nunca a mano)
-    this.wallGuideGroup = new THREE.Group();
-    this._buildWallGuide();
-    this.wallGroup.add(this.wallGuideGroup);
-
-    // 3. Grupo contenedor de todos los trazos independientes sobre la pared
-    this.strokesGroup = new THREE.Group();
-    this.wallGroup.add(this.strokesGroup);
-
-    // 4. Marco 3D de selección del grupo seleccionado (visible al orbitar)
+    // Marco 3D de selección del grupo seleccionado (se adjunta a la guía activa)
     this._selBoxLine = null;
     this._buildSelectionBoxVisual();
+
+    // Crear la Guía 3D inicial (pared vertical azul oscuro)
+    const initialGuide = createRectangularGuide({
+      id: this._nextGuideId++,
+      name: 'Guía 1',
+      width: WALL_W,
+      height: WALL_H,
+      position: new THREE.Vector3(0, WALL_CENTER_Y, 0),
+      opacity: this.guideOpacity,
+    });
+    this._addAndActivateGuide(initialGuide);
   }
 
-  _buildWallGuide() {
-    const hw = WALL_W * 0.5;
-    const hh = WALL_H * 0.5;
-    const step = 0.4;
-    const gridPos = [];
-
-    for (let x = -hw + step; x < hw - 0.01; x += step) {
-      gridPos.push(x, -hh, 0, x, hh, 0);
+  _addAndActivateGuide(guide) {
+    if (!guide) return;
+    if (!this.guides.includes(guide)) {
+      this.guides.push(guide);
     }
-    for (let y = -hh + step; y < hh - 0.01; y += step) {
-      gridPos.push(-hw, y, 0, hw, y, 0);
+    if (guide.group.parent !== this.scene) {
+      this.scene.add(guide.group);
     }
+    this.activeGuide = guide;
+    guide.setOpacity(this.guideOpacity);
+    guide.setGridVisible(this.gridVisible);
+    if (this._selBoxLine) {
+      guide.group.add(this._selBoxLine);
+    }
+    this._syncGuideUI();
+  }
 
-    const gridGeo = new THREE.BufferGeometry();
-    gridGeo.setAttribute('position', new THREE.Float32BufferAttribute(gridPos, 3));
-    const gridMat = new THREE.LineBasicMaterial({
-      color: 0x5ea2ff,
-      transparent: true,
-      opacity: 0.10,
-      depthWrite: false,
-    });
-    const gridLines = new THREE.LineSegments(gridGeo, gridMat);
-    gridLines.renderOrder = -15;
-    this.wallGuideGroup.add(gridLines);
+  _deactivateGuide(guide) {
+    if (!guide) return;
+    guide.strokes.forEach((s) => { s.selected = false; });
+    if (this._selBoxLine && this._selBoxLine.parent === guide.group) {
+      guide.group.remove(this._selBoxLine);
+      this._selBoxLine.visible = false;
+    }
+    if (guide.group.parent === this.scene) {
+      this.scene.remove(guide.group);
+    }
+    const idx = this.guides.indexOf(guide);
+    if (idx >= 0) this.guides.splice(idx, 1);
+    if (this.activeGuide === guide) {
+      this.activeGuide = this.guides.length > 0 ? this.guides[this.guides.length - 1] : null;
+      if (this.activeGuide && this._selBoxLine) {
+        this.activeGuide.group.add(this._selBoxLine);
+      }
+    }
+    this._updateSelectionBoxVisual();
+    this._syncGuideUI();
+  }
 
-    // Marco exterior nítido y uniforme
-    const borderGeo = new THREE.BufferGeometry();
-    borderGeo.setAttribute('position', new THREE.Float32BufferAttribute([
-      -hw, -hh, 0, hw, -hh, 0,
-      hw, -hh, 0, hw, hh, 0,
-      hw, hh, 0, -hw, hh, 0,
-      -hw, hh, 0, -hw, -hh, 0,
-    ], 3));
-    const borderMat = new THREE.LineBasicMaterial({
-      color: 0x60a5fa,
-      transparent: true,
-      opacity: 0.38,
-      depthWrite: false,
-    });
-    const borderLines = new THREE.LineSegments(borderGeo, borderMat);
-    borderLines.renderOrder = -14;
-    this.wallGuideGroup.add(borderLines);
+  /**
+   * Cierra la Guía 3D activa (acción deshacible con Ctrl+Z / 2 dedos).
+   */
+  closeActiveGuide() {
+    if (!this.activeGuide) {
+      this._showToast('No hay ninguna Guía 3D activa');
+      return;
+    }
+    const closedGuide = this.activeGuide;
+    this.clearSelection();
+    this._deactivateGuide(closedGuide);
+    this._pushUndo({ kind: 'guide-close', guide: closedGuide });
+    this._showToast('Guía 3D cerrada · Deshacer para restaurarla');
+  }
+
+  /**
+   * Ajusta la opacidad de la superficie de la guía (0 a 0.8) sin alterar los trazos.
+   */
+  setGuideOpacity(val) {
+    this.guideOpacity = THREE.MathUtils.clamp(Number(val) || 0, 0, GUIDE_MAX_OPACITY);
+    if (this.activeGuide) {
+      this.activeGuide.setOpacity(this.guideOpacity);
+    }
+    const opSlider = document.getElementById('tr-guide-opacity');
+    const opVal = document.getElementById('tr-guide-opacity-val');
+    if (opSlider) opSlider.value = String(Math.round(this.guideOpacity * 100));
+    if (opVal) opVal.textContent = `${Math.round(this.guideOpacity * 100)}%`;
+  }
+
+  _syncGuideUI() {
+    const hasGuide = Boolean(this.activeGuide);
+    const closeBtn = document.getElementById('tr-close-guide');
+    const gridBtn = document.getElementById('tr-guide');
+    const opSlider = document.getElementById('tr-guide-opacity');
+    if (closeBtn) closeBtn.disabled = !hasGuide;
+    if (gridBtn) {
+      gridBtn.disabled = !hasGuide;
+      gridBtn.classList.toggle('active', hasGuide && this.gridVisible);
+    }
+    if (opSlider) opSlider.disabled = !hasGuide;
   }
 
   _buildSelectionBoxVisual() {
@@ -216,7 +276,6 @@ class TrazoApp {
     this._selBoxLine = new THREE.LineSegments(geo, mat);
     this._selBoxLine.visible = false;
     this._selBoxLine.renderOrder = 200;
-    this.wallGroup.add(this._selBoxLine);
   }
 
   _updateSelectionBoxVisual() {
@@ -224,8 +283,8 @@ class TrazoApp {
     const bar = document.getElementById('tr-sel-bar');
     const countEl = document.getElementById('tr-sel-count');
 
-    if (sel.length === 0) {
-      this._selBoxLine.visible = false;
+    if (!this.activeGuide || sel.length === 0) {
+      if (this._selBoxLine) this._selBoxLine.visible = false;
       if (bar) bar.classList.remove('show');
       return;
     }
@@ -243,12 +302,13 @@ class TrazoApp {
     const x1 = maxU + pad;
     const y0 = minV - pad;
     const y1 = maxV + pad;
+    const zBox = sel[0].side === 'back' ? -(SIDE_Z_OFFSET + 0.001) : (SIDE_Z_OFFSET + 0.001);
 
     const pos = this._selBoxLine.geometry.attributes.position;
-    pos.setXYZ(0, x0, y0, 0); pos.setXYZ(1, x1, y0, 0);
-    pos.setXYZ(2, x1, y0, 0); pos.setXYZ(3, x1, y1, 0);
-    pos.setXYZ(4, x1, y1, 0); pos.setXYZ(5, x0, y1, 0);
-    pos.setXYZ(6, x0, y1, 0); pos.setXYZ(7, x0, y0, 0);
+    pos.setXYZ(0, x0, y0, zBox); pos.setXYZ(1, x1, y0, zBox);
+    pos.setXYZ(2, x1, y0, zBox); pos.setXYZ(3, x1, y1, zBox);
+    pos.setXYZ(4, x1, y1, zBox); pos.setXYZ(5, x0, y1, zBox);
+    pos.setXYZ(6, x0, y1, zBox); pos.setXYZ(7, x0, y0, zBox);
     pos.needsUpdate = true;
     this._selBoxLine.visible = true;
 
@@ -311,6 +371,7 @@ class TrazoApp {
       this._applyOrbitToCamera();
     }, { passive: false });
 
+    // Se preservan exactamente los atajos existentes (sin añadir atajos nuevos)
     window.addEventListener('keydown', (e) => {
       if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
       const k = e.key.toLowerCase();
@@ -354,9 +415,52 @@ class TrazoApp {
     this.ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
-  // ==================== PROYECCIÓN AL PLANO DE LA PARED ====================
+  // ==================== PROYECCIÓN REAL SOBRE LA MALLA DE LA GUÍA ====================
+
+  _getVisibleSide() {
+    if (!this.activeGuide) return 'front';
+    return this.activeGuide.getVisibleSide(this.camera.position, this._tmpNormal, this._tmpToCam);
+  }
 
   _projectScreenToWall(sx, sy) {
+    if (!this.activeGuide) return null;
+    const rect = this.stageEl.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+
+    this._ndc.x = (sx / rect.width) * 2 - 1;
+    this._ndc.y = -(sy / rect.height) * 2 + 1;
+    this._raycaster.setFromCamera(this._ndc, this.camera);
+    this._raycaster.far = MAX_RAY_DISTANCE;
+
+    // Raycast real contra la malla de superficie de la guía activa (cero alocación de array)
+    this.activeGuide.group.updateMatrixWorld(true);
+    this._intersections.length = 0;
+    this._raycaster.intersectObject(this.activeGuide.surfaceMesh, false, this._intersections);
+    if (this._intersections.length === 0) return null;
+
+    const hit = this._intersections[0];
+    if (hit.distance > MAX_RAY_DISTANCE) return null;
+
+    // Rechazar ángulos demasiado oblicuos (normal · rayo < 0.08)
+    this._tmpNormal.set(0, 0, 1).applyQuaternion(this.activeGuide.group.quaternion).normalize();
+    const ndotd = this._tmpNormal.dot(this._raycaster.ray.direction);
+    if (Math.abs(ndotd) < MIN_GRAZING_DOT) return null;
+
+    // Determinar si el rayo impacta la cara frontal o trasera de la guía
+    const side = ndotd < 0 ? 'front' : 'back';
+
+    // Convertir punto de impacto al sistema local (u, v) de la guía activa
+    this._localHit.copy(hit.point);
+    this.activeGuide.group.worldToLocal(this._localHit);
+
+    return { u: this._localHit.x, v: this._localHit.y, side };
+  }
+
+  /**
+   * Proyecta un punto de pantalla sobre el plano temporal perpendicular a la cámara
+   * usado al dibujar el contorno de una nueva Guía 3D.
+   */
+  _projectScreenToCreatePlane(sx, sy) {
     const rect = this.stageEl.getBoundingClientRect();
     if (!rect.width || !rect.height) return null;
 
@@ -364,13 +468,13 @@ class TrazoApp {
     this._ndc.y = -(sy / rect.height) * 2 + 1;
     this._raycaster.setFromCamera(this._ndc, this.camera);
 
-    const hit = this._raycaster.ray.intersectPlane(this._wallMathPlane, this._hitPoint);
+    const hit = this._raycaster.ray.intersectPlane(this._gcPlane, this._hitPoint);
     if (!hit) return null;
+    if (this._hitPoint.distanceTo(this.camera.position) > MAX_RAY_DISTANCE) return null;
 
-    // Convertir a coordenadas locales (u, v) centradas en la pared
-    const u = this._hitPoint.x;
-    const v = this._hitPoint.y - WALL_CENTER_Y;
-    if (Math.abs(u) > 25 || Math.abs(v) > 25) return null;
+    this._tmpVecA.subVectors(this._hitPoint, this._gcOrigin);
+    const u = this._tmpVecA.dot(this._gcRight);
+    const v = this._tmpVecA.dot(this._gcUp);
     return { u, v };
   }
 
@@ -397,10 +501,10 @@ class TrazoApp {
   _panByPixels(dx, dy) {
     this.orbit.animating = false;
     const scale = this.orbit.radius * 0.0014;
-    const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
-    const up = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 1);
-    this.orbit.target.addScaledVector(right, -dx * scale);
-    this.orbit.target.addScaledVector(up, dy * scale);
+    this._tmpVecA.setFromMatrixColumn(this.camera.matrixWorld, 0);
+    this._tmpVecB.setFromMatrixColumn(this.camera.matrixWorld, 1);
+    this.orbit.target.addScaledVector(this._tmpVecA, -dx * scale);
+    this.orbit.target.addScaledVector(this._tmpVecB, dy * scale);
     this._applyOrbitToCamera();
   }
 
@@ -414,6 +518,19 @@ class TrazoApp {
   }
 
   frameWall() {
+    const target = this.activeGuide
+      ? this.activeGuide.group.position.clone()
+      : new THREE.Vector3(0, WALL_CENTER_Y, 0);
+
+    // Orientar la cámara perpendicular a la cara frontal de la guía activa
+    let targetTheta = 0;
+    let targetPhi = Math.PI * 0.5;
+    if (this.activeGuide) {
+      this._tmpNormal.set(0, 0, 1).applyQuaternion(this.activeGuide.group.quaternion).normalize();
+      targetPhi = Math.acos(THREE.MathUtils.clamp(this._tmpNormal.y, -0.99, 0.99));
+      targetTheta = Math.atan2(this._tmpNormal.x, this._tmpNormal.z);
+    }
+
     this.orbit.from = {
       target: this.orbit.target.clone(),
       radius: this.orbit.radius,
@@ -421,22 +538,27 @@ class TrazoApp {
       phi: this.orbit.phi,
     };
     this.orbit.to = {
-      target: new THREE.Vector3(0, WALL_CENTER_Y, 0),
+      target,
       radius: 7.4,
-      theta: 0,
-      phi: Math.PI * 0.5,
+      theta: targetTheta,
+      phi: targetPhi,
     };
     this.orbit.animStart = performance.now();
     this.orbit.animating = true;
   }
 
-  // ==================== INTERACCIÓN: DIBUJAR / SELECCIONAR / BORRAR ====================
+  // ==================== INTERACCIÓN: DIBUJAR / SELECCIONAR / BORRAR / CREAR GUÍA ====================
 
   _onPointerDown(pt) {
     if (this.tool === 'orbit' && !pt.isEraser) {
       this._lastMouseX = pt.x;
       this._lastMouseY = pt.y;
       this._drawing = true;
+      return;
+    }
+
+    if (this.tool === 'create-guide' && !pt.isEraser) {
+      this._startCreateGuideStroke(pt);
       return;
     }
 
@@ -451,11 +573,12 @@ class TrazoApp {
       return;
     }
 
-    // Modo Dibujar trazo fino sobre la pared
+    // Modo Dibujar trazo fino sobre la Guía 3D activa
     const hit = this._projectScreenToWall(pt.x, pt.y);
     if (!hit) return;
 
     this._drawing = true;
+    this._drawingSide = hit.side;
     this._lastSmoothSpeed = 0;
     this._rawPlanePts = [{
       u: hit.u,
@@ -480,6 +603,11 @@ class TrazoApp {
       return;
     }
 
+    if (this.tool === 'create-guide' && !pt.isEraser) {
+      this._updateCreateGuideStroke(pt);
+      return;
+    }
+
     if (this.tool === 'eraser' || pt.isEraser) {
       this._eraseNear(pt.x, pt.y);
       return;
@@ -494,7 +622,7 @@ class TrazoApp {
     if (pt.pointerType === 'pen' && pt.pressure < 0.03) return;
 
     const hit = this._projectScreenToWall(pt.x, pt.y);
-    if (!hit) return;
+    if (!hit || hit.side !== this._drawingSide) return;
 
     const prev = this._rawPlanePts[this._rawPlanePts.length - 1];
     const dist = Math.hypot(hit.u - prev.u, hit.v - prev.v);
@@ -522,6 +650,11 @@ class TrazoApp {
     this._drawing = false;
     this._clearOverlay2D();
 
+    if (this.tool === 'create-guide') {
+      this._finishCreateGuideStroke();
+      return;
+    }
+
     if (this.tool === 'select') {
       this._endSelectOrMove(pt);
       return;
@@ -533,18 +666,20 @@ class TrazoApp {
       return;
     }
 
-    if (this._rawPlanePts.length >= 2) {
+    if (this.activeGuide && this._rawPlanePts.length >= 2) {
       const stroke = createStrokeObject({
         id: this._nextId++,
         rawPoints: this._rawPlanePts,
         color: this.color,
         opacity: this.opacity,
         baseWidth: this.baseWidth,
+        side: this._drawingSide,
       });
 
       if (stroke) {
-        this._attachStroke(stroke);
-        this._pushUndo({ kind: 'add', strokes: [stroke] });
+        const guide = this.activeGuide;
+        this._attachStroke(stroke, guide);
+        this._pushUndo({ kind: 'add', guide, strokes: [stroke] });
       }
     }
 
@@ -552,27 +687,129 @@ class TrazoApp {
     this._screenPts = [];
   }
 
-  _attachStroke(stroke) {
-    stroke.mesh.renderOrder = 10 + this.strokes.length;
-    this.strokesGroup.add(stroke.mesh);
-    this.strokes.push(stroke);
+  _attachStroke(stroke, guide = this.activeGuide) {
+    if (!guide) return;
+    guide.attachStroke(stroke);
   }
 
-  _detachStroke(stroke) {
-    const idx = this.strokes.indexOf(stroke);
-    if (idx >= 0) this.strokes.splice(idx, 1);
-    this.strokesGroup.remove(stroke.mesh);
-    stroke.selected = false;
+  _detachStroke(stroke, guide = this.activeGuide) {
+    if (!guide) return;
+    guide.detachStroke(stroke);
   }
 
-  // ==================== SELECCIONAR, COPIAR Y MOVER GRUPOS ====================
+  // ==================== CREACIÓN DE GUÍA 3D DIBUJANDO CONTORNO CERRADO ====================
+
+  _startCreateGuideStroke(pt) {
+    // Plano perpendicular a la dirección de vista actual, mirando hacia la cámara
+    this.camera.updateMatrixWorld(true);
+    this._gcRight.setFromMatrixColumn(this.camera.matrixWorld, 0).normalize();
+    this._gcUp.setFromMatrixColumn(this.camera.matrixWorld, 1).normalize();
+    this._gcNormal.setFromMatrixColumn(this.camera.matrixWorld, 2).normalize();
+    this._gcOrigin.copy(this.orbit.target);
+    this._gcPlane.setFromNormalAndCoplanarPoint(this._gcNormal, this._gcOrigin);
+
+    const hit = this._projectScreenToCreatePlane(pt.x, pt.y);
+    if (!hit) return;
+
+    this._drawing = true;
+    this._gcRawPts = [{ u: hit.u, v: hit.v, pressure: 0.5, speed: 0 }];
+    this._screenPts = [{ x: pt.x, y: pt.y, pressure: 0.5 }];
+    this._redrawGuideOutlineOverlay();
+  }
+
+  _updateCreateGuideStroke(pt) {
+    const hit = this._projectScreenToCreatePlane(pt.x, pt.y);
+    if (!hit) return;
+
+    const prev = this._gcRawPts[this._gcRawPts.length - 1];
+    if (Math.hypot(hit.u - prev.u, hit.v - prev.v) < 0.04) return;
+
+    this._gcRawPts.push({ u: hit.u, v: hit.v, pressure: 0.5, speed: 0 });
+    this._screenPts.push({ x: pt.x, y: pt.y, pressure: 0.5 });
+    this._redrawGuideOutlineOverlay();
+  }
+
+  _finishCreateGuideStroke() {
+    const raw = this._gcRawPts;
+    this._gcRawPts = [];
+    this._screenPts = [];
+
+    if (raw.length < 4) {
+      this._showToast('Dibuja un contorno cerrado más amplio para crear la Guía 3D');
+      return;
+    }
+
+    // Suavizar el contorno reutilizando smoothHandPoints de FineRibbonStroke.js
+    const smoothed = smoothHandPoints(raw, 0.04);
+    if (smoothed.length < 3) return;
+
+    // Calcular centroide y tamaño del contorno
+    let cx = 0;
+    let cy = 0;
+    let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+    for (let i = 0; i < smoothed.length; i++) {
+      const p = smoothed[i];
+      cx += p.u;
+      cy += p.v;
+      if (p.u < minU) minU = p.u;
+      if (p.u > maxU) maxU = p.u;
+      if (p.v < minV) minV = p.v;
+      if (p.v > maxV) maxV = p.v;
+    }
+    cx /= smoothed.length;
+    cy /= smoothed.length;
+
+    if ((maxU - minU) < 0.25 || (maxV - minV) < 0.25) {
+      this._showToast('El contorno es muy pequeño para una Guía 3D');
+      return;
+    }
+
+    // Centrar los puntos en el centroide para el marco local (u, v) de la guía
+    const centeredPoints = smoothed.map((p) => ({ u: p.u - cx, v: p.v - cy }));
+
+    // Posición mundo en el centroide del contorno y orientación mirando a la cámara
+    const worldCenter = this._gcOrigin.clone()
+      .addScaledVector(this._gcRight, cx)
+      .addScaledVector(this._gcUp, cy);
+    this._gcBasisMat.makeBasis(this._gcRight, this._gcUp, this._gcNormal);
+    this._gcQuat.setFromRotationMatrix(this._gcBasisMat);
+
+    const newGuide = createShapeGuide({
+      id: this._nextGuideId++,
+      name: `Guía ${this._nextGuideId - 1}`,
+      centeredPoints,
+      position: worldCenter,
+      quaternion: this._gcQuat,
+      opacity: this.guideOpacity,
+    });
+    if (!newGuide) return;
+
+    // Reemplazar guía activa (una activa a la vez por ahora) guardando el estado previo en Undo
+    const prevGuide = this.activeGuide;
+    this.clearSelection();
+    if (prevGuide) {
+      this._deactivateGuide(prevGuide);
+    }
+    this._addAndActivateGuide(newGuide);
+    this._pushUndo({ kind: 'guide-create', guide: newGuide, prevGuide });
+
+    // Volver automáticamente a dibujar sobre la nueva Guía 3D
+    this._setTool('draw');
+    this._showToast('Nueva Guía 3D creada · Ya puedes dibujar sobre ella');
+  }
+
+  // ==================== SELECCIONAR, COPIAR Y MOVER GRUPOS (CON FILTRO DE LADO VISIBLE) ====================
 
   getSelectedStrokes() {
-    return this.strokes.filter((s) => s.selected);
+    if (!this.activeGuide) return [];
+    const visibleSide = this._getVisibleSide();
+    return this.activeGuide.strokes.filter((s) => s.selected && s.side === visibleSide);
   }
 
   clearSelection() {
-    this.strokes.forEach((s) => { s.selected = false; });
+    if (this.activeGuide) {
+      this.activeGuide.strokes.forEach((s) => { s.selected = false; });
+    }
     this._updateSelectionBoxVisual();
   }
 
@@ -590,11 +827,16 @@ class TrazoApp {
     return u >= minU - pad && u <= maxU + pad && v >= minV - pad && v <= maxV + pad;
   }
 
-  _findClosestStroke(u, v, maxDist = 0.14) {
+  _findClosestStroke(u, v, maxDist = 0.14, sideFilter = null) {
+    if (!this.activeGuide) return null;
+    const targetSide = sideFilter || this._getVisibleSide();
     let best = null;
     let bestD = maxDist;
-    for (let i = this.strokes.length - 1; i >= 0; i--) {
-      const s = this.strokes[i];
+    const list = this.activeGuide.strokes;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const s = list[i];
+      // Oclusión: ignorar trazos que pertenecen al lado oculto de la guía
+      if (s.side !== targetSide) continue;
       const d = distanceToStrokeObject(u, v, s);
       if (d < bestD) {
         bestD = d;
@@ -609,11 +851,12 @@ class TrazoApp {
     if (!hit) return;
 
     this._drawing = true;
+    this._drawingSide = hit.side;
     this._selStartUV = { u: hit.u, v: hit.v };
     this._selStartScreen = { x: pt.x, y: pt.y };
     this._selCurScreen = { x: pt.x, y: pt.y };
 
-    // Si tocamos dentro del grupo ya seleccionado -> mover el grupo completo
+    // Si tocamos dentro del grupo ya seleccionado en el lado visible -> mover el grupo completo
     if (this._isPointInsideSelectedGroup(hit.u, hit.v)) {
       this._selMode = 'move';
       this._moveOriginOffsets.clear();
@@ -623,10 +866,10 @@ class TrazoApp {
       return;
     }
 
-    // Si tocamos un trazo suelto -> seleccionarlo y permitir moverlo al tiro
-    const hitStroke = this._findClosestStroke(hit.u, hit.v, Math.max(0.10, this.orbit.radius * 0.018));
+    // Si tocamos un trazo suelto del lado visible -> seleccionarlo y permitir moverlo al tiro
+    const hitStroke = this._findClosestStroke(hit.u, hit.v, Math.max(0.10, this.orbit.radius * 0.018), hit.side);
     if (hitStroke) {
-      this.strokes.forEach((s) => { s.selected = (s === hitStroke); });
+      this.activeGuide.strokes.forEach((s) => { s.selected = (s === hitStroke); });
       this._updateSelectionBoxVisual();
       this._selMode = 'move';
       this._moveOriginOffsets.clear();
@@ -651,7 +894,8 @@ class TrazoApp {
         if (!orig) continue;
         s.offsetU = orig.offsetU + du;
         s.offsetV = orig.offsetV + dv;
-        s.mesh.position.set(s.offsetU, s.offsetV, 0);
+        const zOffset = s.side === 'back' ? -SIDE_Z_OFFSET : SIDE_Z_OFFSET;
+        s.mesh.position.set(s.offsetU, s.offsetV, zOffset);
       }
       this._updateSelectionBoxVisual();
     } else if (this._selMode === 'marquee') {
@@ -695,16 +939,18 @@ class TrazoApp {
       }
 
       const endHit = this._projectScreenToWall(pt.x, pt.y);
-      if (!endHit) return;
+      if (!endHit || !this.activeGuide) return;
 
+      const visibleSide = this._getVisibleSide();
       const minU = Math.min(this._selStartUV.u, endHit.u);
       const maxU = Math.max(this._selStartUV.u, endHit.u);
       const minV = Math.min(this._selStartUV.v, endHit.v);
       const maxV = Math.max(this._selStartUV.v, endHit.v);
 
       let count = 0;
-      for (const s of this.strokes) {
-        s.selected = strokeIntersectsBox(s, minU, maxU, minV, maxV);
+      for (const s of this.activeGuide.strokes) {
+        // Solo seleccionar trazos del lado visible de la guía
+        s.selected = (s.side === visibleSide) && strokeIntersectsBox(s, minU, maxU, minV, maxV);
         if (s.selected) count++;
       }
       this._updateSelectionBoxVisual();
@@ -718,47 +964,52 @@ class TrazoApp {
    * Copia todos los trazos seleccionados como objetos independientes y deja la copia lista para mover.
    */
   duplicateSelected() {
+    if (!this.activeGuide) return;
     const sel = this.getSelectedStrokes();
     if (sel.length === 0) {
       this._showToast('Primero selecciona uno o más trazos con ☝️');
       return;
     }
 
+    const guide = this.activeGuide;
     const clones = [];
     sel.forEach((s) => {
       s.selected = false;
       const copy = cloneStrokeObject(s, this._nextId++, 0.45, -0.18);
       if (copy) {
         copy.selected = true;
-        this._attachStroke(copy);
+        this._attachStroke(copy, guide);
         clones.push(copy);
       }
     });
 
     if (clones.length > 0) {
-      this._pushUndo({ kind: 'add', strokes: clones });
+      this._pushUndo({ kind: 'add', guide, strokes: clones });
       this._updateSelectionBoxVisual();
       this._showToast(`Copia creada (${clones.length} trazos) · Arrastra para ubicarla`);
     }
   }
 
   deleteSelected() {
+    if (!this.activeGuide) return;
     const sel = this.getSelectedStrokes();
     if (sel.length === 0) return;
 
-    sel.forEach((s) => this._detachStroke(s));
-    this._pushUndo({ kind: 'remove', strokes: sel });
+    const guide = this.activeGuide;
+    sel.forEach((s) => this._detachStroke(s, guide));
+    this._pushUndo({ kind: 'remove', guide, strokes: sel });
     this._updateSelectionBoxVisual();
   }
 
   _eraseNear(sx, sy) {
     const hit = this._projectScreenToWall(sx, sy);
-    if (!hit) return;
-    const target = this._findClosestStroke(hit.u, hit.v, Math.max(0.08, this.baseWidth * 3.5));
+    if (!hit || !this.activeGuide) return;
+    const target = this._findClosestStroke(hit.u, hit.v, Math.max(0.08, this.baseWidth * 3.5), hit.side);
     if (!target) return;
 
-    this._detachStroke(target);
-    this._pushUndo({ kind: 'remove', strokes: [target] });
+    const guide = this.activeGuide;
+    this._detachStroke(target, guide);
+    this._pushUndo({ kind: 'remove', guide, strokes: [target] });
     this._updateSelectionBoxVisual();
   }
 
@@ -797,6 +1048,28 @@ class TrazoApp {
     ctx.restore();
   }
 
+  _redrawGuideOutlineOverlay() {
+    const ctx = this.ctx2d;
+    this._clearOverlay2D();
+    const pts = this._screenPts;
+    if (pts.length < 2) return;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) {
+      ctx.lineTo(pts[i].x, pts[i].y);
+    }
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(249, 115, 22, 0.14)';
+    ctx.fill();
+    ctx.strokeStyle = '#f97316';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 4]);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   _redrawMarqueeOverlay() {
     const ctx = this.ctx2d;
     this._clearOverlay2D();
@@ -828,15 +1101,23 @@ class TrazoApp {
     if (!action) return;
 
     if (action.kind === 'add') {
-      action.strokes.forEach((s) => this._detachStroke(s));
+      action.strokes.forEach((s) => this._detachStroke(s, action.guide || this.activeGuide));
     } else if (action.kind === 'remove') {
-      action.strokes.forEach((s) => this._attachStroke(s));
+      action.strokes.forEach((s) => this._attachStroke(s, action.guide || this.activeGuide));
     } else if (action.kind === 'move') {
       action.moves.forEach((m) => {
         m.stroke.offsetU = m.fromU;
         m.stroke.offsetV = m.fromV;
-        m.stroke.mesh.position.set(m.fromU, m.fromV, 0);
+        const zOffset = m.stroke.side === 'back' ? -SIDE_Z_OFFSET : SIDE_Z_OFFSET;
+        m.stroke.mesh.position.set(m.fromU, m.fromV, zOffset);
       });
+    } else if (action.kind === 'guide-close') {
+      this._addAndActivateGuide(action.guide);
+    } else if (action.kind === 'guide-create') {
+      this._deactivateGuide(action.guide);
+      if (action.prevGuide) {
+        this._addAndActivateGuide(action.prevGuide);
+      }
     }
 
     this._redoStack.push(action);
@@ -848,15 +1129,23 @@ class TrazoApp {
     if (!action) return;
 
     if (action.kind === 'add') {
-      action.strokes.forEach((s) => this._attachStroke(s));
+      action.strokes.forEach((s) => this._attachStroke(s, action.guide || this.activeGuide));
     } else if (action.kind === 'remove') {
-      action.strokes.forEach((s) => this._detachStroke(s));
+      action.strokes.forEach((s) => this._detachStroke(s, action.guide || this.activeGuide));
     } else if (action.kind === 'move') {
       action.moves.forEach((m) => {
         m.stroke.offsetU = m.toU;
         m.stroke.offsetV = m.toV;
-        m.stroke.mesh.position.set(m.toU, m.toV, 0);
+        const zOffset = m.stroke.side === 'back' ? -SIDE_Z_OFFSET : SIDE_Z_OFFSET;
+        m.stroke.mesh.position.set(m.toU, m.toV, zOffset);
       });
+    } else if (action.kind === 'guide-close') {
+      this._deactivateGuide(action.guide);
+    } else if (action.kind === 'guide-create') {
+      if (action.prevGuide) {
+        this._deactivateGuide(action.prevGuide);
+      }
+      this._addAndActivateGuide(action.guide);
     }
 
     this._undoStack.push(action);
@@ -864,6 +1153,17 @@ class TrazoApp {
   }
 
   // ==================== INTERFAZ MÍNIMA ====================
+
+  _setTool(t) {
+    this.tool = t;
+    if (t !== 'select') this.clearSelection();
+    document.querySelectorAll('[data-tool]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tool === t);
+    });
+    if (t === 'create-guide') {
+      this._showToast('Dibuja un contorno cerrado para crear tu nueva Guía 3D');
+    }
+  }
 
   _initUI() {
     // Colores rápidos de trazo
@@ -883,15 +1183,8 @@ class TrazoApp {
     });
 
     // Herramientas
-    const setTool = (t) => {
-      this.tool = t;
-      if (t !== 'select') this.clearSelection();
-      document.querySelectorAll('[data-tool]').forEach((b) => {
-        b.classList.toggle('active', b.dataset.tool === t);
-      });
-    };
     document.querySelectorAll('[data-tool]').forEach((btn) => {
-      btn.addEventListener('click', () => setTool(btn.dataset.tool));
+      btn.addEventListener('click', () => this._setTool(btn.dataset.tool));
     });
 
     // Control de tamaño en unidades del mundo con número visible
@@ -908,6 +1201,13 @@ class TrazoApp {
     });
     setSize(this.baseWidth);
 
+    // Control de opacidad de superficie de Guía 3D (0 a 0.8; los trazos permanecen opacos)
+    const opSlider = document.getElementById('tr-guide-opacity');
+    opSlider?.addEventListener('input', (e) => {
+      this.setGuideOpacity(Number(e.target.value) / 100);
+    });
+    this.setGuideOpacity(this.guideOpacity);
+
     // Acciones de selección (copiar grupo / borrar / cancelar)
     document.getElementById('tr-copy-btn').addEventListener('click', () => this.duplicateSelected());
     document.getElementById('tr-del-btn').addEventListener('click', () => this.deleteSelected());
@@ -920,14 +1220,22 @@ class TrazoApp {
 
     const guideBtn = document.getElementById('tr-guide');
     guideBtn.addEventListener('click', () => {
-      this.wallGuideGroup.visible = !this.wallGuideGroup.visible;
-      guideBtn.classList.toggle('active', this.wallGuideGroup.visible);
+      if (!this.activeGuide) return;
+      this.gridVisible = !this.gridVisible;
+      this.activeGuide.setGridVisible(this.gridVisible);
+      guideBtn.classList.toggle('active', this.gridVisible);
+    });
+
+    document.getElementById('tr-close-guide')?.addEventListener('click', () => {
+      this.closeActiveGuide();
     });
 
     const verEl = document.getElementById('tr-build-tag');
     if (verEl && typeof __STUDIO_BUILD__ !== 'undefined') {
       verEl.textContent = `Trazo 3D · ${__STUDIO_BUILD__} · Ctrl+Shift+R`;
     }
+
+    this._syncGuideUI();
   }
 
   _showToast(msg) {

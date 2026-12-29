@@ -97,6 +97,11 @@ export class Stroke3DManager {
     this._liveWcIntensity = 10;
     this._liveWcSeed = 0;
     this._liveLayerId = 1;
+    // Zona muerta de inicio para estabilizar el ángulo del remate inicial sin afectar el resto del trazo
+    this._liveStartOrigin = null;
+    this._liveStartLocked = false;
+    this._liveStartDir = null;
+    this._liveStampMesh = null;
 
     this._projVec = new THREE.Vector3();
     this._worldVec = new THREE.Vector3();
@@ -366,7 +371,50 @@ export class Stroke3DManager {
     }
   }
 
+  _disposeStartStamp() {
+    if (this._liveStampMesh) {
+      this.group.remove(this._liveStampMesh);
+      this._liveStampMesh.geometry?.dispose();
+      this._liveStampMesh.material?.dispose();
+      this._liveStampMesh = null;
+    }
+  }
+
+  /**
+   * Muestra un sello provisional en el origen mientras el lápiz recorre la zona muerta inicial,
+   * evitando cualquier sensación de retraso antes de confirmar la dirección real del trazo.
+   */
+  _showStartStamp(origin) {
+    this._disposeStartStamp();
+    if (!origin) return;
+
+    const radius = Math.max(0.005, this._liveBaseWidth * 0.5 * (0.55 + (origin.pressure ?? 0.5) * 0.90));
+    const geo = new THREE.CircleGeometry(radius, 18);
+    const mat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(this._liveColor),
+      transparent: true,
+      opacity: this._liveOpacity,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+
+    const layerIdx = this.getLayerIndex(this._liveLayerId);
+    const strokesInLayer = this.strokes.filter((s) => s.layerId === this._liveLayerId).length;
+    const offsetDist = layerIdx * 0.0012 + strokesInLayer * 0.00006;
+
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.copy(origin.point).addScaledVector(origin.normal, offsetDist);
+    // Orientar el sello exactamente acostado sobre el plano de la guía
+    const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), origin.normal);
+    mesh.quaternion.copy(quat);
+    mesh.renderOrder = (layerIdx + 1) * 1000 + strokesInLayer;
+
+    this._liveStampMesh = mesh;
+    this.group.add(mesh);
+  }
+
   _disposeLivePreview() {
+    this._disposeStartStamp();
     if (this._livePreviewMesh) {
       this.group.remove(this._livePreviewMesh);
       this._livePreviewMesh.geometry?.dispose();
@@ -387,6 +435,7 @@ export class Stroke3DManager {
     const capOpts = {
       calligraphicLine: this._liveCalligraphic,
       brushTip: this._liveBrushTip,
+      startDir: this._liveStartDir,
     };
     const isFlat = this._liveBrushType === 'flat';
     const nextGeo = this._buildStrokeGeometry(
@@ -432,6 +481,9 @@ export class Stroke3DManager {
     if (this._liveMirrorX) {
       const mPts = this._livePts3D.map((p) => new THREE.Vector3(-p.x, p.y, p.z));
       const mNorms = this._liveNormals3D.map((n) => new THREE.Vector3(-n.x, n.y, n.z));
+      const mStartDir = this._liveStartDir
+        ? new THREE.Vector3(-this._liveStartDir.x, this._liveStartDir.y, this._liveStartDir.z)
+        : null;
       const mGeo = this._buildStrokeGeometry(
         mPts,
         mNorms,
@@ -439,7 +491,7 @@ export class Stroke3DManager {
         this._liveTilts,
         this._liveBaseWidth,
         this._liveBrushType,
-        capOpts
+        { ...capOpts, startDir: mStartDir }
       );
       if (mGeo) {
         if (!this._liveMirrorMesh) {
@@ -471,6 +523,8 @@ export class Stroke3DManager {
   _project2DListToLive3D(pts2D) {
     if (!this._liveViewCtx) return;
     const { viewW, viewH, camera } = this._liveViewCtx;
+    this._disposeStartStamp();
+    this._liveStartLocked = true;
     this._livePts3D = [];
     this._liveNormals3D = [];
     this._livePressures = [];
@@ -485,6 +539,9 @@ export class Stroke3DManager {
           this._liveTilts.push(pts2D[i].t);
         }
       }
+    }
+    if (this._livePts3D.length >= 2) {
+      this._liveStartDir = this._livePts3D[1].clone().sub(this._livePts3D[0]).normalize();
     }
     this._syncLivePreviewMesh();
   }
@@ -501,6 +558,9 @@ export class Stroke3DManager {
     this._liveNormals3D = [];
     this._livePressures = [];
     this._liveTilts = [];
+    this._liveStartOrigin = null;
+    this._liveStartLocked = false;
+    this._liveStartDir = null;
     this._liveBrushType = mode;
     this._liveBrushTip = this.brushTip || 'pointed';
     // brushSize = ANCHO TOTAL en unidades del mundo. Sin multiplicadores ocultos.
@@ -591,7 +651,36 @@ export class Stroke3DManager {
       const { viewW, viewH, camera } = this._liveViewCtx;
       const hit = this.guideManager.projectScreenToGuide(px, py, viewW, viewH, camera);
       if (hit) {
-        if (this._livePts3D.length === 0 || hit.point.distanceToSquared(this._livePts3D[this._livePts3D.length - 1]) > 0.0003) {
+        if (!this._liveStartOrigin) {
+          // 1. Al apoyar el lápiz: guardar el origen y mostrar sello provisional sin crear aún la cinta
+          this._liveStartOrigin = {
+            point: hit.point.clone(),
+            normal: hit.normal.clone(),
+            pressure: pt.pressure,
+            tilt: tiltMag,
+            screenX: px,
+            screenY: py,
+          };
+          this._showStartStamp(this._liveStartOrigin);
+        } else if (!this._liveStartLocked) {
+          // 2. Zona muerta inicial: descartar puntos ruidosos hasta superar el umbral proporcional al ancho
+          // Umbral proporcional al ancho, no fijo: max(8px en pantalla, brushWidth * 0.6 en mundo)
+          const screenDist = Math.hypot(px - this._liveStartOrigin.screenX, py - this._liveStartOrigin.screenY);
+          const worldDist = hit.point.distanceTo(this._liveStartOrigin.point);
+          const worldThreshold = this._liveBaseWidth * 0.6;
+          if (screenDist >= 8 && worldDist >= worldThreshold) {
+            // 3. Dirección confirmada: crear UN solo segmento recto limpio origen -> punto actual
+            this._liveStartLocked = true;
+            this._disposeStartStamp();
+            this._liveStartDir = hit.point.clone().sub(this._liveStartOrigin.point).normalize();
+            this._livePts3D = [this._liveStartOrigin.point.clone(), hit.point];
+            this._liveNormals3D = [this._liveStartOrigin.normal.clone(), hit.normal];
+            this._livePressures = [this._liveStartOrigin.pressure, pt.pressure];
+            this._liveTilts = [this._liveStartOrigin.tilt, tiltMag];
+            this._syncLivePreviewMesh();
+          }
+        } else if (hit.point.distanceToSquared(this._livePts3D[this._livePts3D.length - 1]) > 0.0003) {
+          // 4. Desde aquí en adelante, continuar exactamente con la lógica normal del trazo
           this._livePts3D.push(hit.point);
           this._liveNormals3D.push(hit.normal);
           this._livePressures.push(pt.pressure);
@@ -809,10 +898,10 @@ export class Stroke3DManager {
     }
 
     this._cleaned2D = null;
+    this._disposeStartStamp();
 
-    // REGLA NO NEGOCIABLE: NO reconstruir geometría NI cambiar material al levantar el lápiz.
-    // La vista previa en vivo ya usa exactamente la misma malla, semilla e intensidad final.
-    if (!this._livePreviewMesh || this._livePts3D.length < 2) {
+    // Si el usuario soltó antes de superar la zona muerta inicial, mantener comportamiento de tap sin crear mini-cinta rota
+    if (!this._liveStartLocked || !this._livePreviewMesh || this._livePts3D.length < 2) {
       this._disposeLivePreview();
       return null;
     }
@@ -843,6 +932,7 @@ export class Stroke3DManager {
       capOpts: {
         calligraphicLine: this._liveCalligraphic,
         brushTip: this._liveBrushTip,
+        startDir: this._liveStartDir ? this._liveStartDir.clone() : null,
         wcSeed: this._liveWcSeed,
         wcIntensity: this._liveWcIntensity,
       },
@@ -1151,7 +1241,7 @@ export class Stroke3DManager {
     }
 
     // 3. Remuestreo uniforme por longitud de arco (espaciado proporcional al ancho del pincel)
-    const { calligraphicLine = false, brushTip = 'pointed' } = capOpts;
+    const { calligraphicLine = false, brushTip = 'pointed', startDir = null } = capOpts;
     const totalLen = Math.max(0.005, curve.getLength());
     const targetStep = brushTip === 'round'
       ? Math.max(0.008, brushSize * 0.12)
@@ -1182,6 +1272,13 @@ export class Stroke3DManager {
 
       const nIdx = Math.min(decNorms.length - 1, Math.round(t * (decNorms.length - 1)));
       smoothNorms[i] = decNorms[nIdx].clone();
+    }
+
+    // Fijar la tangente inicial exacta a la dirección estabilizada (origen -> primer punto confirmado)
+    // para que el remate plano inicial sea una sola línea recta perpendicular sin muesca ni pliegue
+    if (startDir && startDir.lengthSq() > 1e-6) {
+      const lockedTan = startDir.clone().normalize();
+      tangents[0].copy(lockedTan);
     }
 
     // Suavizado ligero de tangentes para eliminar cualquier giro brusco residual

@@ -333,19 +333,51 @@
     </div>
   </aside>
 
-  <!-- Popover ✨ Afinar con IA (Gemini + fallback local) -->
-  <div id="ai-refine-popover" class="sk-popover hidden" aria-label="Afinar boceto con IA">
+  <!-- Popover ✨ Asistente IA bidireccional (IA parte / Yo parto, regenerar todo o por partes, Memoria) -->
+  <div id="ai-refine-popover" class="sk-popover hidden" aria-label="Asistente IA de dibujo 3D">
     <div class="rj-head">
-      <span>✨ Afinar boceto con IA</span>
+      <span>✨ Asistente IA</span>
       <button type="button" id="btn-ai-close" class="mini-btn">×</button>
     </div>
-    <input id="inp-ai-hint" class="ai-hint-input" type="text" placeholder="Ej: casita japonesa, farol, árbol (opcional)" />
-    <div class="stage-btn-grid">
-      <button type="button" id="btn-ai-run" class="mini-btn accent">✨ Afinar con IA</button>
-      <button type="button" id="btn-ai-local" class="mini-btn" title="Soldar esquinas rápido sin internet">⚡ Soldar local</button>
+
+    <div class="seg-row" id="ai-mode-row" aria-label="Modo de ayuda IA">
+      <button type="button" class="seg-btn" data-ai-mode="blockout">A) IA parte</button>
+      <button type="button" class="seg-btn active" data-ai-mode="detail">B) Yo parto</button>
     </div>
+
+    <input id="inp-ai-hint" class="ai-hint-input" type="text" placeholder="Ej: casita japonesa, tejas suaves, ventanas..." />
+
+    <div class="seg-row" id="ai-level-row" aria-label="Nivel de detalle">
+      <button type="button" class="seg-btn active" data-ai-level="poco">Poco</button>
+      <button type="button" class="seg-btn" data-ai-level="medio">Medio</button>
+      <button type="button" class="seg-btn" data-ai-level="mucho">Mucho</button>
+    </div>
+
+    <!-- Pane Modo A: IA parte -->
+    <div id="ai-pane-blockout" class="stage-pane hidden">
+      <button type="button" id="btn-ai-blockout" class="mini-btn accent">🧱 Crear estructura base (5–10 piezas)</button>
+    </div>
+
+    <!-- Pane Modo B: Yo parto -->
+    <div id="ai-pane-detail" class="stage-pane">
+      <div class="stage-btn-grid">
+        <button type="button" id="btn-ai-run" class="mini-btn accent">✨ Generar todo de nuevo</button>
+        <button type="button" id="btn-ai-local" class="mini-btn" title="Soldar esquinas rápido sin internet">⚡ Soldar</button>
+      </div>
+      <div class="pop-head-row" style="margin-top:2px;">
+        <span style="font-size:11px;opacity:0.8;">Tus piezas (👍 bloquear · ↻ regenerar parte)</span>
+      </div>
+      <div id="ai-pieces-list" class="stage-list" aria-label="Piezas detectadas"></div>
+    </div>
+
     <div id="ai-refine-status" class="ai-status hidden"></div>
-    <div id="ai-palette-row" class="ai-palette-row hidden"></div>
+    <div id="ai-memory-sent" class="ai-memory-sent hidden"></div>
+
+    <details id="ai-memory-details" class="ai-memory-details">
+      <summary>🧠 Mi memoria de gusto (<span id="ai-memory-count">0</span>)</summary>
+      <div id="ai-memory-list" class="stage-list"></div>
+      <button type="button" id="btn-ai-memory-clear" class="mini-btn danger" style="margin-top:4px;">🗑 Borrar memoria</button>
+    </details>
   </div>
 
   <!-- Ventana flotante Clipboard (imagen de referencia) -->

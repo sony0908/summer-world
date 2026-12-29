@@ -7,6 +7,15 @@ import { Guide3DManager } from './sketch3d/Guide3DManager.js';
 import { Stroke3DManager } from './sketch3d/Stroke3DManager.js';
 import { StageResourcesManager } from './sketch3d/StageResourcesManager.js';
 import { GoogleDriveSync } from './studio/GoogleDriveSync.js';
+import { AiTasteMemory } from './sketch3d/AiTasteMemory.js';
+import {
+  extractScenePieces,
+  setPieceAiLocked,
+  applyPieceDetailsAtomic,
+  applyBlockoutAtomic,
+  generateLocalAiFallback,
+  SOFT_PALETTE,
+} from './sketch3d/AiSketchAssistant.js';
 
 const DARK_MODE_KEY = 'sketch3d_dark_mode_v1';
 const PRESETS_KEY = 'feather_web_brush_presets_v1';
@@ -1765,13 +1774,190 @@ btnTtRecord?.addEventListener('click', () => {
   showToast('Grabando vuelta 360° limpia (6s)... 🎬');
 });
 
-// Popover ✨ Afinar con IA (Gemini + fallback geométrico local)
+// =========================================================================
+// 9B. ASISTENTE IA BIDIRECCIONAL (IA PARTE / YO PARTO + BLOQUEOS + MEMORIA)
+// =========================================================================
+const aiMemory = new AiTasteMemory();
 const aiRefinePopover = document.getElementById('ai-refine-popover');
 const btnAiToggle = document.getElementById('btn-ai-refine-toggle');
 const inpAiHint = document.getElementById('inp-ai-hint');
 const aiStatusEl = document.getElementById('ai-refine-status');
-const aiPaletteRow = document.getElementById('ai-palette-row');
+const aiMemorySentEl = document.getElementById('ai-memory-sent');
+const aiPiecesListEl = document.getElementById('ai-pieces-list');
+const aiMemoryListEl = document.getElementById('ai-memory-list');
+const aiMemoryCountEl = document.getElementById('ai-memory-count');
+const aiPaneBlockout = document.getElementById('ai-pane-blockout');
+const aiPaneDetail = document.getElementById('ai-pane-detail');
+const btnAiBlockout = document.getElementById('btn-ai-blockout');
 const btnAiRun = document.getElementById('btn-ai-run');
+
+let aiMode = 'detail'; // 'blockout' (A: IA parte) | 'detail' (B: Yo parto)
+let aiDetailLevel = 'poco'; // 'poco' | 'medio' | 'mucho' (Poco por defecto)
+let aiLocalVariantCounter = 0;
+
+function captureCanvasJpegBase64() {
+  try {
+    renderer.render(scene, camera);
+    return renderer.domElement.toDataURL('image/jpeg', 0.68);
+  } catch {
+    return '';
+  }
+}
+
+function renderAiMemoryUI() {
+  const snap = aiMemory.getSnapshot();
+  const totalCount = snap.approved.length + snap.avoidNotes.length;
+  if (aiMemoryCountEl) aiMemoryCountEl.textContent = String(totalCount);
+
+  if (aiMemorySentEl) {
+    if (snap.lastSentSummary.length > 0) {
+      aiMemorySentEl.innerHTML = `<strong>Memoria usada en la última llamada:</strong><br/>${snap.lastSentSummary.map((s) => `• ${s}`).join('<br/>')}`;
+      aiMemorySentEl.classList.remove('hidden');
+    } else {
+      aiMemorySentEl.classList.add('hidden');
+    }
+  }
+
+  if (!aiMemoryListEl) return;
+  aiMemoryListEl.innerHTML = '';
+  if (totalCount === 0) {
+    aiMemoryListEl.innerHTML = '<div style="font-size:11px;opacity:0.65;padding:3px 2px;">Aún vacía. Marca 👍 en una pieza que te guste para enseñarme tu estilo.</div>';
+    return;
+  }
+
+  for (const item of snap.approved) {
+    const row = document.createElement('div');
+    row.className = 'rj-group-item';
+    const lbl = document.createElement('span');
+    lbl.style.cssText = 'flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+    lbl.textContent = `👍 ${item.pieceLabel}: ${item.detailStyle} (${item.detailLevel})`;
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'mini-btn danger';
+    del.textContent = '×';
+    del.title = 'Borrar ejemplo';
+    del.addEventListener('click', () => {
+      aiMemory.deleteApproved(item.id);
+      renderAiMemoryUI();
+    });
+    row.appendChild(lbl);
+    row.appendChild(del);
+    aiMemoryListEl.appendChild(row);
+  }
+
+  for (const note of snap.avoidNotes) {
+    const row = document.createElement('div');
+    row.className = 'rj-group-item';
+    const lbl = document.createElement('span');
+    lbl.style.cssText = 'flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#fca5a5;';
+    lbl.textContent = `🚫 ${note.note}`;
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'mini-btn danger';
+    del.textContent = '×';
+    del.title = 'Borrar nota';
+    del.addEventListener('click', () => {
+      aiMemory.deleteAvoidNote(note.id);
+      renderAiMemoryUI();
+    });
+    row.appendChild(lbl);
+    row.appendChild(del);
+    aiMemoryListEl.appendChild(row);
+  }
+}
+
+function renderAiPiecesUI() {
+  if (!aiPiecesListEl) return;
+  const pieces = extractScenePieces(strokeManager);
+  aiPiecesListEl.innerHTML = '';
+
+  if (pieces.length === 0) {
+    aiPiecesListEl.innerHTML = '<div style="font-size:11px;opacity:0.65;padding:4px 2px;">Dibuja primero tus piezas base (pared, techo, ventanas) o usa "A) IA parte".</div>';
+    return;
+  }
+
+  for (const p of pieces) {
+    const row = document.createElement('div');
+    row.className = 'rj-group-item' + (p.locked ? ' active' : '');
+    row.dataset.pieceId = String(p.pieceId);
+
+    const lbl = document.createElement('span');
+    lbl.style.cssText = 'flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;';
+    const detailTag = p.hasDetail ? (p.locked ? ' · 🔒' : ` · ${p.detailLabel || 'IA'}`) : '';
+    lbl.textContent = `${p.name}${detailTag}`;
+    lbl.title = p.detailStyle ? `Estilo actual: ${p.detailStyle}` : 'Sin detalle IA todavía';
+
+    // Botón 👍 "Esto me gusta": bloquea la pieza contra regeneración total y guarda ejemplo en Memoria
+    const btnLike = document.createElement('button');
+    btnLike.type = 'button';
+    btnLike.className = 'mini-btn' + (p.locked ? ' accent' : '');
+    btnLike.textContent = p.locked ? '🔒' : '👍';
+    btnLike.title = p.locked ? 'Bloqueada ("Esto me gusta") · Toca para desbloquear' : 'Esto me gusta (bloquear y guardar en mi memoria)';
+    btnLike.dataset.action = 'lock';
+    btnLike.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const nextLocked = !p.locked;
+      setPieceAiLocked(strokeManager, p.pieceId, nextLocked);
+      if (nextLocked) {
+        const meta = p.detailGroupId != null ? strokeManager.groupMeta.get(p.detailGroupId) : null;
+        aiMemory.recordApproval({
+          pieceType: p.pieceType,
+          pieceLabel: p.name,
+          detailStyle: meta?.detailStyle || p.detailStyle || `detalle suave en ${p.name}`,
+          palette: meta?.palette || [p.color],
+          detailLevel: meta?.detailLevel || aiDetailLevel,
+        });
+        showToast(`👍 "${p.name}" bloqueada y guardada en tu memoria`);
+      } else {
+        showToast(`"${p.name}" desbloqueada`);
+      }
+      renderAiPiecesUI();
+      renderAiMemoryUI();
+    });
+
+    // Botón ↻ "Regenerar esta parte": reemplaza SOLO el detalle de esta pieza (1 llamada)
+    const btnRegen = document.createElement('button');
+    btnRegen.type = 'button';
+    btnRegen.className = 'mini-btn';
+    btnRegen.textContent = '↻';
+    btnRegen.title = 'Regenerar solo el detalle de esta pieza';
+    btnRegen.dataset.action = 'regen-part';
+    btnRegen.disabled = p.locked;
+    btnRegen.addEventListener('click', (e) => {
+      e.stopPropagation();
+      runAiAssistant({ mode: 'detail_part', targetPieceId: p.pieceId, pieceForReject: p });
+    });
+
+    row.appendChild(lbl);
+    row.appendChild(btnLike);
+    row.appendChild(btnRegen);
+    aiPiecesListEl.appendChild(row);
+  }
+}
+
+function setAiModeUI(nextMode) {
+  aiMode = nextMode === 'blockout' ? 'blockout' : 'detail';
+  document.querySelectorAll('#ai-mode-row [data-ai-mode]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.aiMode === aiMode);
+  });
+  aiPaneBlockout?.classList.toggle('hidden', aiMode !== 'blockout');
+  aiPaneDetail?.classList.toggle('hidden', aiMode !== 'detail');
+  if (aiMode === 'detail') renderAiPiecesUI();
+}
+
+function setAiLevelUI(level) {
+  aiDetailLevel = ['poco', 'medio', 'mucho'].includes(level) ? level : 'poco';
+  document.querySelectorAll('#ai-level-row [data-ai-level]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.aiLevel === aiDetailLevel);
+  });
+}
+
+document.querySelectorAll('#ai-mode-row [data-ai-mode]').forEach((btn) => {
+  btn.addEventListener('click', () => setAiModeUI(btn.dataset.aiMode));
+});
+document.querySelectorAll('#ai-level-row [data-ai-level]').forEach((btn) => {
+  btn.addEventListener('click', () => setAiLevelUI(btn.dataset.aiLevel));
+});
 
 function toggleAiPopover(force) {
   const show = typeof force === 'boolean' ? force : aiRefinePopover?.classList.contains('hidden');
@@ -1780,96 +1966,160 @@ function toggleAiPopover(force) {
   if (show) {
     stagePanelEl?.classList.add('hidden');
     btnStageToggle?.classList.remove('active');
+    layersPanelEl?.classList.add('hidden');
+    btnLayersToggle?.classList.remove('active');
     remoteJoystickEl?.classList.add('hidden');
+    renderAiPiecesUI();
+    renderAiMemoryUI();
   }
 }
 btnAiToggle?.addEventListener('click', () => toggleAiPopover());
 document.getElementById('btn-ai-close')?.addEventListener('click', () => toggleAiPopover(false));
-
-function renderAiPalette(colors) {
-  if (!aiPaletteRow) return;
-  if (!Array.isArray(colors) || colors.length === 0) {
-    aiPaletteRow.classList.add('hidden');
-    return;
-  }
-  aiPaletteRow.innerHTML = '<span style="font-size:10.5px;color:#aeb2bc;width:100%;">Paleta sugerida (toca para usar):</span>';
-  for (const hex of colors) {
-    if (!/^#[0-9a-fA-F]{3,6}$/.test(hex)) continue;
-    const sw = document.createElement('button');
-    sw.type = 'button';
-    sw.className = 'swatch';
-    sw.style.background = hex;
-    sw.title = hex;
-    sw.addEventListener('click', () => {
-      setBrushColor(hex);
-      setBrushType('flat');
-      showToast(`Color acuarela: ${hex}`);
-    });
-    aiPaletteRow.appendChild(sw);
-  }
-  aiPaletteRow.classList.remove('hidden');
-}
+document.getElementById('btn-ai-memory-clear')?.addEventListener('click', () => {
+  aiMemory.clearAll();
+  renderAiMemoryUI();
+  showToast('Memoria de gusto borrada');
+});
 
 document.getElementById('btn-ai-local')?.addEventListener('click', () => {
   const count = strokeManager.refineLocalCorners(0.24);
   if (aiStatusEl) {
     aiStatusEl.textContent = count > 0
-      ? `⚡ ${count} trazos soldados y enderezados localmente (puedes deshacer con ↶).`
+      ? `⚡ ${count} trazos soldados localmente (puedes deshacer con ↶).`
       : 'Dibuja al menos 2 trazos primero.';
     aiStatusEl.classList.remove('hidden');
   }
   if (count > 0) showToast(`Esquinas soldadas (${count} trazos) ✓`);
 });
 
-btnAiRun?.addEventListener('click', async () => {
-  const compact = strokeManager.getCompactStrokesForAI(40);
-  if (compact.length === 0) {
-    showToast('Dibuja algunos trazos primero para afinar con IA');
-    return;
+async function runAiAssistant({ mode, targetPieceId = null, pieceForReject = null }) {
+  const pieces = extractScenePieces(strokeManager);
+  if (mode !== 'blockout') {
+    const unlocked = targetPieceId != null
+      ? pieces.filter((p) => p.pieceId === targetPieceId && !p.locked)
+      : pieces.filter((p) => !p.locked);
+    if (pieces.length === 0) {
+      showToast('Dibuja primero tus piezas base o usa "A) IA parte"');
+      return;
+    }
+    if (unlocked.length === 0) {
+      showToast('Todas las piezas están bloqueadas con 👍. Desbloquea alguna para regenerar.');
+      return;
+    }
   }
-  if (btnAiRun) {
-    btnAiRun.disabled = true;
-    btnAiRun.textContent = '⏳ Analizando...';
+
+  // Si está regenerando una parte que ya tenía detalle, registrar rechazo (al 2º guarda 1 nota "esto no")
+  let rejectNotice = '';
+  if (mode === 'detail_part' && pieceForReject?.hasDetail) {
+    const rej = aiMemory.recordRejection({
+      pieceType: pieceForReject.pieceType,
+      pieceLabel: pieceForReject.name,
+      rejectedStyle: pieceForReject.detailStyle,
+    });
+    if (rej.createdNote) {
+      rejectNotice = ` · Guardé nota "${rej.createdNote.note}"`;
+    }
   }
+
+  const pieceTypes = mode === 'detail_part' && pieceForReject
+    ? [pieceForReject.pieceType]
+    : pieces.map((p) => p.pieceType);
+  const memPayload = aiMemory.selectRelevantMemory(pieceTypes, 3);
+  const screenshotBase64 = captureCanvasJpegBase64();
+
+  // Preparar lista estructurada limpia (sin vectores internos) para enviar a Gemini
+  const cleanPieces = pieces.map(({ _planeVecs, ...rest }) => rest);
+
+  if (btnAiRun) btnAiRun.disabled = true;
+  if (btnAiBlockout) btnAiBlockout.disabled = true;
   if (aiStatusEl) {
-    aiStatusEl.textContent = '✨ Gemini está analizando la forma 3D de tu boceto...';
+    aiStatusEl.textContent = mode === 'blockout'
+      ? '✨ Creando estructura base (5–10 piezas)...'
+      : (mode === 'detail_part'
+        ? `✨ Regenerando solo "${pieceForReject?.name || 'esta parte'}"...`
+        : '✨ Detallando tus piezas desbloqueadas...');
     aiStatusEl.classList.remove('hidden');
   }
-  aiPaletteRow?.classList.add('hidden');
 
   try {
-    const res = await fetch('/api/refine-sketch', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        strokes: compact,
-        hint: inpAiHint?.value || '',
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok || data.fallback) {
-      throw new Error(data.error || 'Sin conexión a Gemini');
+    let data = null;
+    let usedLocal = false;
+
+    try {
+      const res = await fetch('/api/ai-sketch-assistant', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode,
+          idea: inpAiHint?.value || '',
+          detailLevel: aiDetailLevel,
+          pieces: cleanPieces,
+          targetPieceId,
+          palette: SOFT_PALETTE,
+          memory: { approved: memPayload.approved, avoidNotes: memPayload.avoidNotes },
+          screenshotBase64,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || json.fallback) throw new Error(json.error || 'Sin Gemini');
+      data = json;
+    } catch {
+      // Respaldo local estructurado cuando no está activo el backend de Vercel
+      usedLocal = true;
+      aiLocalVariantCounter++;
+      data = generateLocalAiFallback({
+        mode,
+        idea: inpAiHint?.value || '',
+        detailLevel: aiDetailLevel,
+        pieces,
+        targetPieceId,
+        memory: memPayload,
+        variantSeed: aiLocalVariantCounter,
+      });
     }
 
-    const updated = strokeManager.applyRefinedStrokes(data.refinedStrokes);
-    if (aiStatusEl) {
-      aiStatusEl.innerHTML = `<strong>${data.detectedObject}</strong><br/>${data.advice}<br/><small style="opacity:0.75">(${updated} trazos afinados · puedes deshacer con ↶)</small>`;
+    if (mode === 'blockout') {
+      const resBlock = applyBlockoutAtomic(strokeManager, data.pieces);
+      if (aiStatusEl) {
+        aiStatusEl.innerHTML = `<strong>${data.summary || 'Estructura base lista'}</strong><br/><small>(${resBlock.pieceCount} piezas creadas · 1 Deshacer revierte todo)</small>`;
+      }
+      showToast(`Estructura base creada (${resBlock.pieceCount} piezas) 🧱`);
+    } else {
+      const resDet = applyPieceDetailsAtomic(strokeManager, data.pieceDetails, pieces, {
+        targetPieceId,
+        detailLevel: aiDetailLevel,
+      });
+      const warnHtml = resDet.warnings.length > 0
+        ? `<br/><small style="color:#fbbf24;">⚠ ${resDet.warnings.join(' ')}</small>`
+        : '';
+      const modeTag = usedLocal ? ' · modo local' : '';
+      if (aiStatusEl) {
+        aiStatusEl.innerHTML = `<strong>${data.summary || 'Detalles listos'}</strong>${warnHtml}<br/><small>(${resDet.appliedCount} pieza(s) detalladas · 1 Deshacer vuelve atrás${modeTag}${rejectNotice})</small>`;
+      }
+      showToast(mode === 'detail_part'
+        ? `Parte "${pieceForReject?.name}" regenerada ✨`
+        : `Detalles IA listos (${resDet.appliedCount} piezas) ✨`);
     }
-    renderAiPalette(data.palette);
-    showToast(`IA afinó: ${data.detectedObject} ✨`);
-  } catch {
-    // Fallback geométrico automático si no hay API / offline
-    const count = strokeManager.refineLocalCorners(0.24);
-    if (aiStatusEl) {
-      aiStatusEl.textContent = `Gemini no disponible aquí · se aplicó soldado local automático en ${count} trazos (puedes deshacer con ↶).`;
-    }
-    renderAiPalette(['#c9965b', '#5d8ea8', '#9ad1c2', '#cf5444']);
-    showToast(`Soldado local aplicado (${count} trazos) ⚡`);
+
+    renderAiPiecesUI();
+    renderAiMemoryUI();
+    renderGroupsList();
+    renderLayersList();
   } finally {
-    if (btnAiRun) {
-      btnAiRun.disabled = false;
-      btnAiRun.textContent = '✨ Afinar con IA';
-    }
+    if (btnAiRun) btnAiRun.disabled = false;
+    if (btnAiBlockout) btnAiBlockout.disabled = false;
+  }
+}
+
+btnAiBlockout?.addEventListener('click', () => runAiAssistant({ mode: 'blockout' }));
+btnAiRun?.addEventListener('click', () => runAiAssistant({ mode: 'detail_all' }));
+
+// Mantener lista de piezas sincronizada cuando el usuario dibuja, borra o deshace
+strokeManager.onChange(() => {
+  renderGroupsList();
+  renderLayersList();
+  if (!aiRefinePopover?.classList.contains('hidden')) {
+    renderAiPiecesUI();
   }
 });
 

@@ -2270,6 +2270,22 @@ export class Stroke3DManager {
         this.group.add(e.mesh);
         if (e.mirrorMesh) this.group.add(e.mirrorMesh);
       }
+      this.syncLayerDepths();
+      this._onChange(this.strokes.length);
+    } else if (action.type === 'replace_batch') {
+      // Un solo Deshacer quita los detalles IA nuevos y restaura exactamente los anteriores
+      for (const e of (action.added || [])) {
+        const idx = this.strokes.indexOf(e);
+        if (idx >= 0) this.strokes.splice(idx, 1);
+        this.group.remove(e.mesh);
+        if (e.mirrorMesh) this.group.remove(e.mirrorMesh);
+      }
+      for (const e of (action.removed || [])) {
+        this.strokes.push(e);
+        this.group.add(e.mesh);
+        if (e.mirrorMesh) this.group.add(e.mirrorMesh);
+      }
+      this.syncLayerDepths();
       this._onChange(this.strokes.length);
     } else if (action.type === 'guide_create') {
       this.guideManager.closeGuide();
@@ -2289,6 +2305,7 @@ export class Stroke3DManager {
       this.strokes.push(action.entry);
       this.group.add(action.entry.mesh);
       if (action.entry.mirrorMesh) this.group.add(action.entry.mirrorMesh);
+      this.syncLayerDepths();
       this._onChange(this.strokes.length);
     } else if (action.type === 'remove') {
       const idx = this.strokes.indexOf(action.entry);
@@ -2306,6 +2323,7 @@ export class Stroke3DManager {
         this.group.add(c.mesh);
         if (c.mirrorMesh) this.group.add(c.mirrorMesh);
       }
+      this.syncLayerDepths();
       this._onChange(this.strokes.length);
     } else if (action.type === 'liquify') {
       for (const it of action.items) {
@@ -2318,6 +2336,7 @@ export class Stroke3DManager {
         this.group.add(e.mesh);
         if (e.mirrorMesh) this.group.add(e.mirrorMesh);
       }
+      this.syncLayerDepths();
       this._onChange(this.strokes.length);
     } else if (action.type === 'remove_batch') {
       for (const e of action.entries) {
@@ -2326,6 +2345,20 @@ export class Stroke3DManager {
         this.group.remove(e.mesh);
         if (e.mirrorMesh) this.group.remove(e.mirrorMesh);
       }
+      this._onChange(this.strokes.length);
+    } else if (action.type === 'replace_batch') {
+      for (const e of (action.removed || [])) {
+        const idx = this.strokes.indexOf(e);
+        if (idx >= 0) this.strokes.splice(idx, 1);
+        this.group.remove(e.mesh);
+        if (e.mirrorMesh) this.group.remove(e.mirrorMesh);
+      }
+      for (const e of (action.added || [])) {
+        this.strokes.push(e);
+        this.group.add(e.mesh);
+        if (e.mirrorMesh) this.group.add(e.mirrorMesh);
+      }
+      this.syncLayerDepths();
       this._onChange(this.strokes.length);
     } else if (action.type === 'guide_create') {
       this.guideManager.restoreGuide(action.guide);

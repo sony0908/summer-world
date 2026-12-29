@@ -304,6 +304,29 @@ body.dark-canvas {
   white-space: nowrap;
   padding: 2px 0;
 }
+.ai-memory-sent {
+  font-size: 11px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  line-height: 1.35;
+}
+.ai-memory-details {
+  font-size: 11px;
+  border-top: 1px solid rgba(255, 255, 255, 0.10);
+  padding-top: 6px;
+}
+.ai-memory-details summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+#ai-refine-popover {
+  width: 286px;
+  max-height: calc(100vh - 110px);
+  overflow-y: auto;
+}
 .stage-pane {
   display: flex;
   flex-direction: column;

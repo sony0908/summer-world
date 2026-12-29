@@ -341,7 +341,8 @@ export class Guide3DManager {
   }
 
   /**
-   * Mueve, rota (X/Y/Z) o escala una Guía 3D (vista previa o activa) desde el Joystick 3D.
+   * Mueve, rota (X/Y/Z) o escala CUALQUIER Guía 3D (extruida libre, Loft o Primitiva)
+   * pivotando siempre alrededor de su propio centro geométrico en el mundo.
    */
   transformGuide(guide, { dx = 0, dy = 0, dz = 0, rotX = 0, rotY = 0, rotZ = 0, scaleFactor = 1 } = {}) {
     const g = guide || this.previewGuide || this.activeGuide;
@@ -352,24 +353,45 @@ export class Guide3DManager {
       g.root.position.y += dy;
       g.root.position.z += dz;
     }
-    if (rotX) g.root.rotateOnWorldAxis(new THREE.Vector3(1, 0, 0), rotX);
-    if (rotY) g.root.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), rotY);
-    if (rotZ) g.root.rotateOnWorldAxis(new THREE.Vector3(0, 0, 1), rotZ);
-    if (scaleFactor && scaleFactor !== 1) {
-      const next = THREE.MathUtils.clamp(g.root.scale.x * scaleFactor, 0.15, 6.0);
-      g.root.scale.set(next, next, next);
+
+    const needsPivot = Boolean(rotX || rotY || rotZ || (scaleFactor && scaleFactor !== 1));
+    if (needsPivot) {
+      g.root.updateMatrixWorld(true);
+      const center = new THREE.Box3().setFromObject(g.surfaceMesh || g.root).getCenter(new THREE.Vector3());
+
+      if (rotX || rotY || rotZ) {
+        const q = new THREE.Quaternion();
+        if (rotX) q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), rotX));
+        if (rotY) q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rotY));
+        if (rotZ) q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), rotZ));
+        g.root.position.sub(center).applyQuaternion(q).add(center);
+        g.root.quaternion.premultiply(q);
+      }
+
+      if (scaleFactor && scaleFactor !== 1) {
+        const prevScale = g.root.scale.x || 1;
+        const nextScale = THREE.MathUtils.clamp(prevScale * scaleFactor, 0.15, 6.0);
+        const ratio = nextScale / prevScale;
+        g.root.position.sub(center).multiplyScalar(ratio).add(center);
+        g.root.scale.set(nextScale, nextScale, nextScale);
+      }
     }
+
     g.root.updateMatrixWorld(true);
     return true;
   }
 
   /**
-   * Restablece rotación, escala y opcionalmente posición de una Guía 3D primitiva.
+   * Restablece rotación, escala y opcionalmente posición de una Guía 3D.
    */
   resetGuideTransform(guide, center3D = null) {
     const g = guide || this.previewGuide || this.activeGuide;
     if (!g?.root) return false;
-    if (center3D) g.root.position.copy(center3D);
+    if (g.kind === 'primitive' && center3D) {
+      g.root.position.copy(center3D);
+    } else {
+      g.root.position.set(0, 0, 0);
+    }
     g.root.rotation.set(0, 0, 0);
     g.root.scale.set(1, 1, 1);
     g.root.updateMatrixWorld(true);

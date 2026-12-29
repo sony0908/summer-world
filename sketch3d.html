@@ -24,19 +24,30 @@
         <button type="button" class="view-btn active" data-view="front" title="Vista Frontal (0°)">Frontal</button>
         <button type="button" class="view-btn" data-view="side" title="Vista Lateral (90°)">Lateral</button>
         <button type="button" class="view-btn" data-view="top" title="Vista desde Arriba">Arriba</button>
+        <button type="button" class="view-btn" data-view="bottom" title="Vista centrada desde Abajo">Abajo</button>
         <button type="button" class="view-btn hidden" id="btn-view-guide" data-view="guide" title="Perpendicular a la Guía 3D">Guía</button>
       </div>
 
-      <!-- Botón × flotante de Guía 3D (toque = cerrar, ←→ = opacidad, ↑ = guardar) -->
-      <button
-        id="btn-guide-close"
-        class="guide-close-pill hidden"
-        type="button"
-        title="Toque: cerrar Guía 3D · Deslizar ←→: opacidad · Deslizar ↑: guardar guía"
+      <!-- Switch deslizante estilo Feather 3D (Guía 3D ↔ Dibujar · ←→ opacidad · ↑ guardar) -->
+      <div
+        id="feather-mode-switch"
+        class="feather-switch"
+        role="switch"
+        aria-checked="false"
+        aria-label="Cambiar entre Crear Guía 3D y Dibujar"
+        title="Cambiar entre Guía 3D y Dibujar · Con guía activa: desliza ←→ para opacidad o ↑ para guardar"
       >
-        <span class="gc-x">×</span>
-        <span id="guide-close-label" class="gc-lbl">Guía 3D</span>
-      </button>
+        <span class="fs-thumb" aria-hidden="true"></span>
+        <button type="button" class="fs-opt" data-switch-mode="guide">
+          <span class="fs-ic">⬡</span>
+          <span id="fs-lbl-guide">Guía 3D</span>
+        </button>
+        <button type="button" class="fs-opt" data-switch-mode="draw">
+          <span class="fs-ic">✒</span>
+          <span id="fs-lbl-draw">Dibujar</span>
+        </button>
+        <span id="fs-gesture-badge" class="fs-gesture-badge hidden"></span>
+      </div>
     </div>
 
     <div class="tb-capsule">
@@ -182,7 +193,7 @@
     <button type="button" class="mode-ic active" data-tool="draw" title="Dibujar / Pintar sobre la Guía 3D">✒</button>
     <button type="button" class="mode-ic" id="btn-tool-eraser" data-tool="eraser" title="Borrador parcial (toca de nuevo para Vacuum aspiradora)">🧹</button>
     <button type="button" class="mode-ic" data-tool="select" title="Seleccionar grupo para mover/rotar/escalar">✥</button>
-    <button type="button" class="mode-ic hidden" id="btn-tool-move-guide" data-tool="move-guide" title="Mover, rotar o escalar la Primitiva Guía con Joystick">⬡✥</button>
+    <button type="button" class="mode-ic hidden" id="btn-tool-move-guide" data-tool="move-guide" title="Mover, rotar o escalar la Guía 3D activa con Joystick o arrastrando">⬡✥</button>
     <button type="button" class="mode-ic" data-tool="liquify" title="Liquify: moldear trazos 3D">🌊</button>
     <button type="button" class="mode-ic" data-tool="bend" title="Doblar Guía 3D desde la línea naranja">〰</button>
   </div>

@@ -39,8 +39,8 @@ const remoteJoystickEl = document.getElementById('remote-joystick');
 const rjPadEl = document.getElementById('rj-pad');
 const rjKnobEl = document.getElementById('rj-knob');
 
-const btnGuideClose = document.getElementById('btn-guide-close');
-const guideCloseLabel = document.getElementById('guide-close-label');
+const featherSwitch = document.getElementById('feather-mode-switch');
+const fsGestureBadge = document.getElementById('fs-gesture-badge');
 const guideCreateBar = document.getElementById('guide-create-bar');
 const loftSubbar = document.getElementById('loft-subbar');
 const loftCountLbl = document.getElementById('loft-count-lbl');
@@ -340,16 +340,21 @@ function getEditablePrimitiveGuide() {
   if (!guideManager.hasGuide && guideCreateMode === 'primitive' && guideManager.previewGuide?.kind === 'primitive') {
     return guideManager.previewGuide;
   }
-  if (guideManager.hasGuide && activeTool === 'move-guide' && guideManager.activeGuide?.kind === 'primitive') {
+  // Permitir mover, rotar o escalar CUALQUIER Guía 3D una vez puesta (extruida, loft, primitiva o recurso)
+  if (guideManager.hasGuide && activeTool === 'move-guide' && guideManager.activeGuide) {
     return guideManager.activeGuide;
   }
   return null;
 }
 
 function syncRemoteJoystickVisibility() {
-  const primGuide = getEditablePrimitiveGuide();
-  if (primGuide) {
-    if (rjTitleEl) rjTitleEl.textContent = 'Mover Primitiva 3D';
+  const activeEditableGuide = getEditablePrimitiveGuide();
+  if (activeEditableGuide) {
+    if (rjTitleEl) {
+      rjTitleEl.textContent = activeEditableGuide.kind === 'primitive' && !guideManager.hasGuide
+        ? 'Mover Primitiva 3D'
+        : 'Mover Guía 3D';
+    }
     rjGroupOnlyEl?.classList.add('hidden');
     rjPrimOnlyEl?.classList.remove('hidden');
     remoteJoystickEl?.classList.remove('hidden');
@@ -451,10 +456,13 @@ const btnViewGuide = document.getElementById('btn-view-guide');
 
 function syncGuideUI() {
   const hasGuide = guideManager.hasGuide;
-  const isPrimGuide = hasGuide && guideManager.activeGuide?.kind === 'primitive';
-  btnGuideClose?.classList.toggle('hidden', !hasGuide);
+  if (featherSwitch) {
+    featherSwitch.classList.toggle('is-draw', hasGuide);
+    featherSwitch.setAttribute('aria-checked', hasGuide ? 'true' : 'false');
+  }
   btnViewGuide?.classList.toggle('hidden', !hasGuide);
-  btnToolMoveGuide?.classList.toggle('hidden', !isPrimGuide);
+  // Mostrar botón de mover guía para CUALQUIER guía 3D activa (extruida, loft, primitiva, etc.)
+  btnToolMoveGuide?.classList.toggle('hidden', !hasGuide);
   guideCreateBar?.classList.toggle('hidden', hasGuide);
   modePillEl?.classList.toggle('hidden', !hasGuide);
   loftSubbar?.classList.toggle('hidden', hasGuide || guideCreateMode !== 'loft');
@@ -467,11 +475,8 @@ function syncGuideUI() {
   if (!hasGuide && (activeTool === 'bend' || activeTool === 'move-guide')) {
     setActiveTool('draw');
   }
-  if (hasGuide && !isPrimGuide && activeTool === 'move-guide') {
-    setActiveTool('draw');
-  }
-  if (guideCloseLabel) {
-    guideCloseLabel.textContent = 'Guía 3D';
+  if (fsGestureBadge) {
+    fsGestureBadge.classList.add('hidden');
   }
   syncRemoteJoystickVisibility();
 }
@@ -571,7 +576,7 @@ function setActiveTool(tool) {
     setSelectedGroup(null);
   }
   if (activeTool === 'move-guide') {
-    showToast('Joystick de Primitiva activo · Mueve, rota o escala la forma guía');
+    showToast('Mover Guía 3D activo · Arrastra con el lápiz o usa el Joystick para mover, rotar o escalar');
   }
   syncRemoteJoystickVisibility();
   if (activeTool === 'liquify') {
@@ -591,25 +596,68 @@ document.querySelectorAll('[data-tool]').forEach((btn) => {
 });
 
 // =========================================================================
-// 5. BOTÓN × DE GUÍA 3D (TOQUE = CERRAR · ←→ = OPACIDAD · ↑ = GUARDAR)
+// 5. SWITCH DESLIZANTE ESTILO FEATHER 3D (GUÍA 3D ↔ DIBUJAR · ←→ OPACIDAD · ↑ GUARDAR)
 // =========================================================================
 let gcDown = false;
 let gcStartX = 0;
 let gcStartY = 0;
 let gcStartOpacity = 0.22;
 let gcMode = 'tap';
+let gcTargetMode = null; // 'guide' | 'draw'
 
-btnGuideClose?.addEventListener('pointerdown', (e) => {
+function switchToGuideMode() {
+  if (!guideManager.hasGuide) {
+    if (guideCreateMode !== 'draw') {
+      setGuideCreateMode('draw');
+    }
+    showToast('Modo Guía 3D · Traza una línea o elige Primitiva');
+    return;
+  }
+  const closed = guideManager.closeGuide();
+  if (closed) {
+    strokeManager.recordGuideClose(closed);
+    setGuideCreateMode('draw');
+    showToast('Modo Guía 3D · Crea tu siguiente Guía');
+  }
+  syncGuideUI();
+}
+
+function switchToDrawMode() {
+  if (guideManager.hasGuide) {
+    setActiveTool('draw');
+    return;
+  }
+  // Si hay una vista previa de Primitiva o Loft lista, confirmarla directamente
+  if (guideManager.previewGuide) {
+    if (guideCreateMode === 'loft') {
+      strokeManager.setLoftHighlightIds(new Set());
+      loftSelectedIds = [];
+    }
+    const g = guideManager.confirmPreviewAsActive();
+    if (g) {
+      strokeManager.recordGuideCreate(g);
+      guideCreateMode = 'draw';
+      syncGuideUI();
+      showToast('Guía 3D fijada · Dibuja sobre ella ✒');
+      return;
+    }
+  }
+  showToast('Primero traza una línea o elige Primitiva para crear tu Guía 3D');
+}
+
+featherSwitch?.addEventListener('pointerdown', (e) => {
   e.preventDefault();
+  const optBtn = e.target.closest('[data-switch-mode]');
+  gcTargetMode = optBtn?.dataset.switchMode || (guideManager.hasGuide ? 'guide' : 'draw');
   gcDown = true;
   gcStartX = e.clientX;
   gcStartY = e.clientY;
   gcStartOpacity = guideManager.guideOpacity;
   gcMode = 'tap';
-  try { btnGuideClose.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  try { featherSwitch.setPointerCapture(e.pointerId); } catch { /* ignore */ }
 });
 
-btnGuideClose?.addEventListener('pointermove', (e) => {
+featherSwitch?.addEventListener('pointermove', (e) => {
   if (!gcDown || !guideManager.hasGuide) return;
   const dx = e.clientX - gcStartX;
   const dy = e.clientY - gcStartY;
@@ -617,8 +665,11 @@ btnGuideClose?.addEventListener('pointermove', (e) => {
   if (gcMode === 'tap') {
     if (dy < -24 && Math.abs(dy) > Math.abs(dx)) {
       gcMode = 'save';
-      if (guideCloseLabel) guideCloseLabel.textContent = 'Soltar para guardar ↑';
-    } else if (Math.abs(dx) > 12) {
+      if (fsGestureBadge) {
+        fsGestureBadge.textContent = 'Soltar para guardar ↑';
+        fsGestureBadge.classList.remove('hidden');
+      }
+    } else if (Math.abs(dx) > 18) {
       gcMode = 'opacity';
     }
   }
@@ -626,32 +677,33 @@ btnGuideClose?.addEventListener('pointermove', (e) => {
   if (gcMode === 'opacity') {
     const nextOp = THREE.MathUtils.clamp(gcStartOpacity + dx / 220, 0, 0.68);
     guideManager.setOpacity(nextOp);
-    if (guideCloseLabel) guideCloseLabel.textContent = `Opacidad ${Math.round((nextOp / 0.68) * 100)}%`;
+    if (fsGestureBadge) {
+      fsGestureBadge.textContent = `Opacidad ${Math.round((nextOp / 0.68) * 100)}%`;
+      fsGestureBadge.classList.remove('hidden');
+    }
   }
 });
 
-const endGuideCloseGesture = () => {
+const endFeatherSwitchGesture = () => {
   if (!gcDown) return;
   gcDown = false;
+  if (fsGestureBadge) fsGestureBadge.classList.add('hidden');
+
   if (gcMode === 'tap') {
-    const closed = guideManager.closeGuide();
-    if (closed) {
-      strokeManager.recordGuideClose(closed);
-      setGuideCreateMode('draw');
-      showToast('Guía cerrada · Crea la siguiente Guía 3D');
+    if (gcTargetMode === 'guide') {
+      switchToGuideMode();
+    } else {
+      switchToDrawMode();
     }
   } else if (gcMode === 'save') {
     const saved = guideManager.saveCurrentGuide();
-    if (saved) showToast(`Guía guardada (${guideManager.savedGuides.length})`);
-    if (guideCloseLabel) guideCloseLabel.textContent = 'Guía 3D';
-  } else if (gcMode === 'opacity') {
-    if (guideCloseLabel) guideCloseLabel.textContent = 'Guía 3D';
+    if (saved) showToast(`Guía guardada (${guideManager.savedGuides.length}) ✓`);
   }
   syncGuideUI();
 };
 
-btnGuideClose?.addEventListener('pointerup', endGuideCloseGesture);
-btnGuideClose?.addEventListener('pointercancel', endGuideCloseGesture);
+featherSwitch?.addEventListener('pointerup', endFeatherSwitchGesture);
+featherSwitch?.addEventListener('pointercancel', endFeatherSwitchGesture);
 
 // =========================================================================
 // 6. BARRA IZQUIERDA: COLOR, PINCELES, MATERIAL, ESTABILIZADOR, CUENTAGOTAS Y PRESETS
@@ -945,11 +997,11 @@ document.getElementById('btn-rj-close')?.addEventListener('click', () => {
   setSelectedGroup(null);
 });
 document.getElementById('btn-rj-reset-guide')?.addEventListener('click', () => {
-  const primGuide = getEditablePrimitiveGuide();
-  if (!primGuide) return;
+  const activeEditableGuide = getEditablePrimitiveGuide();
+  if (!activeEditableGuide) return;
   const center = strokeManager.getDrawingCenter(pivot);
-  guideManager.resetGuideTransform(primGuide, center);
-  showToast('Primitiva centrada y enderezada ↺');
+  guideManager.resetGuideTransform(activeEditableGuide, center);
+  showToast('Guía 3D centrada y enderezada ↺');
 });
 document.getElementById('btn-rj-new-group')?.addEventListener('click', () => {
   strokeManager.startNewGroup();
@@ -1314,6 +1366,7 @@ let camAnim = null; // { startMs, durMs, fromPos, toPos, fromPivot, toPivot }
 function getViewLabel(viewName) {
   if (viewName === 'side') return 'Vista Lateral';
   if (viewName === 'top') return 'Vista Arriba';
+  if (viewName === 'bottom') return 'Vista desde Abajo';
   if (viewName === 'guide') return 'Vista perpendicular a la Guía 3D';
   return 'Vista Frontal';
 }
@@ -1351,6 +1404,10 @@ function goToSelectedView(viewName = selectedView, { silent = false } = {}) {
   } else if (viewName === 'top') {
     // Desde arriba perfecta (pequeño offset en Z para evitar gimbal lock en lookAt)
     toPos.y += curDist;
+    toPos.z += 0.015;
+  } else if (viewName === 'bottom') {
+    // Centrada desde abajo (pequeño offset en Z para evitar gimbal lock en lookAt)
+    toPos.y -= curDist;
     toPos.z += 0.015;
   } else {
     // Frontal perfecta (0° inclinación)

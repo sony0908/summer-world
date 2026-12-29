@@ -1321,7 +1321,11 @@ const penInput = new SurfacePenInput(renderer.domElement, {
     }
 
     isErasingDrag = false;
-    strokeManager.beginStroke(pt, strokeManager.brushType);
+    strokeManager.beginStroke(pt, strokeManager.brushType, {
+      viewW: window.innerWidth,
+      viewH: window.innerHeight,
+      camera,
+    });
   },
   onStrokePoint: (pt) => {
     if (eyedropperActive) return;
@@ -1384,7 +1388,11 @@ const penInput = new SurfacePenInput(renderer.domElement, {
       runEraserAt(pt.x, pt.y);
       return;
     }
-    strokeManager.appendPoint(pt);
+    strokeManager.appendPoint(pt, {
+      viewW: window.innerWidth,
+      viewH: window.innerHeight,
+      camera,
+    });
   },
   onStrokeEnd: () => {
     if (eyedropperActive) return;

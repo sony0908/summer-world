@@ -70,6 +70,22 @@ export class Stroke3DManager {
     this._holdAnchorY = 0;
     this._cleaned2D = null;
 
+    // Malla 3D única para vista previa Y trazo final (fuente única de verdad sobre la Guía 3D)
+    this._liveViewCtx = null;
+    this._livePts3D = [];
+    this._liveNormals3D = [];
+    this._livePressures = [];
+    this._liveTilts = [];
+    this._livePreviewMesh = null;
+    this._liveMirrorMesh = null;
+    this._liveBrushType = 'ink';
+    this._liveBaseWidth = 0.032;
+    this._liveOpacity = 1.0;
+    this._liveColor = '#2b241d';
+    this._liveMaterialMode = 'shaded';
+    this._liveMirrorX = false;
+    this._liveCalligraphic = false;
+
     this._projVec = new THREE.Vector3();
     this._worldVec = new THREE.Vector3();
 
@@ -141,20 +157,136 @@ export class Stroke3DManager {
     }
   }
 
-  beginStroke(pt, mode = 'ink') {
+  _disposeLivePreview() {
+    if (this._livePreviewMesh) {
+      this.group.remove(this._livePreviewMesh);
+      this._livePreviewMesh.geometry?.dispose();
+      this._livePreviewMesh.material?.dispose();
+      this._livePreviewMesh = null;
+    }
+    if (this._liveMirrorMesh) {
+      this.group.remove(this._liveMirrorMesh);
+      this._liveMirrorMesh.geometry?.dispose();
+      this._liveMirrorMesh.material?.dispose();
+      this._liveMirrorMesh = null;
+    }
+  }
+
+  _makeSolidPreviewMaterial(color, opacity, isFlat) {
+    return new THREE.MeshBasicMaterial({
+      color: new THREE.Color(color),
+      transparent: isFlat || opacity < 0.99,
+      opacity: isFlat ? Math.min(0.88, opacity) : opacity,
+      side: THREE.DoubleSide,
+      depthWrite: !isFlat && opacity >= 0.99,
+    });
+  }
+
+  _syncLivePreviewMesh() {
+    if (this._livePts3D.length < 2) return;
+
+    const capOpts = { calligraphicLine: this._liveCalligraphic };
+    const isFlat = this._liveBrushType === 'flat';
+    const nextGeo = this._buildStrokeGeometry(
+      this._livePts3D,
+      this._liveNormals3D,
+      this._livePressures,
+      this._liveTilts,
+      this._liveBaseWidth,
+      this._liveBrushType,
+      capOpts
+    );
+    if (!nextGeo) return;
+
+    if (!this._livePreviewMesh) {
+      const mat = this._makeSolidPreviewMaterial(this._liveColor, this._liveOpacity, isFlat);
+      this._livePreviewMesh = new THREE.Mesh(nextGeo, mat);
+      this._livePreviewMesh.renderOrder = isFlat ? 3 : 4;
+      this.group.add(this._livePreviewMesh);
+    } else {
+      const oldGeo = this._livePreviewMesh.geometry;
+      this._livePreviewMesh.geometry = nextGeo;
+      oldGeo?.dispose();
+    }
+
+    if (this._liveMirrorX) {
+      const mPts = this._livePts3D.map((p) => new THREE.Vector3(-p.x, p.y, p.z));
+      const mNorms = this._liveNormals3D.map((n) => new THREE.Vector3(-n.x, n.y, n.z));
+      const mGeo = this._buildStrokeGeometry(
+        mPts,
+        mNorms,
+        this._livePressures,
+        this._liveTilts,
+        this._liveBaseWidth,
+        this._liveBrushType,
+        capOpts
+      );
+      if (mGeo) {
+        if (!this._liveMirrorMesh) {
+          const mMat = this._makeSolidPreviewMaterial(this._liveColor, this._liveOpacity, isFlat);
+          this._liveMirrorMesh = new THREE.Mesh(mGeo, mMat);
+          this._liveMirrorMesh.renderOrder = isFlat ? 3 : 4;
+          this.group.add(this._liveMirrorMesh);
+        } else {
+          const oldMGeo = this._liveMirrorMesh.geometry;
+          this._liveMirrorMesh.geometry = mGeo;
+          oldMGeo?.dispose();
+        }
+      }
+    }
+  }
+
+  _project2DListToLive3D(pts2D) {
+    if (!this._liveViewCtx) return;
+    const { viewW, viewH, camera } = this._liveViewCtx;
+    this._livePts3D = [];
+    this._liveNormals3D = [];
+    this._livePressures = [];
+    this._liveTilts = [];
+    for (let i = 0; i < pts2D.length; i++) {
+      const hit = this.guideManager.projectScreenToGuide(pts2D[i].x, pts2D[i].y, viewW, viewH, camera);
+      if (hit) {
+        if (this._livePts3D.length === 0 || hit.point.distanceToSquared(this._livePts3D[this._livePts3D.length - 1]) > 0.0002) {
+          this._livePts3D.push(hit.point);
+          this._liveNormals3D.push(hit.normal);
+          this._livePressures.push(pts2D[i].p);
+          this._liveTilts.push(pts2D[i].t);
+        }
+      }
+    }
+    this._syncLivePreviewMesh();
+  }
+
+  beginStroke(pt, mode = 'ink', viewCtx = null) {
     this._clearHoldTimer();
+    this._disposeLivePreview();
     this._cleaned2D = null;
     this._bufCount = 0;
     this._isDrawing = true;
     this._activeMode = mode;
+    this._liveViewCtx = viewCtx;
+    this._livePts3D = [];
+    this._liveNormals3D = [];
+    this._livePressures = [];
+    this._liveTilts = [];
+    this._liveBrushType = mode;
+    // brushSize = ANCHO TOTAL en unidades del mundo. Sin multiplicadores ocultos.
+    this._liveBaseWidth = this.baseWidth;
+    this._liveOpacity = mode === 'flat' ? Math.min(0.88, this.opacity) : this.opacity;
+    this._liveColor = this.color;
+    this._liveMaterialMode = this.materialMode;
+    this._liveMirrorX = this.mirrorX;
+    this._liveCalligraphic = false;
+
     this._stabX = pt.x;
     this._stabY = pt.y;
     this.clearOverlay();
-    this.appendPoint(pt);
+    this.appendPoint(pt, viewCtx);
   }
 
-  appendPoint(pt) {
+  appendPoint(pt, viewCtx = null) {
     if (!this._isDrawing || this._bufCount >= MAX_ACTIVE_POINTS) return;
+    if (viewCtx) this._liveViewCtx = viewCtx;
     const idx = this._bufCount;
 
     // Si ya se activó Hold-to-clean, mantener la forma perfecta siguiendo la punta del lápiz con precisión 1:1
@@ -213,15 +345,24 @@ export class Stroke3DManager {
     this._bufT[idx] = tiltMag;
     this._bufCount++;
 
-    if (this.overlayCtx && idx > 0) {
-      this._drawOverlaySegment(
-        this._bufX[idx - 1],
-        this._bufY[idx - 1],
-        px,
-        py,
-        pt.pressure,
-        tiltMag
-      );
+    if (this._activeMode === 'guide') {
+      // Solo la línea naranja del Paso 1 (para crear una Guía 3D nueva) usa el overlay 2D
+      if (this.overlayCtx && idx > 0) {
+        this._drawOverlaySegment(this._bufX[idx - 1], this._bufY[idx - 1], px, py);
+      }
+    } else if (this._liveViewCtx) {
+      // Trazos sobre la Guía 3D: malla 3D única en vivo (cero overlay 2D)
+      const { viewW, viewH, camera } = this._liveViewCtx;
+      const hit = this.guideManager.projectScreenToGuide(px, py, viewW, viewH, camera);
+      if (hit) {
+        if (this._livePts3D.length === 0 || hit.point.distanceToSquared(this._livePts3D[this._livePts3D.length - 1]) > 0.0003) {
+          this._livePts3D.push(hit.point);
+          this._liveNormals3D.push(hit.normal);
+          this._livePressures.push(pt.pressure);
+          this._liveTilts.push(tiltMag);
+          this._syncLivePreviewMesh();
+        }
+      }
     }
 
     if (this._bufCount >= 6) {
@@ -265,29 +406,16 @@ export class Stroke3DManager {
     return pts;
   }
 
-  _drawOverlaySegment(x0, y0, x1, y1, pressure, tiltMag, widthScale = 1.0) {
+  // Solo usado para la línea naranja de creación de Guía 3D en el Paso 1
+  _drawOverlaySegment(x0, y0, x1, y1) {
     const ctx = this.overlayCtx;
     if (!ctx) return;
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    if (this._activeMode === 'guide') {
-      ctx.globalAlpha = 0.92;
-      ctx.strokeStyle = '#f27d26';
-      ctx.lineWidth = 3.0;
-    } else if (this._activeMode === 'flat') {
-      ctx.globalAlpha = Math.max(0.14, this.opacity * (0.35 + pressure * 0.65));
-      ctx.strokeStyle = this.color;
-      ctx.lineWidth = Math.max(8, (12 + tiltMag * 22) * (this.baseWidth / 0.055)) * widthScale;
-    } else if (this._activeMode === 'tube') {
-      ctx.globalAlpha = this.opacity;
-      ctx.strokeStyle = this.color;
-      ctx.lineWidth = Math.max(3.5, (3.0 + pressure * 5.0) * (this.baseWidth / 0.035)) * widthScale;
-    } else {
-      ctx.globalAlpha = this.opacity;
-      ctx.strokeStyle = this.color;
-      ctx.lineWidth = Math.max(0.8, (1.0 + pressure * 4.5) * (this.baseWidth / 0.035) * widthScale);
-    }
+    ctx.globalAlpha = 0.92;
+    ctx.strokeStyle = '#f27d26';
+    ctx.lineWidth = 3.0;
     ctx.beginPath();
     ctx.moveTo(x0, y0);
     ctx.lineTo(x1, y1);
@@ -336,34 +464,35 @@ export class Stroke3DManager {
 
       const pts = this._buildCleanCirclePoints(cx, cy, finalRx, finalRy, avgP, avgT);
       this._cleaned2D = { kind: 'circle', cx, cy, ratioY: finalRy / Math.max(1, finalRx), avgP, avgT, pts };
+      this._liveCalligraphic = false;
       this._redrawCleanOverlay(pts, false);
       this._onHoldClean(this._activeMode === 'guide' ? 'Guía circular ✓' : (isAlmostCircle ? 'Círculo limpio ✓' : 'Óvalo limpio ✓'));
       return;
     }
 
     const rawRad = Math.atan2(y1 - y0, x1 - x0);
-    const { rad: snappedRad, snapped, deg } = snapCardinalRad(rawRad, 2.5);
+    const { rad: snappedRad, snapped, deg } = snapCardinalRad(rawRad, 2.2);
     const len = Math.max(6, endDist);
     const nx1 = x0 + Math.cos(snappedRad) * len;
     const ny1 = y0 + Math.sin(snappedRad) * len;
 
     const pts = this._buildCleanLinePoints(x0, y0, nx1, ny1, avgP, avgT);
     this._cleaned2D = { kind: 'line', x0, y0, curX: x1, curY: y1, avgP, avgT, pts };
+    this._liveCalligraphic = this._activeMode === 'ink';
     this._redrawCleanOverlay(pts, true, { x0, y0, x1: nx1, y1: ny1, snapped, deg });
     this._onHoldClean(this._activeMode === 'guide' ? 'Guía plana ✓ · Arrastra para ajustar' : 'Línea recta ✓ · Arrastra para ajustar');
   }
 
   _redrawCleanOverlay(pts, tapered = false, guides = null) {
     this.clearOverlay();
-    const total = Math.max(1, pts.length - 1);
-    for (let i = 1; i < pts.length; i++) {
-      let scale = 1.0;
-      if (tapered && this._activeMode === 'ink') {
-        const f = (i - 0.5) / total;
-        // Perfil caligráfico estilo Feather: más grueso al centro, fino en las puntas
-        scale = 0.2 + 0.95 * Math.pow(Math.sin(f * Math.PI), 0.55);
+
+    if (this._activeMode === 'guide') {
+      for (let i = 1; i < pts.length; i++) {
+        this._drawOverlaySegment(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y);
       }
-      this._drawOverlaySegment(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, pts[i].p, pts[i].t, scale);
+    } else {
+      // Actualizar directamente la malla 3D única en vivo (cero dibujo 2D del trazo)
+      this._project2DListToLive3D(pts);
     }
 
     // Mira de precisión en inicio y punta + ángulo en vivo (naranja cuando calza exacto a 0°/90°)
@@ -371,14 +500,12 @@ export class Stroke3DManager {
     if (ctx && guides) {
       const accent = guides.snapped ? '#f27d26' : '#38b2c4';
       ctx.save();
-      // Punto de anclaje inicial
       ctx.strokeStyle = accent;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.arc(guides.x0, guides.y0, 3.5, 0, Math.PI * 2);
       ctx.stroke();
 
-      // Mira fina en la punta del lápiz para apuntar al píxel exacto
       ctx.beginPath();
       ctx.arc(guides.x1, guides.y1, 5.5, 0, Math.PI * 2);
       ctx.moveTo(guides.x1 - 9, guides.y1);
@@ -391,7 +518,6 @@ export class Stroke3DManager {
       ctx.lineTo(guides.x1, guides.y1 + 9);
       ctx.stroke();
 
-      // Etiqueta discreta del ángulo junto a la punta
       const label = guides.snapped ? `${guides.deg}° ✓` : `${guides.deg}°`;
       ctx.font = '600 11px system-ui, sans-serif';
       const tw = ctx.measureText(label).width;
@@ -428,19 +554,17 @@ export class Stroke3DManager {
     this._isDrawing = false;
     this.clearOverlay();
 
-    const wasCleanLine = this._cleaned2D?.kind === 'line';
-    const srcPts = [];
-    if (this._cleaned2D?.pts?.length >= 2) {
-      for (const p of this._cleaned2D.pts) srcPts.push(p);
-    } else {
-      for (let i = 0; i < this._bufCount; i++) {
-        srcPts.push({ x: this._bufX[i], y: this._bufY[i], p: this._bufP[i], t: this._bufT[i] });
-      }
-    }
-    this._cleaned2D = null;
-    if (srcPts.length < 2) return null;
-
     if (this._activeMode === 'guide') {
+      const srcPts = [];
+      if (this._cleaned2D?.pts?.length >= 2) {
+        for (const p of this._cleaned2D.pts) srcPts.push(p);
+      } else {
+        for (let i = 0; i < this._bufCount; i++) {
+          srcPts.push({ x: this._bufX[i], y: this._bufY[i], p: this._bufP[i], t: this._bufT[i] });
+        }
+      }
+      this._cleaned2D = null;
+      if (srcPts.length < 2) return null;
       const anchor = this.getDrawingCenter(pivot);
       const guide = this.guideManager.createGuideFromScreenPoints(srcPts, viewW, viewH, camera, anchor);
       if (!guide) return null;
@@ -448,48 +572,52 @@ export class Stroke3DManager {
       return { kind: 'guide', guide };
     }
 
-    const pts3D = [];
-    const normals3D = [];
-    const pressures = [];
-    const tilts = [];
+    this._cleaned2D = null;
 
-    for (let i = 0; i < srcPts.length; i++) {
-      const hit = this.guideManager.projectScreenToGuide(
-        srcPts[i].x, srcPts[i].y, viewW, viewH, camera
-      );
-      if (hit) {
-        if (pts3D.length === 0 || hit.point.distanceToSquared(pts3D[pts3D.length - 1]) > 0.0003) {
-          pts3D.push(hit.point);
-          normals3D.push(hit.normal);
-          pressures.push(srcPts[i].p);
-          tilts.push(srcPts[i].t);
-        }
-      }
+    // REGLA NO NEGOCIABLE: NO reconstruir la geometría al levantar el lápiz.
+    // Reutilizamos EXACTAMENTE la misma malla 3D del previo y solo cambiamos el material.
+    if (!this._livePreviewMesh || this._livePts3D.length < 2) {
+      this._disposeLivePreview();
+      return null;
     }
-    if (pts3D.length < 2) return null;
 
-    const brush = this._activeMode; // 'ink' | 'flat' | 'tube'
+    const mesh = this._livePreviewMesh;
+    const mirrorMesh = this._liveMirrorMesh;
+    this._livePreviewMesh = null;
+    this._liveMirrorMesh = null;
+
+    const brush = this._liveBrushType;
     const isFlat = brush === 'flat';
-    const effWidth = isFlat ? Math.max(0.12, this.baseWidth * 3.8) : this.baseWidth;
-    const effOpacity = isFlat ? Math.min(0.88, this.opacity) : this.opacity;
-    const capOpts = {
-      calligraphicLine: !isFlat && wasCleanLine,
-    };
+    const wcSeed = Math.abs(this._livePts3D[0].x * 13.7 + this._livePts3D[0].y * 7.3 + this._livePts3D[0].z * 19.1) % 100;
 
-    const entry = this._createStrokeEntry({
-      points: pts3D,
-      normals: normals3D,
-      pressures,
-      tilts,
+    // Cambiar únicamente el material sólido de vista previa al material final (acuarela o sombreado)
+    const oldMat = mesh.material;
+    mesh.material = this._makeMaterial(this._liveColor, this._liveOpacity, this._liveMaterialMode, isFlat, wcSeed);
+    oldMat?.dispose();
+
+    if (mirrorMesh) {
+      const oldMMat = mirrorMesh.material;
+      mirrorMesh.material = this._makeMaterial(this._liveColor, this._liveOpacity, this._liveMaterialMode, isFlat, wcSeed + 17.3);
+      oldMMat?.dispose();
+    }
+
+    const entry = {
+      id: this._nextId++,
       groupId: this._activeGroupId,
-      color: this.color,
-      baseWidth: effWidth,
-      opacity: effOpacity,
+      mesh,
+      mirrorMesh,
+      points: this._livePts3D,
+      normals: this._liveNormals3D,
+      pressures: this._livePressures,
+      tilts: this._liveTilts,
+      color: this._liveColor,
+      baseWidth: this._liveBaseWidth,
+      opacity: this._liveOpacity,
       brushType: brush,
-      materialMode: this.materialMode,
-      mirrorX: this.mirrorX,
-      capOpts,
-    });
+      materialMode: this._liveMaterialMode,
+      mirrorX: this._liveMirrorX,
+      capOpts: { calligraphicLine: this._liveCalligraphic },
+    };
 
     this.strokes.push(entry);
     this.undoStack.push({ type: 'add', entry });
@@ -499,22 +627,21 @@ export class Stroke3DManager {
   }
 
   /**
-   * Inyecta shader procedural de Acuarela Studio Ghibli sobre MeshLambertMaterial / MeshBasicMaterial
-   * (compatible 100% con GLTFExporter, luces de escena, recolor y resaltado de grupo):
-   * - Puntas orgánicas redondeadas (cápsula en espacio de longitud real, cero pellizcos poligonales).
-   * - Bordes ondulados por ruido FBM multi-octava (sangrado de agua en papel prensado en frío).
-   * - Acumulación de pigmento más oscuro y saturado en el borde húmedo (backrun / wet-edge).
-   * - Manchas suaves de aguada en el interior + grano de papel algodón + ligero toque de pincel seco.
+   * Shader procedural de Acuarela estrictamente CONTENIDO dentro de la silueta de la cinta 3D:
+   * - Usa distancia exacta al borde de MI cinta (edgeDist = abs(vWcUv.y * 2.0 - 1.0)).
+   * - CERO cápsula, CERO expansión fuera de la silueta y CERO recorte de puntas.
+   * - Pigmento acumulado más oscuro justo dentro del borde.
+   * - Centro más luminoso y desigual con ruido de baja frecuencia en coordenadas de mundo
+   *   (no se estira ni repite en trazos largos vs cortos).
+   * - Grano de papel sutil 100% procedural (sin texturas externas).
    */
-  _applyWatercolorShader(mat, seed = 0, strokeAspect = 4.0) {
+  _applyWatercolorShader(mat, seed = 0) {
     mat.userData.wcUniforms = {
       uWcSeed: { value: seed },
-      uWcAspect: { value: Math.max(1.2, strokeAspect) },
     };
-    mat.customProgramCacheKey = () => 'feather_ghibli_watercolor_v2';
+    mat.customProgramCacheKey = () => 'feather_ghibli_watercolor_v3_inner';
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uWcSeed = mat.userData.wcUniforms.uWcSeed;
-      shader.uniforms.uWcAspect = mat.userData.wcUniforms.uWcAspect;
 
       shader.vertexShader = shader.vertexShader
         .replace(
@@ -535,7 +662,6 @@ export class Stroke3DManager {
           '#include <common>',
           `#include <common>
           uniform float uWcSeed;
-          uniform float uWcAspect;
           varying vec2 vWcUv;
           varying vec3 vWcWorldPos;
 
@@ -562,7 +688,7 @@ export class Stroke3DManager {
             mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
             for (int i = 0; i < 2; i++) {
               v += a * wcNoise(p);
-              p = rot * p * 2.07 + vec2(17.1, 31.7);
+              p = rot * p * 2.03 + vec2(17.1, 31.7);
               a *= 0.48;
             }
             return v;
@@ -571,55 +697,47 @@ export class Stroke3DManager {
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
-          // Coordenadas en proporción real del trazo (sin deformar en trazos largos o cortos)
-          vec2 pStroke = vec2(vWcUv.x * uWcAspect, vWcUv.y);
-          vec2 nCoord = pStroke * 1.65 + vec2(uWcSeed * 7.3, uWcSeed * 3.1);
+          // Distancia exacta al borde de la cinta: 0 en el centro -> 1 en el borde geométrico
+          float edgeDist = abs(vWcUv.y * 2.0 - 1.0);
 
-          // Ruido orgánico optimizado para Intel UHD 620 (aguada + borde ondulado + grano de papel)
-          float fbmSlow = wcFbm(nCoord * 0.75);
-          float fbmMed = wcFbm(nCoord * 2.1 + vec2(fbmSlow * 1.1));
-          float paperTooth = wcNoise(vWcWorldPos.xy * 18.0 + vWcWorldPos.zy * 14.0);
+          // Coordenadas en espacio del mundo 3D: misma escala en trazos largos y cortos (sin estiramiento)
+          vec2 wPos = vWcWorldPos.xy + vec2(vWcWorldPos.z * 0.71, vWcWorldPos.z * 0.53);
+          vec2 cloudCoord = wPos * 2.4 + vec2(uWcSeed * 3.7, uWcSeed * 1.9);
 
-          // Distancia firmada a cápsula redondeada (elimina por completo las puntas pellizcadas)
-          float capR = 0.44;
-          float segMin = min(capR, uWcAspect * 0.5);
-          float segMax = max(uWcAspect - capR, uWcAspect * 0.5);
-          vec2 closestPt = vec2(clamp(pStroke.x, segMin, segMax), 0.5);
-          float capsuleDist = length(pStroke - closestPt) / capR; // 0 centro -> 1 borde
+          // Ruido de baja frecuencia para aguada interior + grano de papel procedural sutil
+          float fbmLow = wcFbm(cloudCoord);
+          float paperTooth = wcNoise(wPos * 20.0);
 
-          // Perturbar el borde con FBM para simular sangrado orgánico en papel de algodón
-          float edgeWarp = (fbmSlow - 0.5) * 0.24 + (fbmMed - 0.5) * 0.14 + (paperTooth - 0.5) * 0.06;
-          float d = capsuleDist + edgeWarp;
+          // Acumulación de pigmento justo dentro del borde (pigment pooling interno, sin salirse)
+          float rimBand = smoothstep(0.56, 0.90, edgeDist) * (0.76 + 0.42 * fbmLow);
 
-          // Alfa orgánica suave con ligera textura de pincel seco en el borde
-          float alphaMask = 1.0 - smoothstep(0.76, 1.02, d);
-          if (alphaMask < 0.02) discard;
+          // Centro más claro y desigual (nubes suaves de agua, sin borrosidad)
+          float centerMask = 1.0 - smoothstep(0.10, 0.78, edgeDist);
+          float centerLift = centerMask * (0.35 + 0.65 * fbmLow);
 
-          // Borde húmedo con acumulación de pigmento (wet-edge backrun real de acuarela)
-          float wetRim = smoothstep(0.56, 0.84, d) * (1.0 - smoothstep(0.86, 1.02, d));
-
-          // Aguada interior: el centro es un poco más luminoso/transparente y con nubes de pigmento
-          float washCloud = mix(0.84, 1.08, fbmMed);
-          float paperMod = mix(0.93, 1.04, paperTooth);
-
-          // Concentración de pigmento en el borde (más oscuro y ligeramente más saturado)
           vec3 baseCol = diffuseColor.rgb;
-          vec3 richEdgeCol = pow(max(baseCol, vec3(0.001)), vec3(1.28)) * 0.78;
-          vec3 lightCenterCol = mix(baseCol, vec3(1.0, 0.99, 0.96), 0.14);
+          vec3 richEdgeCol = pow(max(baseCol, vec3(0.001)), vec3(1.26)) * 0.74;
+          vec3 lightCenterCol = mix(baseCol, vec3(1.0, 0.99, 0.96), 0.22);
 
-          vec3 wcColor = mix(lightCenterCol, baseCol, clamp(fbmSlow * 1.15, 0.0, 1.0));
-          wcColor = mix(wcColor, richEdgeCol, wetRim * 0.72);
-          wcColor *= washCloud * paperMod;
+          vec3 wcColor = mix(baseCol, lightCenterCol, centerLift * 0.85);
+          wcColor = mix(wcColor, richEdgeCol, clamp(rimBand * 0.78, 0.0, 0.88));
+          // Grano de papel algodón procedural muy sutil
+          wcColor *= mix(0.95, 1.04, paperTooth);
 
+          // Suavizado antialias interno al borde exacto de la silueta (cero expansión, cero acortamiento)
+          float aa = clamp(fwidth(edgeDist) * 1.15, 0.015, 0.12);
+          float edgeAA = 1.0 - smoothstep(1.0 - aa, 1.0, edgeDist);
+          if (edgeAA < 0.01) discard;
+
+          // Transparencia orgánica interior: centro ligeramente más aguado, borde con más pigmento
+          float pigmentAlpha = mix(0.76, 1.0, clamp(rimBand * 0.75 + (1.0 - fbmLow) * 0.35, 0.0, 1.0));
           diffuseColor.rgb = wcColor;
-          // El centro de la acuarela respira con ligera transparencia de agua, el borde concentra más pigmento
-          float pigmentAlpha = mix(0.76, 1.0, fbmSlow * 0.55 + wetRim * 0.55);
-          diffuseColor.a *= alphaMask * pigmentAlpha;`
+          diffuseColor.a *= edgeAA * pigmentAlpha;`
         );
     };
   }
 
-  _makeMaterial(color, opacity, materialMode, isFlat, wcSeed = 0, strokeAspect = 4.0) {
+  _makeMaterial(color, opacity, materialMode, isFlat, wcSeed = 0) {
     const common = {
       color: new THREE.Color(color),
       transparent: isFlat || opacity < 0.99,
@@ -633,35 +751,49 @@ export class Stroke3DManager {
         : new THREE.MeshBasicMaterial(common);
 
     if (isFlat) {
-      this._applyWatercolorShader(mat, wcSeed, strokeAspect);
+      this._applyWatercolorShader(mat, wcSeed);
     }
     return mat;
   }
 
-  _buildStrokeMesh(points, normals, pressures, tilts, color, baseWidth, opacity, brushType, materialMode, capOpts = {}) {
-    const curve = new THREE.CatmullRomCurve3(points);
-    const isFlat = brushType === 'flat';
+  /**
+   * REGLA DE ANCHO REAL (única fuente de verdad para vista previa Y trazo final):
+   * brushSize = ANCHO TOTAL en unidades del mundo. halfW = brushSize / 2. Nada más.
+   * Mantiene puntas afinadas en todos los pinceles de cinta (tinta y acuarela).
+   */
+  _computeHalfWidth(brushSize, press, t, calligraphicLine = false) {
+    const halfW = brushSize * 0.5;
+    // Presión centrada en 1.0 cuando press === 0.5 (mouse / apoyo neutro)
+    const pressFactor = 0.55 + press * 0.90;
 
-    // Calcular relación largo/ancho real para que el shader de acuarela no se estire nunca
-    const curveLen = Math.max(0.05, curve.getLength());
-    const approxFullWidth = Math.max(0.05, baseWidth * 2.1);
-    const strokeAspect = Math.max(1.2, curveLen / approxFullWidth);
-    const wcSeed = capOpts.wcSeed ?? (Math.random() * 100);
-    if (isFlat && capOpts.wcSeed === undefined) capOpts.wcSeed = wcSeed;
-
-    const mat = this._makeMaterial(color, opacity, materialMode, isFlat, wcSeed, strokeAspect);
-
-    // Pincel Tubo 3D redondo (volumen cilíndrico real que recibe luz desde cualquier ángulo)
-    if (brushType === 'tube') {
-      const tubularSegs = Math.min(84, Math.max(10, points.length * 3));
-      const radius = Math.max(0.014, baseWidth * 0.85);
-      const geo = new THREE.TubeGeometry(curve, tubularSegs, radius, 8, false);
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.renderOrder = 4;
-      return mesh;
+    if (calligraphicLine) {
+      const bell = Math.pow(Math.sin(t * Math.PI), 0.55);
+      return halfW * pressFactor * (0.12 + 0.88 * bell);
     }
 
-    // Pincel Cinta (Tinta o Acuarela Ghibli con UVs en proporción real)
+    // Extremos afinados exactos (punta fina en t=0 y t=1, sin cápsula ni recorte)
+    if (t <= 0.0 || t >= 1.0) return 0.0;
+    const endTaper =
+      Math.sin(Math.min(1, t * 7) * Math.PI * 0.5) *
+      Math.sin(Math.min(1, (1 - t) * 7) * Math.PI * 0.5);
+    return halfW * pressFactor * Math.max(0.06, endTaper);
+  }
+
+  /**
+   * Construye la geometría 3D del trazo (usada UNA SOLA VEZ para previo y conservada intacta al soltar).
+   */
+  _buildStrokeGeometry(points, normals, pressures, tilts, brushSize, brushType, capOpts = {}) {
+    if (!points || points.length < 2) return null;
+    const curve = new THREE.CatmullRomCurve3(points);
+
+    // Pincel Tubo 3D redondo (radio = brushSize / 2)
+    if (brushType === 'tube') {
+      const tubularSegs = Math.min(84, Math.max(10, points.length * 3));
+      const radius = Math.max(0.004, brushSize * 0.5);
+      return new THREE.TubeGeometry(curve, tubularSegs, radius, 8, false);
+    }
+
+    // Pincel Cinta plana 3D (idéntica para Tinta y Acuarela: misma silueta, mismo ancho, mismas puntas)
     const { calligraphicLine = false } = capOpts;
     const segs = calligraphicLine ? 48 : Math.min(96, Math.max(12, points.length * 3));
     const sampled = curve.getPoints(segs);
@@ -681,27 +813,13 @@ export class Stroke3DManager {
 
       const pIdx = Math.min(pressures.length - 1, Math.floor(t * (pressures.length - 1)));
       const press = pressures[pIdx] ?? 0.5;
-      const tilt = tilts?.[pIdx] ?? 0;
       nVec.copy(normals[pIdx] || new THREE.Vector3(0, 0, 1));
 
       side.crossVectors(tangent, nVec);
       if (side.lengthSq() < 0.0001) side.set(-tangent.z, 0, tangent.x);
       side.normalize();
 
-      let halfW;
-      if (isFlat) {
-        // Sin pellizco en extremos: el shader de cápsula FBM dibuja puntas redondeadas y orgánicas
-        halfW = baseWidth * (0.95 + tilt * 0.95 + press * 0.25);
-        if (i === 0) pWork.addScaledVector(tangent, -halfW * 0.45);
-        else if (i === segs) pWork.addScaledVector(tangent, halfW * 0.45);
-      } else if (calligraphicLine) {
-        // Perfil caligráfico pulido estilo Feather 3D: más grueso al centro, fino y elegante en los extremos
-        const bell = Math.pow(Math.sin(t * Math.PI), 0.55);
-        halfW = baseWidth * (0.35 + press * 0.95) * (0.12 + 1.08 * bell);
-      } else {
-        const endTaper = Math.sin(Math.min(1, t * 6) * Math.PI * 0.5) * Math.sin(Math.min(1, (1 - t) * 6) * Math.PI * 0.5);
-        halfW = baseWidth * (0.28 + press * 1.15) * Math.max(0.18, endTaper);
-      }
+      const halfW = this._computeHalfWidth(brushSize, press, t, calligraphicLine);
 
       const v = i * 2;
       positions[v * 3] = pWork.x - side.x * halfW;
@@ -730,7 +848,16 @@ export class Stroke3DManager {
     geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     geo.setIndex(indices);
     geo.computeVertexNormals();
+    return geo;
+  }
 
+  _buildStrokeMesh(points, normals, pressures, tilts, color, baseWidth, opacity, brushType, materialMode, capOpts = {}) {
+    const isFlat = brushType === 'flat';
+    const wcSeed = capOpts.wcSeed ?? (Math.random() * 100);
+    if (isFlat && capOpts.wcSeed === undefined) capOpts.wcSeed = wcSeed;
+
+    const geo = this._buildStrokeGeometry(points, normals, pressures, tilts, baseWidth, brushType, capOpts);
+    const mat = this._makeMaterial(color, opacity, materialMode, isFlat, wcSeed);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.renderOrder = isFlat ? 3 : 4;
     return mesh;

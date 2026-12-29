@@ -54,6 +54,7 @@ export class Stroke3DManager {
     this.baseWidth = 0.032;
     this.opacity = 1.0;
     this.brushType = 'ink'; // 'ink' | 'flat' | 'tube'
+    this.brushTip = 'pointed'; // 'pointed' | 'round' | 'flat' | 'chisel'
     this.materialMode = 'shaded'; // 'unlit' | 'shaded'
     this.stabilizer = 0.25; // 0..1 (Stable Strokes)
     this.watercolorIntensity = 10; // 0..100 (suave por defecto siempre)
@@ -86,6 +87,7 @@ export class Stroke3DManager {
     this._livePreviewMesh = null;
     this._liveMirrorMesh = null;
     this._liveBrushType = 'ink';
+    this._liveBrushTip = 'pointed';
     this._liveBaseWidth = 0.032;
     this._liveOpacity = 1.0;
     this._liveColor = '#2b241d';
@@ -382,7 +384,10 @@ export class Stroke3DManager {
   _syncLivePreviewMesh() {
     if (this._livePts3D.length < 2) return;
 
-    const capOpts = { calligraphicLine: this._liveCalligraphic };
+    const capOpts = {
+      calligraphicLine: this._liveCalligraphic,
+      brushTip: this._liveBrushTip,
+    };
     const isFlat = this._liveBrushType === 'flat';
     const nextGeo = this._buildStrokeGeometry(
       this._livePts3D,
@@ -497,6 +502,7 @@ export class Stroke3DManager {
     this._livePressures = [];
     this._liveTilts = [];
     this._liveBrushType = mode;
+    this._liveBrushTip = this.brushTip || 'pointed';
     // brushSize = ANCHO TOTAL en unidades del mundo. Sin multiplicadores ocultos.
     this._liveBaseWidth = this.baseWidth;
     this._liveOpacity = mode === 'flat' ? Math.min(0.88, this.opacity) : this.opacity;
@@ -836,6 +842,7 @@ export class Stroke3DManager {
       mirrorX: this._liveMirrorX,
       capOpts: {
         calligraphicLine: this._liveCalligraphic,
+        brushTip: this._liveBrushTip,
         wcSeed: this._liveWcSeed,
         wcIntensity: this._liveWcIntensity,
       },
@@ -1035,19 +1042,46 @@ export class Stroke3DManager {
   /**
    * REGLA DE ANCHO REAL (única fuente de verdad para vista previa Y trazo final):
    * brushSize = ANCHO TOTAL en unidades del mundo. halfW = brushSize / 2. Nada más.
-   * Mantiene puntas afinadas en todos los pinceles de cinta (tinta y acuarela).
+   * Soporta 4 formas de punta/brocha:
+   * - 'pointed': extremos afinados en punta fina.
+   * - 'round': brocha redonda con semicírculos geométricos suaves en ambos extremos.
+   * - 'flat': brocha plana cuadrada (ancho completo de principio a fin, sin puntas).
+   * - 'chisel': brocha biselada / marcador expresivo.
    */
-  _computeHalfWidth(brushSize, press, t, calligraphicLine = false) {
+  _computeHalfWidth(brushSize, press, t, { calligraphicLine = false, brushTip = 'pointed', totalLen = 1.0 } = {}) {
     const halfW = brushSize * 0.5;
     // Presión centrada en 1.0 cuando press === 0.5 (mouse / apoyo neutro)
     const pressFactor = 0.55 + press * 0.90;
 
+    if (brushTip === 'flat') {
+      // Brocha plana cuadrada: ancho lleno de principio a fin, sin afinado en puntas
+      return halfW * pressFactor;
+    }
+
+    if (brushTip === 'round') {
+      // Brocha redonda: semicírculo geométrico real en ambos extremos (cero cápsula shader)
+      const capFrac = Math.min(0.24, (halfW * pressFactor) / Math.max(0.01, totalLen));
+      const distT = Math.min(t, 1.0 - t);
+      if (distT < capFrac && capFrac > 1e-4) {
+        const u = 1.0 - distT / capFrac;
+        return halfW * pressFactor * Math.sqrt(Math.max(0.0, 1.0 - u * u));
+      }
+      return halfW * pressFactor;
+    }
+
+    if (brushTip === 'chisel') {
+      // Brocha biselada / marcador: cuerpo lleno con remate biselado suave
+      const distT = Math.min(t, 1.0 - t);
+      const bevel = distT < 0.08 ? 0.36 + 0.64 * (distT / 0.08) : 1.0;
+      return halfW * pressFactor * bevel;
+    }
+
+    // 'pointed': extremos afinados en punta fina
     if (calligraphicLine) {
       const bell = Math.pow(Math.sin(t * Math.PI), 0.55);
       return halfW * pressFactor * (0.12 + 0.88 * bell);
     }
 
-    // Extremos afinados exactos (punta fina en t=0 y t=1, sin cápsula ni recorte)
     if (t <= 0.0 || t >= 1.0) return 0.0;
     const endTaper =
       Math.sin(Math.min(1, t * 7) * Math.PI * 0.5) *
@@ -1117,12 +1151,15 @@ export class Stroke3DManager {
     }
 
     // 3. Remuestreo uniforme por longitud de arco (espaciado proporcional al ancho del pincel)
-    const { calligraphicLine = false } = capOpts;
+    const { calligraphicLine = false, brushTip = 'pointed' } = capOpts;
     const totalLen = Math.max(0.005, curve.getLength());
-    const targetStep = Math.max(0.010, brushSize * 0.20);
+    const targetStep = brushTip === 'round'
+      ? Math.max(0.008, brushSize * 0.12)
+      : Math.max(0.010, brushSize * 0.20);
+    const maxSegs = brushTip === 'round' ? 160 : 140;
     const segs = calligraphicLine
       ? 48
-      : Math.min(140, Math.max(14, Math.round(totalLen / targetStep)));
+      : Math.min(maxSegs, Math.max(brushTip === 'round' ? 28 : 14, Math.round(totalLen / targetStep)));
 
     const sampled = curve.getSpacedPoints(segs);
     const count = sampled.length;
@@ -1182,7 +1219,7 @@ export class Stroke3DManager {
       const t = i / (count - 1);
       const pIdx = Math.min(decPress.length - 1, Math.floor(t * (decPress.length - 1)));
       const press = decPress[pIdx] ?? 0.5;
-      const baseHalfW = this._computeHalfWidth(brushSize, press, t, calligraphicLine);
+      const baseHalfW = this._computeHalfWidth(brushSize, press, t, { calligraphicLine, brushTip, totalLen });
 
       let leftW = baseHalfW;
       let rightW = baseHalfW;

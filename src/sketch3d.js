@@ -713,6 +713,43 @@ document.querySelectorAll('#brush-type-row [data-brush]').forEach((btn) => {
   });
 });
 
+// Selector de forma de brocha/punta (Punta | Redonda | Plana | Bisel)
+const BRUSH_TIP_KEY = 'feather_brush_tip_v1';
+const BRUSH_TIP_LABELS = {
+  pointed: 'Punta fina ✒',
+  round: 'Brocha redonda ●',
+  flat: 'Brocha plana ▬',
+  chisel: 'Brocha biselada ▰',
+};
+
+function setBrushTip(tip, { save = true, silent = false } = {}) {
+  const valid = BRUSH_TIP_LABELS[tip] ? tip : 'pointed';
+  strokeManager.brushTip = valid;
+  document.querySelectorAll('#brush-tip-row [data-tip]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tip === valid);
+  });
+  if (save) {
+    try { localStorage.setItem(BRUSH_TIP_KEY, valid); } catch { /* ignore */ }
+  }
+  if (!silent) showToast(BRUSH_TIP_LABELS[valid]);
+}
+
+(() => {
+  let savedTip = 'pointed';
+  try {
+    const raw = localStorage.getItem(BRUSH_TIP_KEY);
+    if (raw && BRUSH_TIP_LABELS[raw]) savedTip = raw;
+  } catch { /* ignore */ }
+  setBrushTip(savedTip, { save: false, silent: true });
+})();
+
+document.querySelectorAll('#brush-tip-row [data-tip]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    setBrushTip(btn.dataset.tip);
+    if (guideManager.hasGuide) setActiveTool('draw');
+  });
+});
+
 document.querySelectorAll('#mat-mode-row [data-mat]').forEach((btn) => {
   btn.addEventListener('click', () => {
     setMaterialMode(btn.dataset.mat);

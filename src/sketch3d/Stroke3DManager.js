@@ -1639,7 +1639,7 @@ export class Stroke3DManager {
     return hit ? hit.color : null;
   }
 
-  transformGroup(groupId, { dx = 0, dy = 0, dz = 0, rotX = 0, rotY = 0, rotZ = 0, scaleFactor = 1 } = {}) {
+  transformGroup(groupId, { dx = 0, dy = 0, dz = 0, rotX = 0, rotY = 0, rotZ = 0, scaleFactor = 1, scaleX = 1, scaleY = 1, scaleZ = 1 } = {}) {
     if (this.isGroupLocked(groupId)) return;
     const members = this.strokes.filter((s) => s.groupId === groupId);
     if (members.length === 0) return;
@@ -1654,6 +1654,11 @@ export class Stroke3DManager {
     const axisX = new THREE.Vector3(1, 0, 0);
     const axisY = new THREE.Vector3(0, 1, 0);
     const axisZ = new THREE.Vector3(0, 0, 1);
+
+    const sx = scaleFactor * scaleX;
+    const sy = scaleFactor * scaleY;
+    const sz = scaleFactor * scaleZ;
+    const hasScale = sx !== 1 || sy !== 1 || sz !== 1;
 
     for (const m of members) {
       for (const obj of [m.mesh, m.mirrorMesh]) {
@@ -1676,11 +1681,17 @@ export class Stroke3DManager {
           obj.position.add(center);
           obj.rotation.z += rotZ;
         }
-        if (scaleFactor !== 1) {
-          obj.position.sub(center);
-          obj.position.multiplyScalar(scaleFactor);
-          obj.position.add(center);
-          obj.scale.multiplyScalar(scaleFactor);
+        if (hasScale) {
+          const nextX = THREE.MathUtils.clamp((obj.scale.x || 1) * sx, 0.08, 12.0);
+          const nextY = THREE.MathUtils.clamp((obj.scale.y || 1) * sy, 0.08, 12.0);
+          const nextZ = THREE.MathUtils.clamp((obj.scale.z || 1) * sz, 0.08, 12.0);
+          const rx = nextX / (obj.scale.x || 1);
+          const ry = nextY / (obj.scale.y || 1);
+          const rz = nextZ / (obj.scale.z || 1);
+          obj.position.x = center.x + (obj.position.x - center.x) * rx;
+          obj.position.y = center.y + (obj.position.y - center.y) * ry;
+          obj.position.z = center.z + (obj.position.z - center.z) * rz;
+          obj.scale.set(nextX, nextY, nextZ);
         }
         obj.position.x += dx;
         obj.position.y += dy;

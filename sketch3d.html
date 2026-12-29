@@ -307,9 +307,16 @@
       <button type="button" class="mini-btn" id="btn-rj-rot90" title="Girar 90° de lado">↻ 90°</button>
       <button type="button" class="mini-btn" id="btn-rj-tilt90" title="Acostar o parar 90° (techo / pared)">▭ Acostar</button>
     </div>
-    <div id="rj-sub-scale" class="rj-sub-row hidden">
-      <button type="button" class="mini-btn" id="btn-rj-sm" title="Achicar un poco">− Achicar</button>
-      <button type="button" class="mini-btn" id="btn-rj-lg" title="Agrandar un poco">+ Agrandar</button>
+    <div id="rj-sub-scale" class="rj-sub-col hidden">
+      <div id="rj-scale-axis-row" class="rj-scale-axis-row" role="group" aria-label="Dirección de tamaño">
+        <button type="button" class="rj-axis-btn active" data-rj-scale-axis="uniform" title="Cambiar tamaño parejo en todas direcciones">⤢ Parejo</button>
+        <button type="button" class="rj-axis-btn" data-rj-scale-axis="horizontal" title="Estirar o encoger solo en horizontal (ancho)">↔ Ancho</button>
+        <button type="button" class="rj-axis-btn" data-rj-scale-axis="vertical" title="Estirar o encoger solo en vertical (alto)">↕ Alto</button>
+      </div>
+      <div class="rj-sub-row">
+        <button type="button" class="mini-btn" id="btn-rj-sm" title="Achicar un poco">− Achicar</button>
+        <button type="button" class="mini-btn" id="btn-rj-lg" title="Agrandar un poco">+ Agrandar</button>
+      </div>
     </div>
   </aside>
 

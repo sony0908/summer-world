@@ -765,8 +765,40 @@ body.dark-canvas {
   grid-template-columns: repeat(2, 1fr);
   gap: 5px;
 }
-.rj-sub-row.hidden {
+.rj-sub-col {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.rj-sub-row.hidden,
+.rj-sub-col.hidden {
   display: none;
+}
+.rj-scale-axis-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+}
+.rj-axis-btn {
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #b4b6bc;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 5px 2px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.rj-axis-btn:hover {
+  color: #fff;
+}
+.rj-axis-btn.active {
+  background: rgba(82, 196, 154, 0.34);
+  color: #ffffff;
 }
 
 /* Grupo central superior: selector de vistas (Frontal/Lateral/Arriba) + botón × Guía 3D */

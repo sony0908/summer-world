@@ -1063,16 +1063,21 @@ document.getElementById('btn-rj-mat-unlit')?.addEventListener('click', () => {
 });
 // Control de 3 modos del Joystick: 'move' (2D en pantalla), 'rotate' (girar/inclinar), 'scale' (tamaño)
 let rjMode = 'move';
+let rjScaleAxis = 'uniform'; // 'uniform' (Parejo) | 'horizontal' (Ancho) | 'vertical' (Alto)
 const rjPadHintEl = document.getElementById('rj-pad-hint');
 const rjSubMoveEl = document.getElementById('rj-sub-move');
 const rjSubRotateEl = document.getElementById('rj-sub-rotate');
 const rjSubScaleEl = document.getElementById('rj-sub-scale');
 
-const RJ_HINTS = {
-  move: 'Mover en 2D',
-  rotate: 'Arrastra para girar',
-  scale: '↑ Agrandar · ↓ Achicar',
-};
+function getRjHint() {
+  if (rjMode === 'rotate') return 'Arrastra para girar';
+  if (rjMode === 'scale') {
+    if (rjScaleAxis === 'horizontal') return '← Encoger · Estirar →';
+    if (rjScaleAxis === 'vertical') return '↑ Estirar alto · ↓ Encoger';
+    return '↑ Agrandar · ↓ Achicar';
+  }
+  return 'Mover en 2D';
+}
 
 function setRjMode(mode) {
   rjMode = mode === 'rotate' || mode === 'scale' ? mode : 'move';
@@ -1080,18 +1085,30 @@ function setRjMode(mode) {
     b.classList.toggle('active', b.dataset.rjMode === rjMode);
   });
   if (rjPadEl) rjPadEl.dataset.mode = rjMode;
-  if (rjPadHintEl) rjPadHintEl.textContent = RJ_HINTS[rjMode];
+  if (rjPadHintEl) rjPadHintEl.textContent = getRjHint();
   rjSubMoveEl?.classList.toggle('hidden', rjMode !== 'move');
   rjSubRotateEl?.classList.toggle('hidden', rjMode !== 'rotate');
   rjSubScaleEl?.classList.toggle('hidden', rjMode !== 'scale');
 }
 
+function setRjScaleAxis(axis) {
+  rjScaleAxis = axis === 'horizontal' || axis === 'vertical' ? axis : 'uniform';
+  document.querySelectorAll('#rj-scale-axis-row [data-rj-scale-axis]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.rjScaleAxis === rjScaleAxis);
+  });
+  if (rjPadHintEl) rjPadHintEl.textContent = getRjHint();
+}
+
 document.querySelectorAll('#rj-mode-tabs [data-rj-mode]').forEach((btn) => {
   btn.addEventListener('click', () => setRjMode(btn.dataset.rjMode));
+});
+document.querySelectorAll('#rj-scale-axis-row [data-rj-scale-axis]').forEach((btn) => {
+  btn.addEventListener('click', () => setRjScaleAxis(btn.dataset.rjScaleAxis));
 });
 
 // Alejar / Acercar siempre según hacia donde mira la cámara (sin adivinar Z)
 const _rjCamDir = new THREE.Vector3();
+const _rjCamRightAxis = new THREE.Vector3();
 function moveAlongCameraDepth(step) {
   camera.getWorldDirection(_rjCamDir);
   applyJoystickTransform({
@@ -1101,12 +1118,31 @@ function moveAlongCameraDepth(step) {
   });
 }
 
+// Aplica escala según dirección elegida: Parejo, solo Horizontal (Ancho según vista) o solo Vertical (Alto)
+function applyScaleByAxis(factor) {
+  if (rjScaleAxis === 'vertical') {
+    applyJoystickTransform({ scaleY: factor });
+    return;
+  }
+  if (rjScaleAxis === 'horizontal') {
+    // Elegir el eje horizontal dominante según hacia dónde mira la cámara (X de frente, Z de lado)
+    _rjCamRightAxis.setFromMatrixColumn(camera.matrixWorld, 0);
+    if (Math.abs(_rjCamRightAxis.x) >= Math.abs(_rjCamRightAxis.z)) {
+      applyJoystickTransform({ scaleX: factor });
+    } else {
+      applyJoystickTransform({ scaleZ: factor });
+    }
+    return;
+  }
+  applyJoystickTransform({ scaleFactor: factor });
+}
+
 document.getElementById('btn-rj-far')?.addEventListener('click', () => moveAlongCameraDepth(0.35));
 document.getElementById('btn-rj-near')?.addEventListener('click', () => moveAlongCameraDepth(-0.35));
 document.getElementById('btn-rj-rot90')?.addEventListener('click', () => applyJoystickTransform({ rotY: Math.PI / 2 }));
 document.getElementById('btn-rj-tilt90')?.addEventListener('click', () => applyJoystickTransform({ rotX: Math.PI / 2 }));
-document.getElementById('btn-rj-sm')?.addEventListener('click', () => applyJoystickTransform({ scaleFactor: 0.90 }));
-document.getElementById('btn-rj-lg')?.addEventListener('click', () => applyJoystickTransform({ scaleFactor: 1.11 }));
+document.getElementById('btn-rj-sm')?.addEventListener('click', () => applyScaleByAxis(0.90));
+document.getElementById('btn-rj-lg')?.addEventListener('click', () => applyScaleByAxis(1.11));
 
 let rjDragging = false;
 let rjLastX = 0;
@@ -1140,10 +1176,14 @@ rjPadEl?.addEventListener('pointermove', (e) => {
     // Girar como bolita: izquierda/derecha gira de lado, arriba/abajo inclina
     applyJoystickTransform({ rotY: dx * 0.018, rotX: dy * 0.018 });
   } else if (rjMode === 'scale') {
-    // Arriba/derecha agranda, abajo/izquierda achica
-    const delta = (-dy + dx * 0.5) * 0.008;
-    const factor = THREE.MathUtils.clamp(1 + delta, 0.85, 1.15);
-    applyJoystickTransform({ scaleFactor: factor });
+    // Escalar según dirección activa: Parejo, solo Horizontal (←→) o solo Vertical (↑↓)
+    const rawDelta = rjScaleAxis === 'horizontal'
+      ? dx * 0.009
+      : rjScaleAxis === 'vertical'
+        ? -dy * 0.009
+        : (-dy + dx * 0.5) * 0.008;
+    const factor = THREE.MathUtils.clamp(1 + rawDelta, 0.85, 1.15);
+    applyScaleByAxis(factor);
   }
 
   if (rjKnobEl) {

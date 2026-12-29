@@ -344,7 +344,7 @@ export class Guide3DManager {
    * Mueve, rota (X/Y/Z) o escala CUALQUIER Guía 3D (extruida libre, Loft o Primitiva)
    * pivotando siempre alrededor de su propio centro geométrico en el mundo.
    */
-  transformGuide(guide, { dx = 0, dy = 0, dz = 0, rotX = 0, rotY = 0, rotZ = 0, scaleFactor = 1 } = {}) {
+  transformGuide(guide, { dx = 0, dy = 0, dz = 0, rotX = 0, rotY = 0, rotZ = 0, scaleFactor = 1, scaleX = 1, scaleY = 1, scaleZ = 1 } = {}) {
     const g = guide || this.previewGuide || this.activeGuide;
     if (!g?.root) return false;
 
@@ -354,7 +354,11 @@ export class Guide3DManager {
       g.root.position.z += dz;
     }
 
-    const needsPivot = Boolean(rotX || rotY || rotZ || (scaleFactor && scaleFactor !== 1));
+    const sx = scaleFactor * scaleX;
+    const sy = scaleFactor * scaleY;
+    const sz = scaleFactor * scaleZ;
+    const hasScale = sx !== 1 || sy !== 1 || sz !== 1;
+    const needsPivot = Boolean(rotX || rotY || rotZ || hasScale);
     if (needsPivot) {
       g.root.updateMatrixWorld(true);
       const center = new THREE.Box3().setFromObject(g.surfaceMesh || g.root).getCenter(new THREE.Vector3());
@@ -368,12 +372,17 @@ export class Guide3DManager {
         g.root.quaternion.premultiply(q);
       }
 
-      if (scaleFactor && scaleFactor !== 1) {
-        const prevScale = g.root.scale.x || 1;
-        const nextScale = THREE.MathUtils.clamp(prevScale * scaleFactor, 0.15, 6.0);
-        const ratio = nextScale / prevScale;
-        g.root.position.sub(center).multiplyScalar(ratio).add(center);
-        g.root.scale.set(nextScale, nextScale, nextScale);
+      if (hasScale) {
+        const nextX = THREE.MathUtils.clamp((g.root.scale.x || 1) * sx, 0.15, 6.0);
+        const nextY = THREE.MathUtils.clamp((g.root.scale.y || 1) * sy, 0.15, 6.0);
+        const nextZ = THREE.MathUtils.clamp((g.root.scale.z || 1) * sz, 0.15, 6.0);
+        const rx = nextX / (g.root.scale.x || 1);
+        const ry = nextY / (g.root.scale.y || 1);
+        const rz = nextZ / (g.root.scale.z || 1);
+        g.root.position.x = center.x + (g.root.position.x - center.x) * rx;
+        g.root.position.y = center.y + (g.root.position.y - center.y) * ry;
+        g.root.position.z = center.z + (g.root.position.z - center.z) * rz;
+        g.root.scale.set(nextX, nextY, nextZ);
       }
     }
 

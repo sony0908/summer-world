@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Acuarela 3D · Boceto por planos</title>
+  <link rel="stylesheet" href="/src/acuarela3d/acuarela3d.css" />
+</head>
+<body>
+  <div id="acuarela-stage">
+    <canvas id="acuarela-canvas"></canvas>
+    <canvas id="acuarela-overlay"></canvas>
+  </div>
+
+  <!-- Barra izquierda del artista -->
+  <aside id="ac-left-bar" aria-label="Herramientas de dibujo">
+    <button type="button" class="ac-icon-btn active" data-tool="ink" title="Tinta y Acuarela (lápiz)">✒️</button>
+    <button type="button" class="ac-icon-btn" data-tool="eraser" title="Borrar trazo en hoja activa">🧹</button>
+    <button type="button" class="ac-icon-btn" data-tool="orbit" title="Orbitar vista 360°">🔄</button>
+    <button type="button" id="ac-autofill-btn" class="ac-icon-btn active" title="Relleno automático de acuarela al cerrar una forma">💧</button>
+
+    <div class="ac-divider"></div>
+
+    <div id="ac-palette" class="ac-palette" aria-label="Colores de acuarela"></div>
+    <input id="ac-custom-color" type="color" title="Elegir color libre de acuarela" />
+
+    <div class="ac-divider"></div>
+
+    <div id="ac-ink-colors" class="ac-ink-row" aria-label="Color de tinta"></div>
+
+    <div class="ac-mini-slider">
+      <label for="ac-size">Tinta</label>
+      <input id="ac-size" type="range" min="12" max="90" value="32" />
+    </div>
+    <div class="ac-mini-slider">
+      <label for="ac-opacity">Agua</label>
+      <input id="ac-opacity" type="range" min="25" max="95" value="78" />
+    </div>
+
+    <div class="ac-divider"></div>
+
+    <button type="button" id="ac-undo" class="ac-icon-btn" title="Deshacer (2 dedos / Ctrl+Z)">↺</button>
+    <button type="button" id="ac-redo" class="ac-icon-btn" title="Rehacer (3 dedos / Ctrl+Y)">↻</button>
+  </aside>
+
+  <!-- Utilidades superiores derechas -->
+  <header id="ac-top-right">
+    <button type="button" id="ac-layers-toggle" class="ac-pill-btn" title="Orden de capas y hojas">📑 Hojas</button>
+    <button type="button" id="ac-lite-btn" class="ac-pill-btn" title="Modo liviano 60 FPS para Surface Pro 6">⚡</button>
+    <button type="button" id="ac-theme-btn" class="ac-pill-btn" title="Cambiar papel claro / oscuro">🌙</button>
+    <a href="/studio.html" class="ac-pill-btn" title="Volver al estudio">🎬</a>
+  </header>
+
+  <!-- Panel derecho colapsable de Hojas (orden de capas atrás -> adelante) -->
+  <aside id="ac-layers-panel" aria-label="Orden de hojas">
+    <div class="ac-panel-head">
+      <span>📑 Hojas (Capas)</span>
+      <button type="button" id="ac-new-plane-btn" class="ac-pill-btn active">+ Hoja</button>
+    </div>
+    <p class="ac-panel-hint">Arriba se pinta encima · Abajo queda detrás</p>
+    <div id="ac-layers-list"></div>
+  </aside>
+
+  <!-- Cápsula inferior de control de plano activo -->
+  <footer id="ac-bottom-bar" aria-label="Plano de dibujo activo">
+    <div class="ac-seg">
+      <button type="button" class="ac-pill-btn active" data-orient="front" title="Hoja frontal (tecla 1)">Frontal</button>
+      <button type="button" class="ac-pill-btn" data-orient="side" title="Hoja lateral (tecla 2)">Lateral</button>
+      <button type="button" class="ac-pill-btn" data-orient="top" title="Hoja superior (tecla 3)">Superior</button>
+      <button type="button" class="ac-pill-btn" data-orient="custom" title="Nueva hoja mirando hacia ti">+ Desde vista</button>
+    </div>
+
+    <div class="ac-sep-v"></div>
+
+    <div class="ac-seg">
+      <label class="ac-range-inline" title="Mover hoja adelante o atrás">
+        Prof.
+        <input id="ac-offset" type="range" min="-4" max="4" step="0.1" value="0" />
+        <span id="ac-offset-val">0.0</span>
+      </label>
+      <label class="ac-range-inline" title="Inclinar hoja (ideal para techos)">
+        Incl.
+        <input id="ac-tilt" type="range" min="-65" max="65" step="5" value="0" />
+        <span id="ac-tilt-val">0°</span>
+      </label>
+    </div>
+
+    <div class="ac-sep-v"></div>
+
+    <div class="ac-seg">
+      <button type="button" id="ac-frame" class="ac-pill-btn" title="Mirar hoja de frente (tecla F o doble toque)">🎯 Frente</button>
+      <button type="button" id="ac-dup" class="ac-pill-btn" title="Duplicar hoja desplazada para dar volumen">⧉ Duplicar</button>
+      <button type="button" id="ac-mirror" class="ac-pill-btn" title="Espejar hoja al lado opuesto">⇄ Espejar</button>
+      <button type="button" id="ac-guide-toggle" class="ac-pill-btn active" title="Mostrar u ocultar cuadrícula de la hoja activa">⊞ Guía</button>
+    </div>
+  </footer>
+
+  <div id="ac-toast" role="status" aria-live="polite"></div>
+  <div id="ac-build-tag"></div>
+
+  <script type="module" src="/src/acuarela3d/AcuarelaApp.js"></script>
+</body>
+</html>

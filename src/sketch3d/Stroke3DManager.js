@@ -15,10 +15,13 @@ const MAX_ACTIVE_POINTS = 2048;
 const HOLD_CLEAN_MS = 400;
 const HOLD_MOVE_PX = 8;
 
-function snapAngleRad(rad, tolDeg = 7) {
+function snapCardinalRad(rad, tolDeg = 2.2) {
   const deg = THREE.MathUtils.radToDeg(rad);
-  const snapped = Math.round(deg / 45) * 45;
-  return Math.abs(deg - snapped) <= tolDeg ? THREE.MathUtils.degToRad(snapped) : rad;
+  const nearest90 = Math.round(deg / 90) * 90;
+  if (Math.abs(deg - nearest90) <= tolDeg) {
+    return { rad: THREE.MathUtils.degToRad(nearest90), snapped: true, deg: ((nearest90 % 360) + 360) % 360 };
+  }
+  return { rad, snapped: false, deg: ((Math.round(deg) % 360) + 360) % 360 };
 }
 
 export class Stroke3DManager {
@@ -154,17 +157,26 @@ export class Stroke3DManager {
     if (!this._isDrawing || this._bufCount >= MAX_ACTIVE_POINTS) return;
     const idx = this._bufCount;
 
-    // Si ya se activó Hold-to-clean, mantener la forma perfecta siguiendo la punta del lápiz (QuickShape)
+    // Si ya se activó Hold-to-clean, mantener la forma perfecta siguiendo la punta del lápiz con precisión 1:1
     if (this._cleaned2D) {
+      // Evitar micro-saltos del digitalizador Surface Pen justo al levantar la punta (presión casi 0)
+      if (pt.pointerType === 'pen' && pt.pressure < 0.045) return;
+
       if (this._cleaned2D.kind === 'line') {
         const { x0, y0, avgP, avgT } = this._cleaned2D;
-        const rawRad = Math.atan2(pt.y - y0, pt.x - x0);
-        const snappedRad = snapAngleRad(rawRad, 5);
-        const len = Math.max(8, Math.hypot(pt.x - x0, pt.y - y0));
+        // Suavizado ultra fino (solo elimina temblor de 1px sin lag)
+        this._cleaned2D.curX += (pt.x - this._cleaned2D.curX) * 0.65;
+        this._cleaned2D.curY += (pt.y - this._cleaned2D.curY) * 0.65;
+        const tx = this._cleaned2D.curX;
+        const ty = this._cleaned2D.curY;
+
+        const rawRad = Math.atan2(ty - y0, tx - x0);
+        const { rad: snappedRad, snapped, deg } = snapCardinalRad(rawRad, 2.2);
+        const len = Math.max(6, Math.hypot(tx - x0, ty - y0));
         const nx1 = x0 + Math.cos(snappedRad) * len;
         const ny1 = y0 + Math.sin(snappedRad) * len;
         this._cleaned2D.pts = this._buildCleanLinePoints(x0, y0, nx1, ny1, avgP, avgT);
-        this._redrawCleanOverlay(this._cleaned2D.pts, true);
+        this._redrawCleanOverlay(this._cleaned2D.pts, true, { x0, y0, x1: nx1, y1: ny1, snapped, deg });
       } else if (this._cleaned2D.kind === 'circle') {
         const { cx, cy, ratioY, avgP, avgT } = this._cleaned2D;
         const r = Math.max(10, Math.hypot(pt.x - cx, pt.y - cy));
@@ -330,18 +342,18 @@ export class Stroke3DManager {
     }
 
     const rawRad = Math.atan2(y1 - y0, x1 - x0);
-    const snappedRad = snapAngleRad(rawRad, 7);
-    const len = Math.max(8, endDist);
+    const { rad: snappedRad, snapped, deg } = snapCardinalRad(rawRad, 2.5);
+    const len = Math.max(6, endDist);
     const nx1 = x0 + Math.cos(snappedRad) * len;
     const ny1 = y0 + Math.sin(snappedRad) * len;
 
     const pts = this._buildCleanLinePoints(x0, y0, nx1, ny1, avgP, avgT);
-    this._cleaned2D = { kind: 'line', x0, y0, avgP, avgT, pts };
-    this._redrawCleanOverlay(pts, true);
+    this._cleaned2D = { kind: 'line', x0, y0, curX: x1, curY: y1, avgP, avgT, pts };
+    this._redrawCleanOverlay(pts, true, { x0, y0, x1: nx1, y1: ny1, snapped, deg });
     this._onHoldClean(this._activeMode === 'guide' ? 'Guía plana ✓ · Arrastra para ajustar' : 'Línea recta ✓ · Arrastra para ajustar');
   }
 
-  _redrawCleanOverlay(pts, tapered = false) {
+  _redrawCleanOverlay(pts, tapered = false, guides = null) {
     this.clearOverlay();
     const total = Math.max(1, pts.length - 1);
     for (let i = 1; i < pts.length; i++) {
@@ -352,6 +364,46 @@ export class Stroke3DManager {
         scale = 0.2 + 0.95 * Math.pow(Math.sin(f * Math.PI), 0.55);
       }
       this._drawOverlaySegment(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, pts[i].p, pts[i].t, scale);
+    }
+
+    // Mira de precisión en inicio y punta + ángulo en vivo (naranja cuando calza exacto a 0°/90°)
+    const ctx = this.overlayCtx;
+    if (ctx && guides) {
+      const accent = guides.snapped ? '#f27d26' : '#38b2c4';
+      ctx.save();
+      // Punto de anclaje inicial
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(guides.x0, guides.y0, 3.5, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Mira fina en la punta del lápiz para apuntar al píxel exacto
+      ctx.beginPath();
+      ctx.arc(guides.x1, guides.y1, 5.5, 0, Math.PI * 2);
+      ctx.moveTo(guides.x1 - 9, guides.y1);
+      ctx.lineTo(guides.x1 - 4, guides.y1);
+      ctx.moveTo(guides.x1 + 4, guides.y1);
+      ctx.lineTo(guides.x1 + 9, guides.y1);
+      ctx.moveTo(guides.x1, guides.y1 - 9);
+      ctx.lineTo(guides.x1, guides.y1 - 4);
+      ctx.moveTo(guides.x1, guides.y1 + 4);
+      ctx.lineTo(guides.x1, guides.y1 + 9);
+      ctx.stroke();
+
+      // Etiqueta discreta del ángulo junto a la punta
+      const label = guides.snapped ? `${guides.deg}° ✓` : `${guides.deg}°`;
+      ctx.font = '600 11px system-ui, sans-serif';
+      const tw = ctx.measureText(label).width;
+      const lx = guides.x1 + 12;
+      const ly = guides.y1 - 12;
+      ctx.fillStyle = 'rgba(26, 28, 32, 0.85)';
+      ctx.beginPath();
+      ctx.roundRect(lx - 4, ly - 11, tw + 8, 16, 5);
+      ctx.fill();
+      ctx.fillStyle = guides.snapped ? '#ffb26b' : '#e6eef2';
+      ctx.fillText(label, lx, ly + 1);
+      ctx.restore();
     }
   }
 

@@ -305,7 +305,14 @@ export class Guide3DManager {
     }
 
     const root = new THREE.Group();
-    root.position.copy(center3D);
+    if (isPreview && this.previewGuide?.kind === 'primitive' && this.previewGuide.root) {
+      // Conservar posición, rotación y escala actual al cambiar de forma o tamaño
+      root.position.copy(this.previewGuide.root.position);
+      root.quaternion.copy(this.previewGuide.root.quaternion);
+      root.scale.copy(this.previewGuide.root.scale);
+    } else {
+      root.position.copy(center3D);
+    }
 
     const surfaceMesh = new THREE.Mesh(geo, isPreview ? this._previewMat : this._surfaceMat);
     surfaceMesh.renderOrder = 1;
@@ -331,6 +338,42 @@ export class Guide3DManager {
       this._setActiveGuideObject(guide);
     }
     return guide;
+  }
+
+  /**
+   * Mueve, rota (X/Y/Z) o escala una Guía 3D (vista previa o activa) desde el Joystick 3D.
+   */
+  transformGuide(guide, { dx = 0, dy = 0, dz = 0, rotX = 0, rotY = 0, rotZ = 0, scaleFactor = 1 } = {}) {
+    const g = guide || this.previewGuide || this.activeGuide;
+    if (!g?.root) return false;
+
+    if (dx || dy || dz) {
+      g.root.position.x += dx;
+      g.root.position.y += dy;
+      g.root.position.z += dz;
+    }
+    if (rotX) g.root.rotateOnWorldAxis(new THREE.Vector3(1, 0, 0), rotX);
+    if (rotY) g.root.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), rotY);
+    if (rotZ) g.root.rotateOnWorldAxis(new THREE.Vector3(0, 0, 1), rotZ);
+    if (scaleFactor && scaleFactor !== 1) {
+      const next = THREE.MathUtils.clamp(g.root.scale.x * scaleFactor, 0.15, 6.0);
+      g.root.scale.set(next, next, next);
+    }
+    g.root.updateMatrixWorld(true);
+    return true;
+  }
+
+  /**
+   * Restablece rotación, escala y opcionalmente posición de una Guía 3D primitiva.
+   */
+  resetGuideTransform(guide, center3D = null) {
+    const g = guide || this.previewGuide || this.activeGuide;
+    if (!g?.root) return false;
+    if (center3D) g.root.position.copy(center3D);
+    g.root.rotation.set(0, 0, 0);
+    g.root.scale.set(1, 1, 1);
+    g.root.updateMatrixWorld(true);
+    return true;
   }
 
   /**

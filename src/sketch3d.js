@@ -201,10 +201,44 @@ strokeManager.onChange(() => {
   renderGroupsList();
 });
 
+const rjTitleEl = document.getElementById('rj-title');
+const rjGroupOnlyEl = document.getElementById('rj-group-only');
+const rjPrimOnlyEl = document.getElementById('rj-prim-only');
+const btnToolMoveGuide = document.getElementById('btn-tool-move-guide');
+
+function getEditablePrimitiveGuide() {
+  if (!guideManager.hasGuide && guideCreateMode === 'primitive' && guideManager.previewGuide?.kind === 'primitive') {
+    return guideManager.previewGuide;
+  }
+  if (guideManager.hasGuide && activeTool === 'move-guide' && guideManager.activeGuide?.kind === 'primitive') {
+    return guideManager.activeGuide;
+  }
+  return null;
+}
+
+function syncRemoteJoystickVisibility() {
+  const primGuide = getEditablePrimitiveGuide();
+  if (primGuide) {
+    if (rjTitleEl) rjTitleEl.textContent = 'Mover Primitiva 3D';
+    rjGroupOnlyEl?.classList.add('hidden');
+    rjPrimOnlyEl?.classList.remove('hidden');
+    remoteJoystickEl?.classList.remove('hidden');
+    return;
+  }
+  if (selectedGroupId !== null) {
+    if (rjTitleEl) rjTitleEl.textContent = 'Grupos y Mover 3D';
+    rjGroupOnlyEl?.classList.remove('hidden');
+    rjPrimOnlyEl?.classList.add('hidden');
+    remoteJoystickEl?.classList.remove('hidden');
+    return;
+  }
+  remoteJoystickEl?.classList.add('hidden');
+}
+
 function setSelectedGroup(groupId) {
   selectedGroupId = groupId;
   strokeManager.setSelectedGroupHighlight(selectedGroupId);
-  remoteJoystickEl?.classList.toggle('hidden', selectedGroupId === null);
+  syncRemoteJoystickVisibility();
   renderGroupsList();
 }
 
@@ -246,6 +280,7 @@ function updatePrimitivePreview() {
   const center = strokeManager.getDrawingCenter(pivot);
   const size = Number(slPrimSize?.value ?? 1.6);
   guideManager.buildPrimitiveGuide(selectedPrimitive, center, size, true);
+  syncRemoteJoystickVisibility();
 }
 
 function isLiquifyMode() {
@@ -273,19 +308,23 @@ function setGuideCreateMode(mode) {
     }
   } else if (guideCreateMode === 'primitive') {
     updatePrimitivePreview();
+    showToast('Primitiva lista · Muévela/rótala con el Joystick o arrastrando, y pulsa Listo');
   } else if (guideCreateMode === 'select') {
     autoSelectLatestGroupIfNeeded();
   } else if (guideCreateMode === 'liquify') {
     showToast('Liquify ON 🌊 · Arrastra para moldear tus trazos 3D');
   }
+  syncRemoteJoystickVisibility();
 }
 
 const btnViewGuide = document.getElementById('btn-view-guide');
 
 function syncGuideUI() {
   const hasGuide = guideManager.hasGuide;
+  const isPrimGuide = hasGuide && guideManager.activeGuide?.kind === 'primitive';
   btnGuideClose?.classList.toggle('hidden', !hasGuide);
   btnViewGuide?.classList.toggle('hidden', !hasGuide);
+  btnToolMoveGuide?.classList.toggle('hidden', !isPrimGuide);
   guideCreateBar?.classList.toggle('hidden', hasGuide);
   modePillEl?.classList.toggle('hidden', !hasGuide);
   loftSubbar?.classList.toggle('hidden', hasGuide || guideCreateMode !== 'loft');
@@ -295,12 +334,16 @@ function syncGuideUI() {
   if (!hasGuide && selectedView === 'guide') {
     setSelectedView('front', { animate: false, silent: true });
   }
-  if (!hasGuide && activeTool === 'bend') {
+  if (!hasGuide && (activeTool === 'bend' || activeTool === 'move-guide')) {
+    setActiveTool('draw');
+  }
+  if (hasGuide && !isPrimGuide && activeTool === 'move-guide') {
     setActiveTool('draw');
   }
   if (guideCloseLabel) {
     guideCloseLabel.textContent = 'Guía 3D';
   }
+  syncRemoteJoystickVisibility();
 }
 strokeManager.onGuideStateChange(() => syncGuideUI());
 
@@ -397,6 +440,10 @@ function setActiveTool(tool) {
   } else {
     setSelectedGroup(null);
   }
+  if (activeTool === 'move-guide') {
+    showToast('Joystick de Primitiva activo · Mueve, rota o escala la forma guía');
+  }
+  syncRemoteJoystickVisibility();
   if (activeTool === 'liquify') {
     showToast('Liquify ON 🌊 · Arrastra para moldear tus trazos 3D');
   }
@@ -670,7 +717,37 @@ document.getElementById('btn-sk-reset-cam')?.addEventListener('click', () => {
 // =========================================================================
 // 7. CONTROL REMOTO JOYSTICK EN EL BORDE (MOVER / ROTAR / ESCALAR GRUPO)
 // =========================================================================
-document.getElementById('btn-rj-close')?.addEventListener('click', () => setSelectedGroup(null));
+function applyJoystickTransform(opts) {
+  const primGuide = getEditablePrimitiveGuide();
+  if (primGuide) {
+    guideManager.transformGuide(primGuide, opts);
+    return true;
+  }
+  if (selectedGroupId != null) {
+    strokeManager.transformGroup(selectedGroupId, opts);
+    return true;
+  }
+  return false;
+}
+
+document.getElementById('btn-rj-close')?.addEventListener('click', () => {
+  if (getEditablePrimitiveGuide()) {
+    if (guideManager.hasGuide && activeTool === 'move-guide') {
+      setActiveTool('draw');
+    } else {
+      remoteJoystickEl?.classList.add('hidden');
+    }
+    return;
+  }
+  setSelectedGroup(null);
+});
+document.getElementById('btn-rj-reset-guide')?.addEventListener('click', () => {
+  const primGuide = getEditablePrimitiveGuide();
+  if (!primGuide) return;
+  const center = strokeManager.getDrawingCenter(pivot);
+  guideManager.resetGuideTransform(primGuide, center);
+  showToast('Primitiva centrada y enderezada ↺');
+});
 document.getElementById('btn-rj-new-group')?.addEventListener('click', () => {
   strokeManager.startNewGroup();
   showToast('Nuevo grupo activo · tus próximos trazos irán separados');
@@ -712,33 +789,16 @@ document.getElementById('btn-rj-mat-unlit')?.addEventListener('click', () => {
     showToast('Grupo en material Plano ◻');
   }
 });
-document.getElementById('btn-rj-zf')?.addEventListener('click', () => {
-  if (selectedGroupId != null) strokeManager.transformGroup(selectedGroupId, { dz: -0.25 });
-});
-document.getElementById('btn-rj-zb')?.addEventListener('click', () => {
-  if (selectedGroupId != null) strokeManager.transformGroup(selectedGroupId, { dz: 0.25 });
-});
-document.getElementById('btn-rj-rotl')?.addEventListener('click', () => {
-  if (selectedGroupId != null) strokeManager.transformGroup(selectedGroupId, { rotY: -Math.PI / 18 });
-});
-document.getElementById('btn-rj-rotr')?.addEventListener('click', () => {
-  if (selectedGroupId != null) strokeManager.transformGroup(selectedGroupId, { rotY: Math.PI / 18 });
-});
-document.getElementById('btn-rj-rotxl')?.addEventListener('click', () => {
-  if (selectedGroupId != null) strokeManager.transformGroup(selectedGroupId, { rotX: -Math.PI / 18 });
-});
-document.getElementById('btn-rj-rotxr')?.addEventListener('click', () => {
-  if (selectedGroupId != null) strokeManager.transformGroup(selectedGroupId, { rotX: Math.PI / 18 });
-});
-document.getElementById('btn-rj-rotzl')?.addEventListener('click', () => {
-  if (selectedGroupId != null) strokeManager.transformGroup(selectedGroupId, { rotZ: -Math.PI / 18 });
-});
-document.getElementById('btn-rj-sm')?.addEventListener('click', () => {
-  if (selectedGroupId != null) strokeManager.transformGroup(selectedGroupId, { scaleFactor: 0.92 });
-});
-document.getElementById('btn-rj-lg')?.addEventListener('click', () => {
-  if (selectedGroupId != null) strokeManager.transformGroup(selectedGroupId, { scaleFactor: 1.09 });
-});
+document.getElementById('btn-rj-zf')?.addEventListener('click', () => applyJoystickTransform({ dz: -0.25 }));
+document.getElementById('btn-rj-zb')?.addEventListener('click', () => applyJoystickTransform({ dz: 0.25 }));
+document.getElementById('btn-rj-rotl')?.addEventListener('click', () => applyJoystickTransform({ rotY: -Math.PI / 18 }));
+document.getElementById('btn-rj-rotr')?.addEventListener('click', () => applyJoystickTransform({ rotY: Math.PI / 18 }));
+document.getElementById('btn-rj-rotxl')?.addEventListener('click', () => applyJoystickTransform({ rotX: -Math.PI / 18 }));
+document.getElementById('btn-rj-rotxr')?.addEventListener('click', () => applyJoystickTransform({ rotX: Math.PI / 18 }));
+document.getElementById('btn-rj-rotzl')?.addEventListener('click', () => applyJoystickTransform({ rotZ: -Math.PI / 18 }));
+document.getElementById('btn-rj-rotzr')?.addEventListener('click', () => applyJoystickTransform({ rotZ: Math.PI / 18 }));
+document.getElementById('btn-rj-sm')?.addEventListener('click', () => applyJoystickTransform({ scaleFactor: 0.92 }));
+document.getElementById('btn-rj-lg')?.addEventListener('click', () => applyJoystickTransform({ scaleFactor: 1.09 }));
 
 let rjDragging = false;
 let rjLastX = 0;
@@ -751,7 +811,7 @@ rjPadEl?.addEventListener('pointerdown', (e) => {
   try { rjPadEl.setPointerCapture(e.pointerId); } catch { /* ignore */ }
 });
 rjPadEl?.addEventListener('pointermove', (e) => {
-  if (!rjDragging || selectedGroupId == null) return;
+  if (!rjDragging || (!getEditablePrimitiveGuide() && selectedGroupId == null)) return;
   const dx = e.clientX - rjLastX;
   const dy = e.clientY - rjLastY;
   rjLastX = e.clientX;
@@ -759,7 +819,7 @@ rjPadEl?.addEventListener('pointermove', (e) => {
   const right = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 0);
   const up = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 1);
   const move = right.multiplyScalar(dx * 0.015).add(up.multiplyScalar(-dy * 0.015));
-  strokeManager.transformGroup(selectedGroupId, { dx: move.x, dy: move.y, dz: move.z });
+  applyJoystickTransform({ dx: move.x, dy: move.y, dz: move.z });
 
   if (rjKnobEl) {
     const rect = rjPadEl.getBoundingClientRect();
@@ -1210,6 +1270,14 @@ const penInput = new SurfacePenInput(renderer.domElement, {
       return;
     }
 
+    // Modo Mover Primitiva Guía (vista previa en Paso 1 o herramienta ⬡✥ en Paso 2)
+    if (getEditablePrimitiveGuide()) {
+      isMoveDragging = true;
+      moveLastX = pt.x;
+      moveLastY = pt.y;
+      return;
+    }
+
     // Modo Mover / Seleccionar grupo (funciona con o sin Guía 3D abierta)
     if (isSelectMoveMode()) {
       const picked = strokeManager.pickStrokeAtScreen(pt.x, pt.y, window.innerWidth, window.innerHeight, camera);
@@ -1265,6 +1333,25 @@ const penInput = new SurfacePenInput(renderer.domElement, {
         liqLastY = pt.y;
         const rad = Number(slLiqRadius?.value ?? 58);
         strokeManager.applyLiquifyDrag(pt.x, pt.y, dx, dy, window.innerWidth, window.innerHeight, camera, pivot, rad);
+      }
+      return;
+    }
+    const editablePrim = getEditablePrimitiveGuide();
+    if (editablePrim) {
+      if (isMoveDragging) {
+        const dx = pt.x - moveLastX;
+        const dy = pt.y - moveLastY;
+        moveLastX = pt.x;
+        moveLastY = pt.y;
+        const dist = camera.position.distanceTo(pivot);
+        const scale = dist * 0.0014;
+        const right = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 0).multiplyScalar(dx * scale);
+        const up = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 1).multiplyScalar(-dy * scale);
+        guideManager.transformGuide(editablePrim, {
+          dx: right.x + up.x,
+          dy: right.y + up.y,
+          dz: right.z + up.z,
+        });
       }
       return;
     }

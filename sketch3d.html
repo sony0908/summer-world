@@ -168,31 +168,37 @@
     <button type="button" class="mode-ic active" data-tool="draw" title="Dibujar / Pintar sobre la Guía 3D">✒</button>
     <button type="button" class="mode-ic" id="btn-tool-eraser" data-tool="eraser" title="Borrador parcial (toca de nuevo para Vacuum aspiradora)">🧹</button>
     <button type="button" class="mode-ic" data-tool="select" title="Seleccionar grupo para mover/rotar/escalar">✥</button>
+    <button type="button" class="mode-ic hidden" id="btn-tool-move-guide" data-tool="move-guide" title="Mover, rotar o escalar la Primitiva Guía con Joystick">⬡✥</button>
     <button type="button" class="mode-ic" data-tool="liquify" title="Liquify: moldear trazos 3D">🌊</button>
     <button type="button" class="mode-ic" data-tool="bend" title="Doblar Guía 3D desde la línea naranja">〰</button>
   </div>
 
-  <!-- Control remoto Joystick 3D + Selector de Grupos en el borde inferior derecho -->
-  <aside id="remote-joystick" class="sk-popover hidden" aria-label="Control remoto de grupo">
+  <!-- Control remoto Joystick 3D + Selector de Grupos / Primitiva en el borde inferior derecho -->
+  <aside id="remote-joystick" class="sk-popover hidden" aria-label="Control remoto 3D">
     <div class="rj-head">
-      <span>Grupos y Mover 3D</span>
+      <span id="rj-title">Grupos y Mover 3D</span>
       <button type="button" id="btn-rj-close" class="mini-btn">×</button>
     </div>
-    <div id="rj-groups-list" class="rj-groups-list" aria-label="Lista de grupos"></div>
-    <div class="rj-actions-row">
-      <button type="button" class="mini-btn" id="btn-rj-new-group" title="Empezar un grupo nuevo">+ Nuevo</button>
-      <button type="button" class="mini-btn" id="btn-rj-dup" title="Duplicar grupo seleccionado">⧉ Duplicar</button>
-      <button type="button" class="mini-btn danger" id="btn-rj-del" title="Borrar grupo seleccionado">🗑</button>
+    <div id="rj-group-only">
+      <div id="rj-groups-list" class="rj-groups-list" aria-label="Lista de grupos"></div>
+      <div class="rj-actions-row">
+        <button type="button" class="mini-btn" id="btn-rj-new-group" title="Empezar un grupo nuevo">+ Nuevo</button>
+        <button type="button" class="mini-btn" id="btn-rj-dup" title="Duplicar grupo seleccionado">⧉ Duplicar</button>
+        <button type="button" class="mini-btn danger" id="btn-rj-del" title="Borrar grupo seleccionado">🗑</button>
+      </div>
+      <div class="rj-style-row">
+        <button type="button" class="mini-btn" id="btn-rj-recolor" title="Aplicar color actual al grupo">🎨 Recolor</button>
+        <button type="button" class="mini-btn" id="btn-rj-mat-shaded" title="Material Sombreado al grupo">☀</button>
+        <button type="button" class="mini-btn" id="btn-rj-mat-unlit" title="Material Plano al grupo">◻</button>
+      </div>
+      <div class="rj-actions-row">
+        <button type="button" class="mini-btn" id="btn-rj-anim-hinge" title="Animación Bisagra (letrero, puerta, ala)">🚪 Bisagra</button>
+        <button type="button" class="mini-btn" id="btn-rj-anim-wind" title="Animación Viento (árbol, tela, hoja)">🍃 Viento</button>
+        <button type="button" class="mini-btn" id="btn-rj-anim-none" title="Quitar animación">⏹</button>
+      </div>
     </div>
-    <div class="rj-style-row">
-      <button type="button" class="mini-btn" id="btn-rj-recolor" title="Aplicar color actual al grupo">🎨 Recolor</button>
-      <button type="button" class="mini-btn" id="btn-rj-mat-shaded" title="Material Sombreado al grupo">☀</button>
-      <button type="button" class="mini-btn" id="btn-rj-mat-unlit" title="Material Plano al grupo">◻</button>
-    </div>
-    <div class="rj-actions-row">
-      <button type="button" class="mini-btn" id="btn-rj-anim-hinge" title="Animación Bisagra (letrero, puerta, ala)">🚪 Bisagra</button>
-      <button type="button" class="mini-btn" id="btn-rj-anim-wind" title="Animación Viento (árbol, tela, hoja)">🍃 Viento</button>
-      <button type="button" class="mini-btn" id="btn-rj-anim-none" title="Quitar animación">⏹</button>
+    <div id="rj-prim-only" class="rj-actions-row hidden">
+      <button type="button" class="mini-btn" id="btn-rj-reset-guide" title="Centrar y enderezar primitiva">↺ Centrar</button>
     </div>
     <div id="rj-pad" class="rj-pad" title="Arrastra para mover X/Y">
       <div id="rj-knob" class="rj-knob"></div>
@@ -207,6 +213,7 @@
       <button type="button" class="mini-btn" id="btn-rj-rotxl">X ↺</button>
       <button type="button" class="mini-btn" id="btn-rj-rotxr">X ↻</button>
       <button type="button" class="mini-btn" id="btn-rj-rotzl">Z ↺</button>
+      <button type="button" class="mini-btn" id="btn-rj-rotzr">Z ↻</button>
     </div>
   </aside>
 

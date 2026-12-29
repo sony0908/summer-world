@@ -199,7 +199,128 @@ function renderGroupsList() {
 
 strokeManager.onChange(() => {
   renderGroupsList();
+  renderLayersList();
 });
+
+// ==================== PANEL DE CAPAS REALES (ESTILO PROCREATE) ====================
+const layersPanelEl = document.getElementById('layers-panel');
+const layersListEl = document.getElementById('layers-list');
+const btnLayersToggle = document.getElementById('btn-layers-toggle');
+
+function renderLayersList() {
+  if (!layersListEl) return;
+  layersListEl.innerHTML = '';
+  const activeLayer = strokeManager.getActiveLayer();
+  // Mostrar de arriba (adelante) hacia abajo (atrás)
+  const topFirst = [...strokeManager.layers].reverse();
+
+  topFirst.forEach((layer) => {
+    const isActive = activeLayer && layer.id === activeLayer.id;
+    const count = strokeManager.strokes.filter((s) => s.layerId === layer.id).length;
+
+    const row = document.createElement('div');
+    row.className = 'rj-group-item' + (isActive ? ' active' : '') + (!layer.visible ? ' is-hidden' : '');
+
+    const nameBtn = document.createElement('button');
+    nameBtn.type = 'button';
+    nameBtn.className = 'layer-name-btn';
+    nameBtn.textContent = `${layer.name} (${count})`;
+    nameBtn.title = 'Toca para activar · Doble toque o en activa para renombrar';
+    nameBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (isActive) {
+        const nextName = window.prompt('Nuevo nombre de la capa:', layer.name);
+        if (nextName && nextName.trim()) {
+          strokeManager.renameLayer(layer.id, nextName);
+        }
+      } else {
+        strokeManager.setActiveLayer(layer.id);
+        showToast(`Capa activa: ${layer.name}`);
+      }
+    });
+
+    const btnEye = document.createElement('button');
+    btnEye.type = 'button';
+    btnEye.className = 'mini-btn';
+    btnEye.textContent = layer.visible ? '👁' : '🚫';
+    btnEye.title = layer.visible ? 'Ocultar capa' : 'Mostrar capa';
+    btnEye.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const vis = strokeManager.toggleLayerVisibility(layer.id);
+      showToast(vis ? `${layer.name} visible` : `${layer.name} oculta`);
+    });
+
+    const btnUp = document.createElement('button');
+    btnUp.type = 'button';
+    btnUp.className = 'mini-btn';
+    btnUp.textContent = '▲';
+    btnUp.title = 'Subir capa (más adelante)';
+    btnUp.addEventListener('click', (e) => {
+      e.stopPropagation();
+      strokeManager.moveLayerOrder(layer.id, 1);
+    });
+
+    const btnDown = document.createElement('button');
+    btnDown.type = 'button';
+    btnDown.className = 'mini-btn';
+    btnDown.textContent = '▼';
+    btnDown.title = 'Bajar capa (más atrás)';
+    btnDown.addEventListener('click', (e) => {
+      e.stopPropagation();
+      strokeManager.moveLayerOrder(layer.id, -1);
+    });
+
+    row.appendChild(nameBtn);
+    row.appendChild(btnEye);
+    row.appendChild(btnUp);
+    row.appendChild(btnDown);
+
+    if (strokeManager.layers.length > 1) {
+      const btnDel = document.createElement('button');
+      btnDel.type = 'button';
+      btnDel.className = 'mini-btn danger';
+      btnDel.textContent = '🗑';
+      btnDel.title = 'Eliminar capa';
+      btnDel.addEventListener('click', (e) => {
+        e.stopPropagation();
+        strokeManager.deleteLayer(layer.id);
+      });
+      row.appendChild(btnDel);
+    }
+
+    row.addEventListener('click', () => {
+      strokeManager.setActiveLayer(layer.id);
+    });
+    layersListEl.appendChild(row);
+  });
+}
+
+strokeManager.onLayersChange(() => renderLayersList());
+
+btnLayersToggle?.addEventListener('click', () => {
+  const willOpen = layersPanelEl?.classList.contains('hidden');
+  layersPanelEl?.classList.toggle('hidden', !willOpen);
+  btnLayersToggle.classList.toggle('active', Boolean(willOpen));
+  if (willOpen) {
+    document.getElementById('stage-panel')?.classList.add('hidden');
+    document.getElementById('btn-stage-toggle')?.classList.remove('active');
+    remoteJoystickEl?.classList.add('hidden');
+    renderLayersList();
+  }
+});
+document.getElementById('btn-layers-close')?.addEventListener('click', () => {
+  layersPanelEl?.classList.add('hidden');
+  btnLayersToggle?.classList.remove('active');
+});
+document.getElementById('btn-layer-add-above')?.addEventListener('click', () => {
+  const l = strokeManager.addLayerAboveActive();
+  showToast(`${l.name} creada adelante`);
+});
+document.getElementById('btn-layer-add-below')?.addEventListener('click', () => {
+  const l = strokeManager.addLayerBelowActive();
+  showToast(`${l.name} creada atrás`);
+});
+renderLayersList();
 
 const rjTitleEl = document.getElementById('rj-title');
 const rjGroupOnlyEl = document.getElementById('rj-group-only');
@@ -1353,6 +1474,13 @@ const penInput = new SurfacePenInput(renderer.domElement, {
     // PASO 2 (con Guía 3D abierta)
     if (activeTool === 'bend') {
       bendDragY = pt.y;
+      return;
+    }
+
+    // Condición 2: si la capa activa está oculta o bloqueada, avisar en español y NO dibujar invisible
+    const layerCheck = strokeManager.canDrawOnActiveLayer();
+    if (!layerCheck.ok) {
+      showToast(layerCheck.reason);
       return;
     }
 

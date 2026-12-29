@@ -43,6 +43,12 @@ export class Stroke3DManager {
     this.groupMeta = new Map(); // groupId -> { name: string, locked: boolean }
     this._liquifySnapshots = null;
 
+    // Capas reales de profundidad (independientes de los Grupos):
+    // índice 0 = atrás (abajo en la lista), último índice = adelante (arriba en la lista).
+    this.layers = [{ id: 1, name: 'Capa 1', visible: true, locked: false }];
+    this._activeLayerId = 1;
+    this._nextLayerId = 2;
+
     // Configuración del pincel
     this.color = '#2b241d';
     this.baseWidth = 0.032;
@@ -88,6 +94,7 @@ export class Stroke3DManager {
     this._liveCalligraphic = false;
     this._liveWcIntensity = 10;
     this._liveWcSeed = 0;
+    this._liveLayerId = 1;
 
     this._projVec = new THREE.Vector3();
     this._worldVec = new THREE.Vector3();
@@ -95,6 +102,7 @@ export class Stroke3DManager {
     this._onChange = () => {};
     this._onHoldClean = () => {};
     this._onGuideStateChange = () => {};
+    this._onLayersChange = () => {};
   }
 
   onChange(cb) {
@@ -103,6 +111,202 @@ export class Stroke3DManager {
 
   onHoldClean(cb) {
     this._onHoldClean = cb;
+  }
+
+  onLayersChange(cb) {
+    this._onLayersChange = cb;
+  }
+
+  // ==================== GESTIÓN DE CAPAS REALES (ORDEN DE PROFUNDIDAD) ====================
+
+  getActiveLayer() {
+    return this.layers.find((l) => l.id === this._activeLayerId) || this.layers[0] || null;
+  }
+
+  getLayerIndex(layerId) {
+    const idx = this.layers.findIndex((l) => l.id === layerId);
+    return idx >= 0 ? idx : 0;
+  }
+
+  setActiveLayer(layerId) {
+    const found = this.layers.find((l) => l.id === layerId);
+    if (!found) return null;
+    this._activeLayerId = found.id;
+    this._onLayersChange(this.layers, this._activeLayerId);
+    return found;
+  }
+
+  /**
+   * Comprueba si se puede dibujar en la capa activa (nunca dibujar invisible).
+   */
+  canDrawOnActiveLayer() {
+    const layer = this.getActiveLayer();
+    if (!layer) return { ok: false, reason: 'No hay ninguna capa activa.' };
+    if (!layer.visible) {
+      return { ok: false, reason: `"${layer.name}" está oculta. Activa el ojo 👁 o elige otra capa para dibujar.` };
+    }
+    if (layer.locked) {
+      return { ok: false, reason: `"${layer.name}" está bloqueada. Desbloquéala o elige otra capa.` };
+    }
+    return { ok: true, layer };
+  }
+
+  addLayerAboveActive() {
+    const activeIdx = this.getLayerIndex(this._activeLayerId);
+    const id = this._nextLayerId++;
+    const layer = { id, name: `Capa ${id}`, visible: true, locked: false };
+    this.layers.splice(activeIdx + 1, 0, layer);
+    this._activeLayerId = id;
+    this.syncLayerDepths();
+    this._onLayersChange(this.layers, this._activeLayerId);
+    return layer;
+  }
+
+  addLayerBelowActive() {
+    const activeIdx = this.getLayerIndex(this._activeLayerId);
+    const id = this._nextLayerId++;
+    const layer = { id, name: `Capa ${id}`, visible: true, locked: false };
+    this.layers.splice(activeIdx, 0, layer);
+    this._activeLayerId = id;
+    this.syncLayerDepths();
+    this._onLayersChange(this.layers, this._activeLayerId);
+    return layer;
+  }
+
+  /**
+   * Reordena una capa en la lista (+1 = más adelante / arriba, -1 = más atrás / abajo).
+   */
+  moveLayerOrder(layerId, delta) {
+    const idx = this.layers.findIndex((l) => l.id === layerId);
+    if (idx < 0) return false;
+    const nextIdx = idx + delta;
+    if (nextIdx < 0 || nextIdx >= this.layers.length) return false;
+    const [moved] = this.layers.splice(idx, 1);
+    this.layers.splice(nextIdx, 0, moved);
+    this.syncLayerDepths();
+    this._onLayersChange(this.layers, this._activeLayerId);
+    return true;
+  }
+
+  toggleLayerVisibility(layerId) {
+    const layer = this.layers.find((l) => l.id === layerId);
+    if (!layer) return false;
+    layer.visible = !layer.visible;
+    this.syncLayerDepths();
+    this._onLayersChange(this.layers, this._activeLayerId);
+    return layer.visible;
+  }
+
+  renameLayer(layerId, newName) {
+    const layer = this.layers.find((l) => l.id === layerId);
+    if (!layer) return false;
+    const clean = String(newName || '').trim();
+    if (!clean) return false;
+    layer.name = clean;
+    this._onLayersChange(this.layers, this._activeLayerId);
+    return true;
+  }
+
+  deleteLayer(layerId) {
+    if (this.layers.length <= 1) return false;
+    const idx = this.layers.findIndex((l) => l.id === layerId);
+    if (idx < 0) return false;
+    this.layers.splice(idx, 1);
+
+    // Eliminar los trazos que pertenecían a esa capa
+    for (let i = this.strokes.length - 1; i >= 0; i--) {
+      const s = this.strokes[i];
+      if (s.layerId === layerId) {
+        this._removeEntryFromScene(s);
+        this.strokes.splice(i, 1);
+      }
+    }
+
+    if (this._activeLayerId === layerId) {
+      const fallback = this.layers[Math.min(idx, this.layers.length - 1)] || this.layers[0];
+      this._activeLayerId = fallback.id;
+    }
+    this.syncLayerDepths();
+    this._onLayersChange(this.layers, this._activeLayerId);
+    this._onChange(this.strokes.length);
+    return true;
+  }
+
+  _computeAverageNormal(normals) {
+    const avg = new THREE.Vector3(0, 0, 1);
+    if (!normals || normals.length === 0) return avg;
+    avg.set(0, 0, 0);
+    for (let i = 0; i < normals.length; i++) {
+      avg.add(normals[i]);
+    }
+    return avg.lengthSq() > 1e-6 ? avg.normalize() : new THREE.Vector3(0, 0, 1);
+  }
+
+  /**
+   * Sincroniza profundidad real, orden de pintado (renderOrder), polygonOffset y visibilidad
+   * para todos los trazos según: 1) posición de su capa en la lista, 2) orden del trazo en la capa.
+   * Elimina la regla fija de "tinta encima de acuarela" y evita z-fighting o parpadeo.
+   */
+  syncLayerDepths() {
+    const layerIndexMap = new Map();
+    const layerVisMap = new Map();
+    const layerStrokeCounters = new Map();
+
+    this.layers.forEach((l, idx) => {
+      layerIndexMap.set(l.id, idx);
+      layerVisMap.set(l.id, l.visible);
+      layerStrokeCounters.set(l.id, 0);
+    });
+
+    const fallbackLayerId = this.layers[0]?.id ?? 1;
+
+    for (const s of this.strokes) {
+      const lid = layerIndexMap.has(s.layerId) ? s.layerId : fallbackLayerId;
+      s.layerId = lid;
+      const layerIdx = layerIndexMap.get(lid) ?? 0;
+      const layerVisible = layerVisMap.get(lid) ?? true;
+      const strokeIdx = layerStrokeCounters.get(lid) ?? 0;
+      layerStrokeCounters.set(lid, strokeIdx + 1);
+
+      // 1. Orden de pintado estricto: capa primero, luego orden del trazo dentro de la capa
+      const order = (layerIdx + 1) * 1000 + strokeIdx;
+
+      // 2. Micro-desplazamiento invisible a lo largo de la normal del plano (1.2 mm por capa)
+      //    Invisible de lado al orbitar, pero separa limpiamente en el z-buffer desde cualquier ángulo.
+      const normal = this._computeAverageNormal(s.normals);
+      const offsetDist = layerIdx * 0.0012 + strokeIdx * 0.00006;
+      const nextOffset = normal.clone().multiplyScalar(offsetDist);
+
+      if (!s._appliedDepthOffset) s._appliedDepthOffset = new THREE.Vector3();
+      if (s.mesh) {
+        s.mesh.position.sub(s._appliedDepthOffset).add(nextOffset);
+        s.mesh.renderOrder = order;
+        const groupVisible = s._groupHidden ? false : true;
+        s.mesh.visible = layerVisible && groupVisible;
+        if (s.mesh.material) {
+          s.mesh.material.polygonOffset = true;
+          s.mesh.material.polygonOffsetFactor = -(layerIdx * 2 + 1);
+          s.mesh.material.polygonOffsetUnits = -(layerIdx * 2 + 1);
+        }
+      }
+      s._appliedDepthOffset.copy(nextOffset);
+
+      if (s.mirrorMesh) {
+        const mNormal = new THREE.Vector3(-normal.x, normal.y, normal.z);
+        const nextMOffset = mNormal.multiplyScalar(offsetDist);
+        if (!s._appliedMirrorDepthOffset) s._appliedMirrorDepthOffset = new THREE.Vector3();
+        s.mirrorMesh.position.sub(s._appliedMirrorDepthOffset).add(nextMOffset);
+        s.mirrorMesh.renderOrder = order;
+        const groupVisible = s._groupHidden ? false : true;
+        s.mirrorMesh.visible = layerVisible && groupVisible;
+        if (s.mirrorMesh.material) {
+          s.mirrorMesh.material.polygonOffset = true;
+          s.mirrorMesh.material.polygonOffsetFactor = -(layerIdx * 2 + 1);
+          s.mirrorMesh.material.polygonOffsetUnits = -(layerIdx * 2 + 1);
+        }
+        s._appliedMirrorDepthOffset.copy(nextMOffset);
+      }
+    }
   }
 
   onGuideStateChange(cb) {
@@ -191,6 +395,12 @@ export class Stroke3DManager {
     );
     if (!nextGeo) return;
 
+    const layerIdx = this.getLayerIndex(this._liveLayerId);
+    const strokesInLayer = this.strokes.filter((s) => s.layerId === this._liveLayerId).length;
+    const liveOrder = (layerIdx + 1) * 1000 + strokesInLayer;
+    const avgNorm = this._computeAverageNormal(this._liveNormals3D);
+    const offsetDist = layerIdx * 0.0012 + strokesInLayer * 0.00006;
+
     if (!this._livePreviewMesh) {
       // Mismo material final desde el primer fotograma: cero salto visual entre lápiz apoyado y levantado
       const mat = this._makeMaterial(
@@ -201,14 +411,18 @@ export class Stroke3DManager {
         this._liveWcSeed,
         this._liveWcIntensity
       );
+      mat.polygonOffset = true;
+      mat.polygonOffsetFactor = -(layerIdx * 2 + 1);
+      mat.polygonOffsetUnits = -(layerIdx * 2 + 1);
       this._livePreviewMesh = new THREE.Mesh(nextGeo, mat);
-      this._livePreviewMesh.renderOrder = isFlat ? 3 : 4;
+      this._livePreviewMesh.renderOrder = liveOrder;
       this.group.add(this._livePreviewMesh);
     } else {
       const oldGeo = this._livePreviewMesh.geometry;
       this._livePreviewMesh.geometry = nextGeo;
       oldGeo?.dispose();
     }
+    this._livePreviewMesh.position.copy(avgNorm).multiplyScalar(offsetDist);
 
     if (this._liveMirrorX) {
       const mPts = this._livePts3D.map((p) => new THREE.Vector3(-p.x, p.y, p.z));
@@ -232,14 +446,19 @@ export class Stroke3DManager {
             this._liveWcSeed + 17.3,
             this._liveWcIntensity
           );
+          mMat.polygonOffset = true;
+          mMat.polygonOffsetFactor = -(layerIdx * 2 + 1);
+          mMat.polygonOffsetUnits = -(layerIdx * 2 + 1);
           this._liveMirrorMesh = new THREE.Mesh(mGeo, mMat);
-          this._liveMirrorMesh.renderOrder = isFlat ? 3 : 4;
+          this._liveMirrorMesh.renderOrder = liveOrder;
           this.group.add(this._liveMirrorMesh);
         } else {
           const oldMGeo = this._liveMirrorMesh.geometry;
           this._liveMirrorMesh.geometry = mGeo;
           oldMGeo?.dispose();
         }
+        const mAvgNorm = new THREE.Vector3(-avgNorm.x, avgNorm.y, avgNorm.z);
+        this._liveMirrorMesh.position.copy(mAvgNorm).multiplyScalar(offsetDist);
       }
     }
   }
@@ -287,6 +506,7 @@ export class Stroke3DManager {
     this._liveCalligraphic = false;
     this._liveWcIntensity = this.watercolorIntensity;
     this._liveWcSeed = Math.random() * 100;
+    this._liveLayerId = this._activeLayerId;
 
     this._stabX = pt.x;
     this._stabY = pt.y;
@@ -601,6 +821,7 @@ export class Stroke3DManager {
     const entry = {
       id: this._nextId++,
       groupId: this._activeGroupId,
+      layerId: this._liveLayerId,
       mesh,
       mirrorMesh,
       points: this._livePts3D,
@@ -618,12 +839,16 @@ export class Stroke3DManager {
         wcSeed: this._liveWcSeed,
         wcIntensity: this._liveWcIntensity,
       },
+      _appliedDepthOffset: mesh.position.clone(),
+      _appliedMirrorDepthOffset: mirrorMesh ? mirrorMesh.position.clone() : new THREE.Vector3(),
     };
 
     this.strokes.push(entry);
+    this.syncLayerDepths();
     this.undoStack.push({ type: 'add', entry });
     this.redoStack.length = 0;
     this._onChange(this.strokes.length);
+    this._onLayersChange(this.layers, this._activeLayerId);
     return { kind: 'stroke', entry };
   }
 
@@ -1069,14 +1294,12 @@ export class Stroke3DManager {
 
     const geo = this._buildStrokeGeometry(points, normals, pressures, tilts, baseWidth, brushType, capOpts);
     const mat = this._makeMaterial(color, opacity, materialMode, isFlat, wcSeed, wcIntensity);
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.renderOrder = isFlat ? 3 : 4;
-    return mesh;
+    return new THREE.Mesh(geo, mat);
   }
 
   _createStrokeEntry(cfg) {
     const {
-      points, normals, pressures, tilts, groupId, color,
+      points, normals, pressures, tilts, groupId, layerId = this._activeLayerId, color,
       baseWidth, opacity, brushType, materialMode, mirrorX, capOpts = {},
     } = cfg;
 
@@ -1094,6 +1317,7 @@ export class Stroke3DManager {
     return {
       id: this._nextId++,
       groupId,
+      layerId,
       mesh,
       mirrorMesh,
       points,
@@ -1107,6 +1331,8 @@ export class Stroke3DManager {
       materialMode,
       mirrorX,
       capOpts,
+      _appliedDepthOffset: new THREE.Vector3(),
+      _appliedMirrorDepthOffset: new THREE.Vector3(),
     };
   }
 
@@ -1384,11 +1610,11 @@ export class Stroke3DManager {
   toggleGroupVisibility(groupId) {
     const members = this.strokes.filter((s) => s.groupId === groupId);
     if (members.length === 0) return true;
-    const nextVis = !members.some((m) => m.mesh.visible);
+    const nextVis = !members.some((m) => !m._groupHidden);
     for (const m of members) {
-      m.mesh.visible = nextVis;
-      if (m.mirrorMesh) m.mirrorMesh.visible = nextVis;
+      m._groupHidden = !nextVis;
     }
+    this.syncLayerDepths();
     return nextVis;
   }
 
@@ -1401,12 +1627,14 @@ export class Stroke3DManager {
     const created = [];
 
     for (const m of members) {
+      // Condición 3: mantener la copia en la MISMA capa que el original, justo encima de él
       const clone = this._createStrokeEntry({
         points: m.points.map((p) => p.clone()),
         normals: (m.normals || []).map((n) => n.clone()),
         pressures: [...(m.pressures || [])],
         tilts: [...(m.tilts || [])],
         groupId: newGroupId,
+        layerId: m.layerId,
         color: m.color,
         baseWidth: m.baseWidth,
         opacity: m.opacity,
@@ -1415,21 +1643,31 @@ export class Stroke3DManager {
         mirrorX: m.mirrorX,
         capOpts: { ...(m.capOpts || {}) },
       });
-      clone.mesh.position.copy(m.mesh.position).x += 0.35;
+      // Copiar posición base (restando micro-offset de profundidad para evitar acumularlo)
+      clone.mesh.position.copy(m.mesh.position);
+      if (m._appliedDepthOffset) clone.mesh.position.sub(m._appliedDepthOffset);
+      clone.mesh.position.x += 0.35;
       clone.mesh.rotation.copy(m.mesh.rotation);
       clone.mesh.scale.copy(m.mesh.scale);
       if (clone.mirrorMesh && m.mirrorMesh) {
-        clone.mirrorMesh.position.copy(m.mirrorMesh.position).x -= 0.35;
+        clone.mirrorMesh.position.copy(m.mirrorMesh.position);
+        if (m._appliedMirrorDepthOffset) clone.mirrorMesh.position.sub(m._appliedMirrorDepthOffset);
+        clone.mirrorMesh.position.x -= 0.35;
         clone.mirrorMesh.rotation.copy(m.mirrorMesh.rotation);
         clone.mirrorMesh.scale.copy(m.mirrorMesh.scale);
       }
-      this.strokes.push(clone);
+      // Insertar justo después del original en this.strokes para quedar encima en la misma capa
+      const origIdx = this.strokes.indexOf(m);
+      if (origIdx >= 0) this.strokes.splice(origIdx + 1, 0, clone);
+      else this.strokes.push(clone);
       created.push(clone);
     }
 
+    this.syncLayerDepths();
     this.undoStack.push({ type: 'add_batch', entries: created });
     this.redoStack.length = 0;
     this._onChange(this.strokes.length);
+    this._onLayersChange(this.layers, this._activeLayerId);
     return newGroupId;
   }
 

@@ -271,11 +271,12 @@ body.dark-canvas {
   gap: 4px;
 }
 
-/* Panel lateral colapsable Stage (fiel a Feather 3D) */
-#stage-panel {
+/* Panel lateral colapsable Stage y Panel de Capas */
+#stage-panel,
+#layers-panel {
   right: 12px;
   top: 56px;
-  width: 244px;
+  width: 248px;
   max-height: calc(100vh - 130px);
   overflow-y: auto;
   display: flex;
@@ -283,6 +284,25 @@ body.dark-canvas {
   gap: 8px;
   user-select: none;
   -webkit-user-select: none;
+}
+.layers-hint {
+  font-size: 11px;
+  opacity: 0.72;
+  margin: -4px 0 0;
+}
+.layer-name-btn {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 0;
 }
 .stage-pane {
   display: flex;

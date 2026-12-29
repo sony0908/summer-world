@@ -46,6 +46,7 @@
       <span id="sk-fps-pill" class="cap-fps">--</span>
       <button id="btn-sk-pen-test" class="ic-btn" type="button" title="Prueba Surface Pen">✒</button>
       <button id="btn-ai-refine-toggle" class="ic-btn" type="button" title="Afinar boceto 3D con IA (Gemini)">✨</button>
+      <button id="btn-layers-toggle" class="ic-btn" type="button" title="Capas de profundidad (adelante / atrás)">📑</button>
       <button id="btn-stage-toggle" class="ic-btn" type="button" title="Panel Escena (Grupos, Recursos, Entorno, Exportar)">☰</button>
     </div>
   </header>
@@ -221,6 +222,20 @@
       <button type="button" class="mini-btn" id="btn-rj-rotzl">Z ↺</button>
       <button type="button" class="mini-btn" id="btn-rj-rotzr">Z ↻</button>
     </div>
+  </aside>
+
+  <!-- Panel de Capas de Profundidad (estilo Procreate: arriba = adelante, abajo = atrás) -->
+  <aside id="layers-panel" class="sk-popover hidden" aria-label="Capas de profundidad">
+    <div class="rj-head">
+      <span>📑 Capas</span>
+      <button type="button" id="btn-layers-close" class="mini-btn">×</button>
+    </div>
+    <p class="layers-hint">Arriba = adelante · Abajo = atrás · Toca el nombre para renombrar</p>
+    <div class="rj-actions-row">
+      <button type="button" id="btn-layer-add-above" class="mini-btn accent">+ Capa adelante</button>
+      <button type="button" id="btn-layer-add-below" class="mini-btn">+ Capa atrás</button>
+    </div>
+    <div id="layers-list" class="stage-list" aria-label="Lista de capas"></div>
   </aside>
 
   <!-- Panel lateral colapsable STAGE (fiel a Feather 3D: Grupos · Recursos · Entorno y Exportar) -->

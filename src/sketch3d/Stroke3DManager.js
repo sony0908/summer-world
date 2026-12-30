@@ -326,6 +326,11 @@ export class Stroke3DManager {
     return this._activeGroupId;
   }
 
+  setActiveGroup(groupId) {
+    if (groupId == null) return;
+    this._activeGroupId = groupId;
+  }
+
   getDrawingCenter(fallback) {
     if (this.strokes.length === 0) return fallback.clone();
     const box = new THREE.Box3();
@@ -865,7 +870,8 @@ export class Stroke3DManager {
     if (!guide) return;
     this.undoStack.push({ type: 'guide_create', guide });
     this.redoStack.length = 0;
-    this.startNewGroup();
+    const newGroupId = this.startNewGroup();
+    this.guideManager?.bindGuideToGroup(newGroupId, guide);
     this._onGuideStateChange(true);
   }
 
@@ -1660,6 +1666,14 @@ export class Stroke3DManager {
     const sz = scaleFactor * scaleZ;
     const hasScale = sx !== 1 || sy !== 1 || sz !== 1;
 
+    // Si este grupo tiene su Guía 3D vinculada, mover/rotar/escalar la guía pegada al mismo centro
+    const linkedGuide = this.guideManager?.getGuideForGroup(groupId);
+    if (linkedGuide) {
+      this.guideManager.transformGuideAroundPivot(linkedGuide, center, {
+        dx, dy, dz, rotX, rotY, rotZ, scaleFactor, scaleX, scaleY, scaleZ,
+      });
+    }
+
     for (const m of members) {
       for (const obj of [m.mesh, m.mirrorMesh]) {
         if (!obj) continue;
@@ -1811,6 +1825,7 @@ export class Stroke3DManager {
       created.push(clone);
     }
 
+    this.guideManager?.cloneGuideForGroup(groupId, newGroupId, 0.35);
     this.syncLayerDepths();
     this.undoStack.push({ type: 'add_batch', entries: created });
     this.redoStack.length = 0;

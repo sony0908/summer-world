@@ -153,6 +153,21 @@ const stageGroupsListEl = document.getElementById('stage-groups-list');
 const liquifySubbar = document.getElementById('liquify-subbar');
 const slLiqRadius = document.getElementById('sl-liq-radius');
 
+function activateGuideForGroup(groupId) {
+  if (groupId == null) return false;
+  const linked = guideManager.getGuideForGroup(groupId);
+  if (!linked) {
+    showToast('Este grupo no tiene una Guía 3D guardada');
+    return false;
+  }
+  guideManager.restoreGuide(linked);
+  strokeManager.setActiveGroup(groupId);
+  syncGuideUI();
+  renderGroupsList();
+  showToast('Guía del grupo activada ⬡ · Ya puedes seguir dibujando o ajustar con su guía pegada');
+  return true;
+}
+
 function renderGroupsList() {
   const groups = strokeManager.getGroupsSummary();
   const buildInto = (container, fullControls) => {
@@ -164,6 +179,8 @@ function renderGroupsList() {
     }
     groups.forEach((g, idx) => {
       const label = g.name || `Grupo ${idx + 1}`;
+      const linkedGuide = guideManager.getGuideForGroup(g.groupId);
+      const isGuideActive = Boolean(linkedGuide && guideManager.activeGuide === linkedGuide);
       const row = document.createElement('div');
       row.className = 'rj-group-item' + (g.groupId === selectedGroupId ? ' active' : '') + (!g.visible ? ' is-hidden' : '');
       row.innerHTML = `
@@ -172,12 +189,18 @@ function renderGroupsList() {
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${label} <small style="opacity:0.7">(${g.count})</small></span>
         </span>
         <span style="display:inline-flex;gap:3px;flex-shrink:0;">
+          ${linkedGuide ? `<button type="button" class="mini-btn${isGuideActive ? ' accent' : ''}" data-useguide="${g.groupId}" title="Activar la Guía 3D pegada a este grupo">⬡</button>` : ''}
           ${fullControls ? `<button type="button" class="mini-btn" data-ren="${g.groupId}" title="Renombrar">✎</button>` : ''}
           ${fullControls ? `<button type="button" class="mini-btn" data-lock="${g.groupId}" title="Bloquear / Desbloquear">${g.locked ? '🔒' : '🔓'}</button>` : ''}
           <button type="button" class="mini-btn" data-vis="${g.groupId}" title="Mostrar / Ocultar">${g.visible ? '👁' : '🙈'}</button>
         </span>
       `;
       row.addEventListener('click', (e) => {
+        if (e.target.closest('[data-useguide]')) {
+          setSelectedGroup(g.groupId);
+          activateGuideForGroup(g.groupId);
+          return;
+        }
         if (e.target.closest('[data-vis]')) {
           strokeManager.toggleGroupVisibility(g.groupId);
           renderGroupsList();
@@ -1019,6 +1042,10 @@ document.getElementById('btn-rj-reset-guide')?.addEventListener('click', () => {
   const center = strokeManager.getDrawingCenter(pivot);
   guideManager.resetGuideTransform(activeEditableGuide, center);
   showToast('Guía 3D centrada y enderezada ↺');
+});
+document.getElementById('btn-rj-use-guide')?.addEventListener('click', () => {
+  if (selectedGroupId == null) return;
+  activateGuideForGroup(selectedGroupId);
 });
 document.getElementById('btn-rj-new-group')?.addEventListener('click', () => {
   strokeManager.startNewGroup();

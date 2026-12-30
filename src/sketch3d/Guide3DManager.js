@@ -27,6 +27,7 @@ export class Guide3DManager {
     this.activeGuide = null;
     this.previewGuide = null; // Preview temporal para Loft o Primitivas antes de confirmar "Listo"
     this.savedGuides = [];
+    this.groupGuides = new Map(); // groupId -> guía vinculada que se mueve/escala pegada al grupo
     this._nextGuideId = 1;
     this.guideOpacity = 0.22;
 
@@ -557,6 +558,94 @@ export class Guide3DManager {
     return this.activeGuide;
   }
 
+  /**
+   * Vincula una Guía 3D a un grupo de trazos para que permanezca pegada a ese dibujo
+   * incluso después de cerrarla o mover el grupo.
+   */
+  bindGuideToGroup(groupId, guide = this.activeGuide) {
+    if (groupId == null || !guide) return;
+    this.groupGuides.set(groupId, guide);
+  }
+
+  getGuideForGroup(groupId) {
+    if (groupId == null) return null;
+    return this.groupGuides.get(groupId) || null;
+  }
+
+  /**
+   * Clona la guía de un grupo cuando el usuario duplica ese grupo, para que la copia
+   * tenga su propia guía independiente ya desplazada.
+   */
+  cloneGuideForGroup(srcGroupId, dstGroupId, shiftX = 0.35) {
+    const src = this.getGuideForGroup(srcGroupId);
+    if (!src?.root || dstGroupId == null) return null;
+    const clonedRoot = src.root.clone(true);
+    clonedRoot.position.x += shiftX;
+
+    let surfaceMesh = null;
+    clonedRoot.traverse((o) => {
+      if (o.isMesh && !surfaceMesh) surfaceMesh = o;
+    });
+
+    const clonedGuide = {
+      ...src,
+      id: this._nextGuideId++,
+      root: clonedRoot,
+      surfaceMesh: surfaceMesh || src.surfaceMesh,
+      originPoints: src.originPoints ? src.originPoints.map((p) => p.clone()) : undefined,
+      extrudeDir: src.extrudeDir ? src.extrudeDir.clone() : undefined,
+    };
+    this.groupGuides.set(dstGroupId, clonedGuide);
+    return clonedGuide;
+  }
+
+  /**
+   * Transforma una guía alrededor del mismo centro geométrico (pivotCenter) que su grupo de trazos,
+   * garantizando que la guía quede siempre pegada a sus trazos al mover, rotar o escalar.
+   */
+  transformGuideAroundPivot(
+    guide,
+    pivotCenter,
+    { dx = 0, dy = 0, dz = 0, rotX = 0, rotY = 0, rotZ = 0, scaleFactor = 1, scaleX = 1, scaleY = 1, scaleZ = 1 } = {},
+  ) {
+    if (!guide?.root || !pivotCenter) return false;
+    const root = guide.root;
+
+    if (rotX || rotY || rotZ) {
+      const q = new THREE.Quaternion();
+      if (rotX) q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), rotX));
+      if (rotY) q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rotY));
+      if (rotZ) q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), rotZ));
+      root.position.sub(pivotCenter).applyQuaternion(q).add(pivotCenter);
+      root.quaternion.premultiply(q);
+    }
+
+    const sx = scaleFactor * scaleX;
+    const sy = scaleFactor * scaleY;
+    const sz = scaleFactor * scaleZ;
+    if (sx !== 1 || sy !== 1 || sz !== 1) {
+      const nextX = THREE.MathUtils.clamp((root.scale.x || 1) * sx, 0.08, 12.0);
+      const nextY = THREE.MathUtils.clamp((root.scale.y || 1) * sy, 0.08, 12.0);
+      const nextZ = THREE.MathUtils.clamp((root.scale.z || 1) * sz, 0.08, 12.0);
+      const rx = nextX / (root.scale.x || 1);
+      const ry = nextY / (root.scale.y || 1);
+      const rz = nextZ / (root.scale.z || 1);
+      root.position.x = pivotCenter.x + (root.position.x - pivotCenter.x) * rx;
+      root.position.y = pivotCenter.y + (root.position.y - pivotCenter.y) * ry;
+      root.position.z = pivotCenter.z + (root.position.z - pivotCenter.z) * rz;
+      root.scale.set(nextX, nextY, nextZ);
+    }
+
+    if (dx || dy || dz) {
+      root.position.x += dx;
+      root.position.y += dy;
+      root.position.z += dz;
+    }
+
+    root.updateMatrixWorld(true);
+    return true;
+  }
+
   applyBendFromDrag(deltaYNorm) {
     if (!this.activeGuide || this.activeGuide.kind !== 'extrude') return;
     this.activeGuide.bendAmount = THREE.MathUtils.clamp(
@@ -729,5 +818,6 @@ export class Guide3DManager {
     }
     this.activeGuide = null;
     this.savedGuides = [];
+    this.groupGuides.clear();
   }
 }

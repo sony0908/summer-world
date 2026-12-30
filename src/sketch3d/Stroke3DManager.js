@@ -469,7 +469,8 @@ export class Stroke3DManager {
         this._liveMaterialMode,
         isFlat,
         this._liveWcSeed,
-        this._liveWcIntensity
+        this._liveWcIntensity,
+        this._liveBrushType
       );
       mat.polygonOffset = true;
       mat.polygonOffsetFactor = -(layerIdx * 2 + 1);
@@ -507,7 +508,8 @@ export class Stroke3DManager {
             this._liveMaterialMode,
             isFlat,
             this._liveWcSeed + 17.3,
-            this._liveWcIntensity
+            this._liveWcIntensity,
+            this._liveBrushType
           );
           mMat.polygonOffset = true;
           mMat.polygonOffsetFactor = -(layerIdx * 2 + 1);
@@ -1119,7 +1121,77 @@ export class Stroke3DManager {
     };
   }
 
-  _makeMaterial(color, opacity, materialMode, isFlat, wcSeed = 0, wcIntensity = null) {
+  /**
+   * Material de Lápiz 3D estilo Feather:
+   * - La curva vive en 3D real (x, y, z), respetando perspectiva y grosor en unidades del mundo.
+   * - En el vertex shader la cinta gira suavemente hacia la cámara (nunca desaparece de perfil).
+   * - Sin sombreado cilíndrico de tubo: color limpio de lápiz/tinta con borde antialias fino.
+   */
+  _makePencil3DMaterial(color, opacity) {
+    const colorObj = new THREE.Color(color);
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: colorObj },
+        uOpacity: { value: THREE.MathUtils.clamp(opacity, 0.05, 1.0) },
+      },
+      vertexShader: /* glsl */ `
+        attribute vec3 aTangent;
+        attribute float aHalfWidth;
+        attribute float aEdge;
+        varying float vEdge;
+
+        void main() {
+          vEdge = aEdge;
+          vec4 worldCenter = modelMatrix * vec4(position, 1.0);
+          vec3 worldTan = (modelMatrix * vec4(aTangent, 0.0)).xyz;
+          float tanLen = length(worldTan);
+          worldTan = tanLen > 1e-5 ? (worldTan / tanLen) : vec3(1.0, 0.0, 0.0);
+
+          // Escala promedio del objeto (respeta escalado del grupo con el Joystick)
+          float scaleAvg = (length(modelMatrix[0].xyz) + length(modelMatrix[1].xyz) + length(modelMatrix[2].xyz)) / 3.0;
+
+          // Vector hacia la cámara en espacio mundo
+          vec3 toCam = normalize(cameraPosition - worldCenter.xyz + vec3(0.0, 0.0, 1e-6));
+          vec3 side = cross(worldTan, toCam);
+          float sideLen = length(side);
+          if (sideLen < 0.001) {
+            side = cross(worldTan, vec3(0.0, 1.0, 0.0));
+            if (length(side) < 0.001) side = cross(worldTan, vec3(1.0, 0.0, 0.0));
+          }
+          side = normalize(side);
+
+          vec3 displacedWorld = worldCenter.xyz + side * (aHalfWidth * scaleAvg);
+          gl_Position = projectionMatrix * viewMatrix * vec4(displacedWorld, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        varying float vEdge;
+
+        void main() {
+          float dist = abs(vEdge);
+          float aa = clamp(fwidth(dist) * 1.15, 0.02, 0.35);
+          float edgeAlpha = 1.0 - smoothstep(1.0 - aa, 1.0, dist);
+          float alpha = uOpacity * edgeAlpha;
+          if (alpha < 0.005) discard;
+          gl_FragColor = vec4(uColor, alpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: opacity >= 0.95,
+      side: THREE.DoubleSide,
+    });
+    // Exponer .color para compatibilidad directa con selección, Loft y recolor de grupos
+    mat.color = colorObj;
+    mat.userData.isPencil3D = true;
+    return mat;
+  }
+
+  _makeMaterial(color, opacity, materialMode, isFlat, wcSeed = 0, wcIntensity = null, brushType = 'ink') {
+    if (brushType === 'ink') {
+      return this._makePencil3DMaterial(color, opacity);
+    }
     const common = {
       color: new THREE.Color(color),
       transparent: isFlat || opacity < 0.99,
@@ -1300,6 +1372,78 @@ export class Stroke3DManager {
       return avg.lengthSq() > 1e-8 ? avg.normalize() : tan.clone();
     });
 
+    // Lápiz 3D estilo Feather: curva 3D real que gira hacia la cámara en el vertex shader
+    // (nunca desaparece de perfil y nunca se ve como un tubo cilíndrico sombreado)
+    if (brushType === 'ink') {
+      const positions = new Float32Array(count * 2 * 3);
+      const aTangents = new Float32Array(count * 2 * 3);
+      const aHalfWidths = new Float32Array(count * 2);
+      const aEdges = new Float32Array(count * 2);
+      const uvs = new Float32Array(count * 2 * 2);
+      const indices = new Uint32Array((count - 1) * 6);
+
+      for (let i = 0; i < count; i++) {
+        const t = i / (count - 1);
+        const pIdx = Math.min(decPress.length - 1, Math.floor(t * (decPress.length - 1)));
+        const press = decPress[pIdx] ?? 0.5;
+        const halfW = this._computeHalfWidth(brushSize, press, t, { calligraphicLine, brushTip, totalLen });
+        const pt = sampled[i];
+        const tan = smoothTangents[i];
+        const v = i * 2;
+
+        // Vértice izquierdo (-halfW)
+        positions[v * 3] = pt.x;
+        positions[v * 3 + 1] = pt.y;
+        positions[v * 3 + 2] = pt.z;
+        aTangents[v * 3] = tan.x;
+        aTangents[v * 3 + 1] = tan.y;
+        aTangents[v * 3 + 2] = tan.z;
+        aHalfWidths[v] = -halfW;
+        aEdges[v] = -1.0;
+        uvs[v * 2] = t;
+        uvs[v * 2 + 1] = 0;
+
+        // Vértice derecho (+halfW)
+        positions[(v + 1) * 3] = pt.x;
+        positions[(v + 1) * 3 + 1] = pt.y;
+        positions[(v + 1) * 3 + 2] = pt.z;
+        aTangents[(v + 1) * 3] = tan.x;
+        aTangents[(v + 1) * 3 + 1] = tan.y;
+        aTangents[(v + 1) * 3 + 2] = tan.z;
+        aHalfWidths[v + 1] = halfW;
+        aEdges[v + 1] = 1.0;
+        uvs[(v + 1) * 2] = t;
+        uvs[(v + 1) * 2 + 1] = 1;
+
+        if (i < count - 1) {
+          const a = v;
+          const b = v + 1;
+          const c = v + 2;
+          const d = v + 3;
+          const idx = i * 6;
+          indices[idx] = a;
+          indices[idx + 1] = c;
+          indices[idx + 2] = b;
+          indices[idx + 3] = b;
+          indices[idx + 4] = c;
+          indices[idx + 5] = d;
+        }
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute('aTangent', new THREE.BufferAttribute(aTangents, 3));
+      geo.setAttribute('aHalfWidth', new THREE.BufferAttribute(aHalfWidths, 1));
+      geo.setAttribute('aEdge', new THREE.BufferAttribute(aEdges, 1));
+      geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      geo.setIndex(new THREE.BufferAttribute(indices, 1));
+      geo.computeBoundingBox();
+      if (geo.boundingBox) geo.boundingBox.expandByScalar(Math.max(0.05, brushSize));
+      geo.computeBoundingSphere();
+      if (geo.boundingSphere) geo.boundingSphere.radius += Math.max(0.05, brushSize);
+      return geo;
+    }
+
     // 5. Vector lateral (plano normal × tangente) con continuidad de signo garantizada (nunca flip)
     const sides = new Array(count);
     for (let i = 0; i < count; i++) {
@@ -1436,7 +1580,7 @@ export class Stroke3DManager {
     if (isFlat && capOpts.wcIntensity === undefined) capOpts.wcIntensity = wcIntensity;
 
     const geo = this._buildStrokeGeometry(points, normals, pressures, tilts, baseWidth, brushType, capOpts);
-    const mat = this._makeMaterial(color, opacity, materialMode, isFlat, wcSeed, wcIntensity);
+    const mat = this._makeMaterial(color, opacity, materialMode, isFlat, wcSeed, wcIntensity, brushType);
     return new THREE.Mesh(geo, mat);
   }
 
@@ -1734,7 +1878,7 @@ export class Stroke3DManager {
     for (const m of members) {
       m.materialMode = materialMode;
       const isFlat = m.brushType === 'flat';
-      const nextMat = this._makeMaterial(m.color, m.opacity, materialMode, isFlat);
+      const nextMat = this._makeMaterial(m.color, m.opacity, materialMode, isFlat, m.capOpts?.wcSeed ?? 0, m.capOpts?.wcIntensity ?? null, m.brushType);
       if (m.mesh) {
         m.mesh.material?.dispose?.();
         m.mesh.material = nextMat;

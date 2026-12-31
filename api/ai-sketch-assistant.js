@@ -1,12 +1,23 @@
 /**
- * Vercel Serverless Function — Asistente IA bidireccional para Feather Web (Gemini).
- * Soporta:
- * - mode "blockout" (A: IA parte): idea del usuario -> 5 a 12 piezas grandes editables.
- * - mode "detail_all" (B: Yo parto): lista estructurada de piezas + captura visual -> detalles en coordenadas
- *   locales (u, v) [-0.5, 0.5] sobre el plano exacto de cada pieza, sin mover ni deformar la estructura.
- * - mode "detail_part": regenera el detalle SOLO de una pieza seleccionada.
- * Una sola llamada a Gemini por toque; formato JSON cerrado y validado pieza por pieza.
+ * Vercel Serverless Function — Modelado IA por Recetas JSON + Bucle Visual (Gemini).
+ * REGLA ESTRICTA: Gemini NUNCA devuelve puntos de trazo crudos.
+ * - mode "recipe": idea del usuario -> receta JSON { name, parts:[{ name, type, position, size, rotationY, color, params }] }
+ * - mode "critique": recibe 3 capturas PNG (front, side, diagonal) + receta actual ->
+ *   devuelve SOLO correcciones numéricas a la receta o { ok: true }.
  */
+
+const ALLOWED_TYPES = [
+  'trunk',
+  'canopy',
+  'branch',
+  'roundedBox',
+  'tube',
+  'roof',
+  'wheel',
+  'eye',
+  'leaf',
+  'wing',
+];
 
 function parseGeminiJson(rawText) {
   const cleaned = String(rawText || '')
@@ -20,19 +31,20 @@ function parseGeminiJson(rawText) {
   return JSON.parse(slice);
 }
 
-async function callGeminiSingleShot(apiKey, prompt, screenshotBase64 = '') {
+async function callGeminiWithImages(apiKey, prompt, pngList = []) {
   const preferred = (process.env.GEMINI_MODEL || '').trim();
   const candidates = Array.from(
     new Set([preferred, 'gemini-2.5-flash', 'gemini-2.0-flash'].filter(Boolean))
   );
 
   const parts = [{ text: prompt }];
-  if (screenshotBase64 && typeof screenshotBase64 === 'string') {
-    const cleanB64 = screenshotBase64.replace(/^data:image\/[a-zA-Z]+;base64,/, '').trim();
+  for (const img of pngList) {
+    if (!img || typeof img !== 'string') continue;
+    const cleanB64 = img.replace(/^data:image\/[a-zA-Z]+;base64,/, '').trim();
     if (cleanB64.length > 100 && cleanB64.length < 2_500_000) {
       parts.push({
         inlineData: {
-          mimeType: 'image/jpeg',
+          mimeType: 'image/png',
           data: cleanB64,
         },
       });
@@ -43,7 +55,7 @@ async function callGeminiSingleShot(apiKey, prompt, screenshotBase64 = '') {
   for (const model of candidates) {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 16000);
+    const timer = setTimeout(() => ctrl.abort(), 18000);
     try {
       const res = await fetch(endpoint, {
         method: 'POST',
@@ -53,7 +65,7 @@ async function callGeminiSingleShot(apiKey, prompt, screenshotBase64 = '') {
           contents: [{ role: 'user', parts }],
           generationConfig: {
             responseMimeType: 'application/json',
-            temperature: 0.75,
+            temperature: 0.55,
           },
         }),
       });
@@ -71,7 +83,7 @@ async function callGeminiSingleShot(apiKey, prompt, screenshotBase64 = '') {
       return { model, data: parseGeminiJson(text) };
     } catch (err) {
       clearTimeout(timer);
-      lastError = err?.name === 'AbortError' ? `Timeout 16s (${model})` : String(err?.message || err);
+      lastError = err?.name === 'AbortError' ? `Timeout 18s (${model})` : String(err?.message || err);
     }
   }
   throw new Error(lastError);
@@ -94,107 +106,105 @@ export default async function handler(req, res) {
 
   try {
     const body = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {});
-    const mode = String(body.mode || 'detail_all');
+    const mode = String(body.mode || 'recipe');
     const idea = String(body.idea || '').trim().slice(0, 240);
-    const detailLevel = ['poco', 'medio', 'mucho'].includes(body.detailLevel) ? body.detailLevel : 'poco';
-    const pieces = Array.isArray(body.pieces) ? body.pieces.slice(0, 20) : [];
-    const targetPieceId = body.targetPieceId ?? null;
-    const palette = Array.isArray(body.palette) ? body.palette.slice(0, 8) : ['#2b241d', '#9ad1c2', '#5d8ea8', '#c9965b', '#d8a24a'];
-    const memory = body.memory && typeof body.memory === 'object' ? body.memory : { approved: [], avoidNotes: [] };
-    const screenshotBase64 = typeof body.screenshotBase64 === 'string' ? body.screenshotBase64 : '';
 
-    const memoryBlock = `
-MEMORIA DE GUSTO DEL ARTISTA (máx. 3 ejemplos aprobados):
-- Ejemplos que SÍ le gustaron: ${JSON.stringify((memory.approved || []).slice(0, 3))}
-- Notas "esto no" a evitar: ${JSON.stringify((memory.avoidNotes || []).slice(0, 3))}`;
+    if (mode === 'critique') {
+      const recipe = body.recipe && typeof body.recipe === 'object' ? body.recipe : null;
+      const snapshots = body.snapshots && typeof body.snapshots === 'object' ? body.snapshots : {};
+      const iteration = Number(body.iteration || 1);
 
-    let prompt = '';
-
-    if (mode === 'blockout') {
-      prompt = `Eres un asistente de boceto 3D estilo Feather 3D / acuarela suave Studio Ghibli.
-El artista eligió el modo "IA parte": debes crear una estructura base SIMPLE (blockout) de 5 a 10 piezas grandes para que el artista la detalle después a mano.
-
-Idea del artista: "${idea || 'casita pequeña de madera y techo azul'}"
-Paleta suave permitida: ${JSON.stringify(palette)}
-${memoryBlock}
-
-REGLAS:
-- Devuelve entre 5 y 10 piezas grandes y claras (ej. Pared frontal, Pared lateral, Techo frontal, Ventana 1, Puerta, etc.).
-- Cada pieza vive en su propio plano 3D: plane = { origin:[x,y,z], right:[rx,ry,rz], up:[ux,uy,uz], normal:[nx,ny,nz] } y tamaño size = { w, h }.
-- Usa trazos simples en coordenadas locales normalizadas uvPoints: [[u, v], ...] donde u y v están entre -0.5 y 0.5.
-- brush: "ink" o "flat". tip: "pointed", "round", "flat" o "chisel". width: entre 0.02 y 0.14. opacity: entre 0.65 y 1.0.
-
-Responde SOLO JSON válido:
-{
-  "summary": "Frase corta en español describiendo el blockout creado",
-  "pieces": [
-    {
-      "name": "Pared frontal",
-      "pieceType": "wall",
-      "shape": "rectangle",
-      "plane": { "origin": [0, 1.2, 0.8], "right": [1,0,0], "up": [0,1,0], "normal": [0,0,1] },
-      "size": { "w": 2.4, "h": 2.0 },
-      "strokes": [
-        { "brush": "ink", "tip": "pointed", "color": "#2b241d", "width": 0.032, "opacity": 0.95, "uvPoints": [[-0.5,-0.5],[0.5,-0.5],[0.5,0.5],[-0.5,0.5],[-0.5,-0.5]] }
-      ]
-    }
-  ]
-}`;
-    } else {
-      const activePieces = mode === 'detail_part' && targetPieceId != null
-        ? pieces.filter((p) => p.pieceId === targetPieceId)
-        : pieces.filter((p) => !p.locked);
-
-      if (activePieces.length === 0) {
-        res.status(400).json({ error: 'No hay piezas desbloqueadas para detallar.' });
+      if (!recipe || !Array.isArray(recipe.parts) || recipe.parts.length === 0) {
+        res.status(400).json({ error: 'Receta inválida para revisión visual.' });
         return;
       }
 
-      const strokeBudget = detailLevel === 'poco' ? '2 a 4 trazos sutiles' : (detailLevel === 'medio' ? '4 a 7 trazos' : '7 a 12 trazos');
+      const pngs = [snapshots.front, snapshots.side, snapshots.diagonal].filter(Boolean);
+      const prompt = `Eres un director de arte 3D estilo Studio Ghibli / acuarela.
+Te muestro 3 vistas PNG (1: frente, 2: lateral, 3: diagonal) del modelo 3D generado para: "${idea || recipe.name}".
+Esta es la iteración ${iteration} de máximo 3.
 
-      prompt = `Eres un asistente de ilustración 3D estilo Feather 3D / acuarela suave Studio Ghibli.
-El artista ya construyó su estructura 3D y quiere que añadas DETALLES ENCIMA de sus piezas, respetando exactamente la forma y el plano de cada pieza. NUNCA muevas ni deformes su estructura.
-
-Nota/estilo del artista: "${idea || 'detalles suaves hechos a mano'}"
-Nivel de detalle pedido: "${detailLevel}" (${strokeBudget} por pieza).
-Paleta suave permitida: ${JSON.stringify(palette)}
-${memoryBlock}
-
-PIEZAS ESTRUCTURADAS DEL ARTISTA (trabaja SOLO sobre estos pieceId):
-${JSON.stringify(activePieces)}
+RECETA ACTUAL (índices 0 a ${recipe.parts.length - 1}):
+${JSON.stringify(recipe)}
 
 REGLAS ESTRICTAS:
-1. Devuelve UN objeto en "pieceDetails" por cada pieza que detalles, usando exactamente su "pieceId".
-2. Todos los trazos deben ir en coordenadas locales normalizadas de ESA pieza: uvPoints: [[u, v], ...] con u en [-0.48, 0.48] y v en [-0.48, 0.48]. Así quedan pegados exactamente al plano de la pieza sin flotar nunca.
-3. Si la pieza es "triangle" (ej. techo triangular), mantén los puntos dentro del triángulo (|u| <= (0.5 - v) * 0.52).
-4. "detailLabel" debe ser corto (ej. "tejas", "ventana", "madera", "ladrillos") para nombrar el grupo "IA detalle: <detailLabel>".
-5. "detailStyle" describe en 3-6 palabras el estilo aplicado (ej. "tejas curvas suaves en tinta").
-6. Usa pinceles del usuario: brush "ink" o "flat", tip "pointed"|"round"|"flat"|"chisel", width entre 0.018 y 0.09, opacity entre 0.45 y 0.95.
+- NUNCA devuelvas puntos de trazo ni geometría cruda.
+- Revisa si hay piezas flotando, desconectadas, mal proporcionadas o enterradas bajo y=0.
+- Si el modelo ya se ve coherente y bien proporcionado en las 3 vistas, responde { "ok": true, "reason": "Proporciones correctas" }.
+- Si necesita ajustes, devuelve SOLO correcciones numéricas a los índices existentes (position, size, rotationY, color o params).
 
 Responde SOLO JSON válido:
 {
-  "summary": "Resumen breve en español de los detalles agregados",
-  "pieceDetails": [
+  "ok": false,
+  "reason": "Explicación corta en español",
+  "corrections": [
+    { "index": 0, "position": [0, 1.0, 0], "size": [0.5, 2.0, 0.5], "rotationY": 0 }
+  ]
+}`;
+
+      const { model, data } = await callGeminiWithImages(apiKey, prompt, pngs);
+      res.status(200).json({
+        ok: Boolean(data?.ok),
+        model,
+        reason: String(data?.reason || (data?.ok ? 'Modelo aprobado' : 'Ajustes sugeridos')),
+        corrections: Array.isArray(data?.corrections) ? data.corrections : [],
+      });
+      return;
+    }
+
+    // Modo por defecto: "recipe" — devolver SOLO receta JSON estructurada
+    const approvedRecipes = Array.isArray(body.memory?.approvedRecipes)
+      ? body.memory.approvedRecipes.slice(0, 3)
+      : [];
+
+    const prompt = `Eres un diseñador de modelos 3D estilizados (acuarela suave Studio Ghibli / Feather 3D).
+Debes describir el objeto pedido como una RECETA JSON de piezas 3D simples bien conectadas entre sí.
+
+Idea del usuario: "${idea || 'árbol pequeño con copa frondosa'}"
+
+TIPOS DE PIEZA PERMITIDOS (usa SOLO estos valores exactos en "type"):
+${JSON.stringify(ALLOWED_TYPES)}
+
+RECETAS APROBADAS PREVIAMENTE POR EL ARTISTA (referencia de gusto y paleta):
+${JSON.stringify(approvedRecipes)}
+
+REGLAS ESTRICTAS:
+1. NUNCA devuelvas puntos de trazo ni listas de vértices. SOLO la receta JSON.
+2. El suelo está en y = 0. Apoya la base del objeto cerca de y = 0 y conecta las piezas sin huecos flotantes.
+3. Usa entre 3 y 10 piezas claras, con nombres cortos en español en "name" (ej. "tronco", "copa principal", "techo", "rueda delantera izq").
+4. Cada pieza debe tener:
+   - "name": string corto en español
+   - "type": uno de los tipos permitidos
+   - "position": [x, y, z] centro de la pieza en metros (rango típico -3 a 3 en x/z, 0 a 4 en y)
+   - "size": [sx, sy, sz] ancho, alto y profundidad en metros (valores positivos entre 0.15 y 4.0)
+   - "rotationY": rotación en radianes alrededor de Y (0 por defecto)
+   - "color": color hex suave estilo acuarela Ghibli (ej. "#6b5239", "#7ea874", "#5d8ea8", "#cf5444", "#d8a24a", "#e8e2d5")
+   - "params": objeto opcional (ej. { "tilt": 0.35, "style": "gable" })
+
+Responde SOLO JSON válido con este formato exacto:
+{
+  "name": "Nombre corto del modelo",
+  "parts": [
     {
-      "pieceId": 1,
-      "detailLabel": "tejas",
-      "detailStyle": "tejas suaves en filas",
-      "strokes": [
-        { "brush": "ink", "tip": "pointed", "color": "#2b241d", "width": 0.026, "opacity": 0.85, "uvPoints": [[-0.35, 0.1], [0.0, 0.12], [0.35, 0.1]] }
-      ]
+      "name": "tronco",
+      "type": "trunk",
+      "position": [0, 0.9, 0],
+      "size": [0.45, 1.8, 0.45],
+      "rotationY": 0,
+      "color": "#6b5239",
+      "params": {}
     }
   ]
 }`;
-    }
 
-    const { model, data } = await callGeminiSingleShot(apiKey, prompt, screenshotBase64);
+    const { model, data } = await callGeminiWithImages(apiKey, prompt, []);
     res.status(200).json({
       ok: true,
       model,
-      mode,
-      summary: String(data?.summary || 'Listo'),
-      pieces: Array.isArray(data?.pieces) ? data.pieces : [],
-      pieceDetails: Array.isArray(data?.pieceDetails) ? data.pieceDetails : [],
+      recipe: {
+        name: String(data?.name || idea || 'Modelo IA').slice(0, 60),
+        parts: Array.isArray(data?.parts) ? data.parts : [],
+      },
     });
   } catch (err) {
     res.status(500).json({

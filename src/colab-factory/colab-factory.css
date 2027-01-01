@@ -426,3 +426,130 @@ html, body {
   opacity: 0.45;
   pointer-events: none;
 }
+
+.cf-btn.danger {
+  background: rgba(217, 72, 72, 0.22);
+  border-color: rgba(239, 107, 107, 0.55);
+  color: #fecaca;
+}
+
+.cf-btn.danger:hover:not(:disabled) {
+  background: rgba(217, 72, 72, 0.38);
+}
+
+.cf-queue-thumb {
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  object-fit: cover;
+  background: #fff;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.cf-del-mini {
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(239, 107, 107, 0.35);
+  background: rgba(217, 72, 72, 0.16);
+  color: #fca5a5;
+  font-size: 11px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.cf-del-mini:hover {
+  background: rgba(217, 72, 72, 0.36);
+}
+
+.cf-gallery-section {
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cf-gallery-hint {
+  font-size: 11px;
+  color: #8f99ab;
+}
+
+.cf-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 10px;
+}
+
+.cf-thumb-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.cf-thumb-card:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(242, 125, 38, 0.5);
+}
+
+.cf-thumb-card.active {
+  border-color: #f27d26;
+  background: rgba(242, 125, 38, 0.15);
+}
+
+.cf-thumb-img-wrap {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 7px;
+  background: #ffffff;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cf-thumb-img-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.cf-thumb-name {
+  font-size: 11px;
+  font-weight: 700;
+  color: #e4eaf4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cf-thumb-del {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(20, 24, 32, 0.82);
+  color: #fca5a5;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cf-thumb-del:hover {
+  background: #d94848;
+  color: #fff;
+}

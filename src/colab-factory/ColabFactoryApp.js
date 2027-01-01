@@ -44,7 +44,12 @@ const previewWrapEl = document.getElementById('cf-preview-wrap');
 const previewEmptyEl = document.getElementById('cf-preview-empty');
 const previewImgEl = document.getElementById('cf-preview-img');
 const btnSendDrive = document.getElementById('btn-cf-send-drive');
+const btnUndoImg = document.getElementById('btn-cf-undo-img');
+const btnClearImg = document.getElementById('btn-cf-clear-img');
+const btnDeleteDrive = document.getElementById('btn-cf-delete-drive');
 const btnDownload = document.getElementById('btn-cf-download');
+const galleryCountEl = document.getElementById('cf-gallery-count');
+const galleryGridEl = document.getElementById('cf-gallery-grid');
 const promptPreviewEl = document.getElementById('cf-prompt-preview');
 const toastEl = document.getElementById('cf-toast');
 const versionEl = document.getElementById('cf-version');
@@ -57,6 +62,9 @@ let wishlist = loadWishlistAssets();
 let selectedIndex = wishlist.length > 0 ? 0 : -1;
 let currentImageBlob = null;
 let currentImageUrl = null;
+let viewingDriveFile = null; // { id, name } si estamos viendo una imagen ya subida a Drive
+const previewHistory = []; // Pila de estados anteriores para "↩ Volver atrás"
+const driveThumbCache = new Map(); // fileId -> { blob, url }
 let driveQueueFiles = [];
 let driveAssetGlbs = new Set();
 let toastTimer = null;
@@ -132,9 +140,15 @@ function updateActiveHeader() {
   }
 }
 
-function setPreviewFromBlob(blob) {
+function setPreviewFromBlob(blob, { pushHistory = true, driveFile = null } = {}) {
+  if (pushHistory && (currentImageBlob || viewingDriveFile)) {
+    previewHistory.push({ blob: currentImageBlob, driveFile: viewingDriveFile });
+    if (previewHistory.length > 15) previewHistory.shift();
+  }
+
   if (currentImageUrl) URL.revokeObjectURL(currentImageUrl);
-  currentImageBlob = blob;
+  currentImageBlob = blob || null;
+  viewingDriveFile = driveFile || null;
   currentImageUrl = blob ? URL.createObjectURL(blob) : null;
 
   if (currentImageUrl && previewImgEl && previewEmptyEl) {
@@ -149,6 +163,80 @@ function setPreviewFromBlob(blob) {
 
   if (btnSendDrive) btnSendDrive.disabled = !blob;
   if (btnDownload) btnDownload.disabled = !blob;
+  if (btnClearImg) btnClearImg.disabled = !blob;
+  if (btnUndoImg) btnUndoImg.disabled = previewHistory.length === 0;
+  if (btnDeleteDrive) btnDeleteDrive.classList.toggle('hidden', !viewingDriveFile);
+}
+
+async function getDriveFileThumb(file) {
+  if (!file?.id) return null;
+  const cached = driveThumbCache.get(file.id);
+  if (cached) return cached;
+  try {
+    const blob = await driveSync.downloadBlob(file.id);
+    const url = URL.createObjectURL(blob);
+    const entry = { blob, url };
+    driveThumbCache.set(file.id, entry);
+    return entry;
+  } catch {
+    return null;
+  }
+}
+
+async function inspectDriveFile(file) {
+  if (!file?.id) return;
+  setStatus(`👁 Cargando "${file.name}" desde Google Drive...`);
+  const entry = await getDriveFileThumb(file);
+  if (!entry) {
+    setStatus(`⚠ No se pudo descargar "${file.name}" desde Drive.`);
+    return;
+  }
+  const baseName = file.name.replace(/\.[^.]+$/, '');
+  if (inpName) inpName.value = baseName;
+  updateActiveHeader();
+  setPreviewFromBlob(entry.blob, { pushHistory: true, driveFile: { id: file.id, name: file.name } });
+  setStatus(`👁 Viendo "${file.name}" (en cola Colab). Puedes borrarlo con "🗑 Borrar de Drive" o pegar otra imagen con Ctrl + V para reemplazarlo.`);
+  renderDriveQueue();
+}
+
+async function deleteDriveQueueFile(file) {
+  if (!file?.id) return;
+  if (!driveSync.isConnected()) {
+    showToast('Conecta Google Drive primero');
+    return;
+  }
+  setStatus(`🗑 Eliminando "${file.name}" de GhibliStudio/colab-queue/...`);
+  try {
+    await driveSync.deleteFile(file.id);
+    const cached = driveThumbCache.get(file.id);
+    if (cached?.url) URL.revokeObjectURL(cached.url);
+    driveThumbCache.delete(file.id);
+
+    // Si el usuario estaba viendo ese archivo en el visor principal, limpiarlo
+    if (viewingDriveFile?.id === file.id) {
+      setPreviewFromBlob(null, { pushHistory: false, driveFile: null });
+    }
+
+    // Si el archivo correspondía a un activo del registro, devolverlo a estado pendiente
+    const slug = slugifyName(file.name.replace(/\.[^.]+$/, ''));
+    let wishlistChanged = false;
+    for (const item of wishlist) {
+      if (slugifyName(item?.name || '') === slug && item.status === 'queued') {
+        item.status = 'pending';
+        wishlistChanged = true;
+      }
+    }
+    if (wishlistChanged) {
+      saveWishlistAssets(wishlist);
+      try { await driveSync.saveJsonFile('scenes', 'wishlist-assets.json', wishlist, { overwrite: true }); } catch { /* ignorar */ }
+    }
+
+    await syncWithDrive();
+    setStatus(`✓ "${file.name}" eliminado de la cola de Colab.`);
+    showToast(`Eliminado: ${file.name} 🗑`);
+  } catch (err) {
+    setStatus(`⚠ No se pudo borrar "${file.name}": ${String(err?.message || err)}`);
+  }
 }
 
 function renderWishlist() {
@@ -193,30 +281,105 @@ function selectItem(idx) {
 
 function renderDriveQueue() {
   if (driveQueueCountEl) driveQueueCountEl.textContent = String(driveQueueFiles.length);
+  if (galleryCountEl) galleryCountEl.textContent = String(driveQueueFiles.length);
   if (queuePillEl) queuePillEl.textContent = `${driveQueueFiles.length} en cola Colab`;
-  if (!driveQueueListEl) return;
-  driveQueueListEl.innerHTML = '';
+
+  if (driveQueueListEl) driveQueueListEl.innerHTML = '';
+  if (galleryGridEl) galleryGridEl.innerHTML = '';
 
   if (!driveSync.isConnected()) {
-    driveQueueListEl.innerHTML = '<div class="cf-empty">Conecta Google Drive para ver las imágenes listas para Colab.</div>';
+    if (driveQueueListEl) {
+      driveQueueListEl.innerHTML = '<div class="cf-empty">Conecta Google Drive para ver las imágenes listas para Colab.</div>';
+    }
+    if (galleryGridEl) {
+      galleryGridEl.innerHTML = '<div class="cf-empty">Conecta Google Drive y sube imágenes para verlas aquí.</div>';
+    }
     return;
   }
 
   if (driveQueueFiles.length === 0) {
-    driveQueueListEl.innerHTML = '<div class="cf-empty">Cola vacía. Genera o sube imágenes y pulsa "Enviar a Drive".</div>';
+    if (driveQueueListEl) {
+      driveQueueListEl.innerHTML = '<div class="cf-empty">Cola vacía. Pega o sube imágenes y pulsa "Enviar a Drive".</div>';
+    }
+    if (galleryGridEl) {
+      galleryGridEl.innerHTML = '<div class="cf-empty">Todavía no hay imágenes en GhibliStudio/colab-queue/.</div>';
+    }
     return;
   }
 
   for (const f of driveQueueFiles) {
-    const row = document.createElement('div');
-    row.className = 'cf-item';
-    row.innerHTML = `
-      <div class="cf-item-info">
-        <div class="cf-item-name">🖼 ${f.name}</div>
-      </div>
-      <span class="cf-badge queued">Listo</span>
-    `;
-    driveQueueListEl.appendChild(row);
+    const isViewing = viewingDriveFile?.id === f.id;
+
+    // 1) Fila compacta en la barra lateral (con miniatura + clic para ver + botón borrar)
+    if (driveQueueListEl) {
+      const row = document.createElement('div');
+      row.className = 'cf-item' + (isViewing ? ' active' : '');
+
+      const miniImg = document.createElement('img');
+      miniImg.className = 'cf-queue-thumb';
+      miniImg.alt = f.name;
+
+      const info = document.createElement('div');
+      info.className = 'cf-item-info';
+      info.innerHTML = `<div class="cf-item-name">${f.name}</div>`;
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'cf-del-mini';
+      delBtn.title = `Borrar ${f.name} de la cola de Drive`;
+      delBtn.textContent = '🗑';
+      delBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        deleteDriveQueueFile(f);
+      });
+
+      row.appendChild(miniImg);
+      row.appendChild(info);
+      row.appendChild(delBtn);
+      row.addEventListener('click', () => inspectDriveFile(f));
+      driveQueueListEl.appendChild(row);
+
+      getDriveFileThumb(f).then((entry) => {
+        if (entry?.url) miniImg.src = entry.url;
+      });
+    }
+
+    // 2) Tarjeta visual en el Visor de galería (debajo de la vista previa principal)
+    if (galleryGridEl) {
+      const card = document.createElement('div');
+      card.className = 'cf-thumb-card' + (isViewing ? ' active' : '');
+
+      const wrap = document.createElement('div');
+      wrap.className = 'cf-thumb-img-wrap';
+      const img = document.createElement('img');
+      img.alt = f.name;
+      wrap.appendChild(img);
+
+      const label = document.createElement('div');
+      label.className = 'cf-thumb-name';
+      label.title = f.name;
+      label.textContent = f.name;
+
+      const delCorner = document.createElement('button');
+      delCorner.type = 'button';
+      delCorner.className = 'cf-thumb-del';
+      delCorner.title = `Eliminar ${f.name} de Drive`;
+      delCorner.textContent = '✕';
+      delCorner.addEventListener('click', (e) => {
+        e.stopPropagation();
+        deleteDriveQueueFile(f);
+      });
+
+      card.appendChild(wrap);
+      card.appendChild(label);
+      card.appendChild(delCorner);
+      card.addEventListener('click', () => inspectDriveFile(f));
+      galleryGridEl.appendChild(card);
+
+      getDriveFileThumb(f).then((entry) => {
+        if (entry?.url) img.src = entry.url;
+      });
+    }
   }
 }
 
@@ -491,13 +654,25 @@ btnSendDrive?.addEventListener('click', async () => {
   setStatus(`☁ Subiendo ${filename} a GhibliStudio/colab-queue/...`);
 
   try {
-    await driveSync.uploadBlob('colabQueue', filename, currentImageBlob, 'image/png', { overwrite: true });
+    const uploaded = await driveSync.uploadBlob('colabQueue', filename, currentImageBlob, 'image/png', { overwrite: true });
+
+    // Invalidar miniatura en caché si sobrescribimos un archivo ya existente
+    if (uploaded?.id && driveThumbCache.has(uploaded.id)) {
+      const old = driveThumbCache.get(uploaded.id);
+      if (old?.url) URL.revokeObjectURL(old.url);
+      driveThumbCache.delete(uploaded.id);
+    }
 
     // Marcar estado en wishlist
     if (selectedIndex >= 0 && wishlist[selectedIndex]) {
       wishlist[selectedIndex].status = 'queued';
       saveWishlistAssets(wishlist);
       try { await driveSync.saveJsonFile('scenes', 'wishlist-assets.json', wishlist, { overwrite: true }); } catch { /* ignorar */ }
+    }
+
+    if (uploaded?.id) {
+      viewingDriveFile = { id: uploaded.id, name: filename };
+      if (btnDeleteDrive) btnDeleteDrive.classList.remove('hidden');
     }
 
     await syncWithDrive();
@@ -508,6 +683,29 @@ btnSendDrive?.addEventListener('click', async () => {
   } finally {
     btnSendDrive.disabled = false;
   }
+});
+
+// Volver a la imagen anterior (deshacer pegado/subida equivocada)
+btnUndoImg?.addEventListener('click', () => {
+  if (previewHistory.length === 0) return;
+  const prev = previewHistory.pop();
+  setPreviewFromBlob(prev.blob, { pushHistory: false, driveFile: prev.driveFile });
+  setStatus(prev.blob ? '↩ Volviste a la imagen anterior.' : '↩ Vista previa vaciada.');
+  renderDriveQueue();
+});
+
+// Quitar la imagen actual de la vista previa para pegar otra limpia
+btnClearImg?.addEventListener('click', () => {
+  if (!currentImageBlob) return;
+  setPreviewFromBlob(null, { pushHistory: true, driveFile: null });
+  setStatus('✕ Vista previa limpia. Pega una nueva imagen con Ctrl + V.');
+  renderDriveQueue();
+});
+
+// Borrar de Google Drive el archivo actualmente inspeccionado
+btnDeleteDrive?.addEventListener('click', async () => {
+  if (!viewingDriveFile) return;
+  await deleteDriveQueueFile(viewingDriveFile);
 });
 
 btnDownload?.addEventListener('click', () => {

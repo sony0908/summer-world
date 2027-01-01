@@ -121,7 +121,21 @@
 
         <div class="cf-send-bar">
           <button id="btn-cf-send-drive" class="cf-btn success" type="button" disabled>☁ Enviar a Drive (GhibliStudio/colab-queue/)</button>
+          <button id="btn-cf-undo-img" class="cf-btn" type="button" disabled title="Volver a la imagen anterior">↩ Volver atrás</button>
+          <button id="btn-cf-clear-img" class="cf-btn" type="button" disabled title="Quitar la imagen actual de la vista previa">✕ Quitar imagen</button>
+          <button id="btn-cf-delete-drive" class="cf-btn danger hidden" type="button" title="Eliminar este archivo de la cola de Google Drive">🗑 Borrar de Drive</button>
           <button id="btn-cf-download" class="cf-btn" type="button" disabled>⬇ Descargar PNG</button>
+        </div>
+
+        <!-- Visor / Galería visual de imágenes ya subidas a GhibliStudio/colab-queue/ -->
+        <div class="cf-gallery-section">
+          <div class="cf-card-head">
+            <h3>🖼 Visor de imágenes en cola Colab (<span id="cf-gallery-count">0</span>)</h3>
+            <span class="cf-gallery-hint">Haz clic en una miniatura para verla en grande, reemplazarla o borrarla</span>
+          </div>
+          <div id="cf-gallery-grid" class="cf-gallery-grid">
+            <div class="cf-empty">Conecta Google Drive y sube imágenes para verlas aquí.</div>
+          </div>
         </div>
 
         <details class="cf-prompt-details">

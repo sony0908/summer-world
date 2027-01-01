@@ -408,6 +408,13 @@ export class GoogleDriveSync {
     return res.blob();
   }
 
+  async deleteFile(fileId) {
+    await this._fetchAuth(`${DRIVE_API}/files/${encodeURIComponent(fileId)}`, {
+      method: 'DELETE',
+    });
+    return true;
+  }
+
   async saveJsonFile(folderKey, filename, data, { overwrite = true } = {}) {
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     return this.uploadBlob(folderKey, filename, blob, 'application/json', { overwrite });

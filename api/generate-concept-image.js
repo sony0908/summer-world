@@ -31,97 +31,113 @@ function buildOptimized3DConceptPrompt({ name, description, viewAngle = 'three_q
   ].join(' ');
 }
 
+async function callGenerateImageModel(apiKey, model, prompt) {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 28000);
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: ctrl.signal,
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: {
+          responseModalities: ['TEXT', 'IMAGE'],
+        },
+      }),
+    });
+    clearTimeout(timer);
+    if (!res.ok) {
+      let detail = '';
+      try {
+        const errJson = await res.json();
+        detail = errJson?.error?.message ? ` — ${errJson.error.message.slice(0, 140)}` : '';
+      } catch {
+        // Sin JSON de detalle
+      }
+      return { ok: false, status: res.status, error: `HTTP ${res.status} (${model})${detail}` };
+    }
+    const json = await res.json();
+    const parts = json?.candidates?.[0]?.content?.parts || [];
+    const imgPart = parts.find((p) => p?.inlineData?.data || p?.inline_data?.data);
+    const inline = imgPart?.inlineData || imgPart?.inline_data;
+    if (inline?.data) {
+      return {
+        ok: true,
+        model,
+        mimeType: inline.mimeType || inline.mime_type || 'image/png',
+        base64: inline.data,
+      };
+    }
+    return { ok: false, status: 200, error: `Sin imagen en respuesta (${model})` };
+  } catch (err) {
+    clearTimeout(timer);
+    return {
+      ok: false,
+      status: 0,
+      error: err?.name === 'AbortError' ? `Timeout (${model})` : String(err?.message || err),
+    };
+  }
+}
+
+async function discoverImageModels(apiKey) {
+  // Descubre dinámicamente modelos de imagen habilitados para esta API key
+  try {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`);
+    if (!res.ok) return [];
+    const json = await res.json();
+    const list = Array.isArray(json?.models) ? json.models : [];
+    return list
+      .filter((m) => {
+        const name = String(m?.name || '').toLowerCase();
+        const methods = Array.isArray(m?.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
+        return (name.includes('image') || name.includes('banana')) && methods.includes('generateContent');
+      })
+      .map((m) => String(m.name).replace(/^models\//, ''));
+  } catch {
+    return [];
+  }
+}
+
 async function tryGeminiImageModels(apiKey, prompt) {
   const preferred = (process.env.GEMINI_IMAGE_MODEL || '').trim();
   const candidates = Array.from(
     new Set([
       preferred,
-      'gemini-2.5-flash-image-preview',
-      'gemini-2.0-flash-exp-image-generation',
+      'gemini-3.1-flash-lite-image',
+      'gemini-3.1-flash-image',
+      'gemini-2.5-flash-image',
+      'gemini-nano-banana-3',
+      'gemini-3-pro-image',
     ].filter(Boolean))
   );
 
-  let lastError = '';
+  const tried = new Set();
+  const errors = [];
+
   for (const model of candidates) {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 28000);
-    try {
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: ctrl.signal,
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: {
-            responseModalities: ['IMAGE', 'TEXT'],
-          },
-        }),
-      });
-      clearTimeout(timer);
-      if (!res.ok) {
-        lastError = `HTTP ${res.status} (${model})`;
-        continue;
-      }
-      const json = await res.json();
-      const parts = json?.candidates?.[0]?.content?.parts || [];
-      const imgPart = parts.find((p) => p?.inlineData?.data);
-      if (imgPart?.inlineData?.data) {
-        return {
-          model,
-          mimeType: imgPart.inlineData.mimeType || 'image/png',
-          base64: imgPart.inlineData.data,
-        };
-      }
-      lastError = `Sin imagen en respuesta (${model})`;
-    } catch (err) {
-      clearTimeout(timer);
-      lastError = err?.name === 'AbortError' ? `Timeout (${model})` : String(err?.message || err);
+    tried.add(model);
+    const out = await callGenerateImageModel(apiKey, model, prompt);
+    if (out.ok) return out;
+    errors.push(out.error);
+    // Si es error de cuota o facturación en un modelo válido, no tiene sentido seguir probando 404s
+    if (out.status === 429 || out.status === 403) {
+      throw new Error(out.error);
     }
   }
 
-  // Respaldo con Imagen 3 en Gemini API (misma API key)
-  const imagenModels = ['imagen-3.0-generate-002', 'imagen-3.0-fast-generate-001'];
-  for (const model of imagenModels) {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:predict?key=${encodeURIComponent(apiKey)}`;
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 28000);
-    try {
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: ctrl.signal,
-        body: JSON.stringify({
-          instances: [{ prompt }],
-          parameters: {
-            sampleCount: 1,
-            aspectRatio: '1:1',
-            outputOptions: { mimeType: 'image/png' },
-          },
-        }),
-      });
-      clearTimeout(timer);
-      if (!res.ok) {
-        lastError = `HTTP ${res.status} (${model})`;
-        continue;
-      }
-      const json = await res.json();
-      const b64 = json?.predictions?.[0]?.bytesBase64Encoded;
-      if (b64) {
-        return {
-          model,
-          mimeType: 'image/png',
-          base64: b64,
-        };
-      }
-      lastError = `Sin bytesBase64Encoded (${model})`;
-    } catch (err) {
-      clearTimeout(timer);
-      lastError = err?.name === 'AbortError' ? `Timeout (${model})` : String(err?.message || err);
-    }
+  // Respaldo dinámico: consultar qué modelos de imagen tiene habilitados esta API key
+  const discovered = await discoverImageModels(apiKey);
+  for (const model of discovered) {
+    if (tried.has(model)) continue;
+    tried.add(model);
+    const out = await callGenerateImageModel(apiKey, model, prompt);
+    if (out.ok) return out;
+    errors.push(out.error);
   }
 
-  throw new Error(lastError || 'No se pudo generar la imagen con Gemini');
+  throw new Error(errors[0] || 'No se encontró un modelo de generación de imágenes disponible para esta GEMINI_API_KEY.');
 }
 
 export default async function handler(req, res) {

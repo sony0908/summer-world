@@ -51,12 +51,34 @@ export class GoogleDriveSync {
     };
     this._onStatusChange = () => {};
 
-    // Restaurar sesión activa de Drive si ya se conectó en otra página (Studio / Fábrica 3D / Sketch3D)
-    this._restoreSessionToken();
-    // Precargar script de Google en segundo plano para que el clic abra el popup de forma síncrona sin bloqueo
+    // 1) Si volvemos de un inicio de sesión sin popup (redirect), leer #access_token de la URL
+    this._restoreTokenFromHash();
+    // 2) Restaurar sesión activa de Drive si ya se conectó en otra página (Studio / Fábrica 3D / Sketch3D)
+    if (!this.isConnected()) {
+      this._restoreSessionToken();
+    }
+    // 3) Precargar script de Google en segundo plano para que el clic abra el popup de forma síncrona sin bloqueo
     if (typeof window !== 'undefined') {
       loadGoogleIdentityScript().catch(() => {});
     }
+  }
+
+  _restoreTokenFromHash() {
+    if (typeof window === 'undefined') return;
+    try {
+      const hash = window.location.hash || '';
+      if (!hash.includes('access_token=')) return;
+      const params = new URLSearchParams(hash.replace(/^#/, ''));
+      const token = params.get('access_token');
+      const expiresIn = Number(params.get('expires_in')) || 3500;
+      if (token) {
+        this.accessToken = token;
+        this.tokenExpiresAt = Date.now() + expiresIn * 1000;
+        this._saveSessionToken();
+        // Limpiar el token de la barra de direcciones por seguridad y orden
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+    } catch { /* ignorar */ }
   }
 
   _restoreSessionToken() {
@@ -116,6 +138,22 @@ export class GoogleDriveSync {
     return Boolean(this.accessToken && Date.now() < this.tokenExpiresAt - 15_000);
   }
 
+  connectWithRedirect(customClientId = '') {
+    if (customClientId) this.setClientId(customClientId);
+    if (!this.clientId) {
+      throw new Error('Falta el Google OAuth Client ID (configúralo en el panel o en VITE_GOOGLE_CLIENT_ID).');
+    }
+    const redirectUri = `${window.location.origin}${window.location.pathname}`;
+    const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+    url.searchParams.set('client_id', this.clientId);
+    url.searchParams.set('redirect_uri', redirectUri);
+    url.searchParams.set('response_type', 'token');
+    url.searchParams.set('scope', DRIVE_SCOPE);
+    url.searchParams.set('include_granted_scopes', 'true');
+    url.searchParams.set('prompt', 'select_account');
+    window.location.assign(url.toString());
+  }
+
   async connect(customClientId = '') {
     if (customClientId) this.setClientId(customClientId);
     if (!this.clientId) {
@@ -151,9 +189,15 @@ export class GoogleDriveSync {
         },
         error_callback: (err) => {
           const rawMsg = String(err?.message || err?.type || '');
+          // Si el navegador bloquea el popup por cualquier motivo, cambiar automáticamente a inicio de sesión en esta misma pestaña
           if (/popup/i.test(rawMsg)) {
-            reject(new Error('El navegador bloqueó la ventana de Google. Permite ventanas emergentes para este sitio y vuelve a tocar Conectar Drive.'));
-            return;
+            try {
+              this.connectWithRedirect();
+              return;
+            } catch (redirErr) {
+              reject(redirErr);
+              return;
+            }
           }
           reject(new Error(rawMsg || 'Autenticación con Google cancelada'));
         },

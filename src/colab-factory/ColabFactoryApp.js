@@ -526,4 +526,13 @@ btnDownload?.addEventListener('click', () => {
   }
   renderWishlist();
   renderDriveQueue();
+
+  // Si el usuario ya conectó Google Drive en Studio, sincronizar automáticamente sin pedir popup otra vez
+  if (driveSync.isConnected()) {
+    if (btnDrive) {
+      btnDrive.textContent = '☁ Drive conectado ✓';
+      btnDrive.classList.add('success');
+    }
+    driveSync.ensureStudioFolders().then(() => syncWithDrive()).catch(() => {});
+  }
 })();

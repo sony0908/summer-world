@@ -7,6 +7,7 @@
 
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const CLIENT_ID_STORAGE_KEY = 'ghibli_studio_google_client_id';
+const TOKEN_SESSION_KEY = 'ghibli_studio_google_token_v1';
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
 
@@ -23,7 +24,10 @@ function loadGoogleIdentityScript() {
     s.async = true;
     s.defer = true;
     s.onload = () => resolve();
-    s.onerror = () => reject(new Error('No se pudo cargar Google Identity Services'));
+    s.onerror = () => {
+      gisLoadPromise = null;
+      reject(new Error('No se pudo cargar Google Identity Services'));
+    };
     document.head.appendChild(s);
   });
   return gisLoadPromise;
@@ -43,8 +47,43 @@ export class GoogleDriveSync {
       scripts: null,
       videos: null,
       scenes: null,
+      colabQueue: null,
     };
     this._onStatusChange = () => {};
+
+    // Restaurar sesión activa de Drive si ya se conectó en otra página (Studio / Fábrica 3D / Sketch3D)
+    this._restoreSessionToken();
+    // Precargar script de Google en segundo plano para que el clic abra el popup de forma síncrona sin bloqueo
+    if (typeof window !== 'undefined') {
+      loadGoogleIdentityScript().catch(() => {});
+    }
+  }
+
+  _restoreSessionToken() {
+    try {
+      const raw = sessionStorage.getItem(TOKEN_SESSION_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed?.accessToken && Number(parsed.tokenExpiresAt) > Date.now() + 30_000) {
+        this.accessToken = parsed.accessToken;
+        this.tokenExpiresAt = Number(parsed.tokenExpiresAt);
+      } else {
+        sessionStorage.removeItem(TOKEN_SESSION_KEY);
+      }
+    } catch { /* ignorar */ }
+  }
+
+  _saveSessionToken() {
+    try {
+      if (this.accessToken && this.tokenExpiresAt > Date.now()) {
+        sessionStorage.setItem(
+          TOKEN_SESSION_KEY,
+          JSON.stringify({ accessToken: this.accessToken, tokenExpiresAt: this.tokenExpiresAt })
+        );
+      } else {
+        sessionStorage.removeItem(TOKEN_SESSION_KEY);
+      }
+    } catch { /* ignorar */ }
   }
 
   onStatusChange(cb) {
@@ -79,7 +118,17 @@ export class GoogleDriveSync {
       throw new Error('Falta el Google OAuth Client ID (configúralo en el panel o en VITE_GOOGLE_CLIENT_ID).');
     }
 
-    await loadGoogleIdentityScript();
+    // Si ya hay un token válido en sesión (por ejemplo desde Studio), reutilizarlo sin abrir popup
+    if (this.isConnected()) {
+      await this.ensureStudioFolders();
+      this._onStatusChange(true);
+      return true;
+    }
+
+    // Solo esperar el script si aún no terminó de precargarse
+    if (!window.google?.accounts?.oauth2) {
+      await loadGoogleIdentityScript();
+    }
 
     await new Promise((resolve, reject) => {
       this.tokenClient = window.google.accounts.oauth2.initTokenClient({
@@ -93,10 +142,16 @@ export class GoogleDriveSync {
           this.accessToken = resp.access_token;
           const ttlSec = Number(resp.expires_in) || 3500;
           this.tokenExpiresAt = Date.now() + ttlSec * 1000;
+          this._saveSessionToken();
           resolve();
         },
         error_callback: (err) => {
-          reject(new Error(err?.message || 'Autenticación con Google cancelada'));
+          const rawMsg = String(err?.message || err?.type || '');
+          if (/popup/i.test(rawMsg)) {
+            reject(new Error('El navegador bloqueó la ventana de Google. Permite ventanas emergentes para este sitio y vuelve a tocar Conectar Drive.'));
+            return;
+          }
+          reject(new Error(rawMsg || 'Autenticación con Google cancelada'));
         },
       });
       this.tokenClient.requestAccessToken({ prompt: this.accessToken ? '' : 'consent' });
@@ -115,7 +170,17 @@ export class GoogleDriveSync {
     }
     this.accessToken = null;
     this.tokenExpiresAt = 0;
-    this.folders = { root: null, assets: null, videos: null, scenes: null };
+    this._saveSessionToken();
+    this.folders = {
+      root: null,
+      assets: null,
+      scenarios: null,
+      audio: null,
+      scripts: null,
+      videos: null,
+      scenes: null,
+      colabQueue: null,
+    };
     this._onStatusChange(false);
   }
 

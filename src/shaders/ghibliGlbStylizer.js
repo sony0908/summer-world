@@ -112,27 +112,63 @@ export function createGhibliTexturedCelMaterial(
         return shadow;
       }
 
+      // Filtro Kuwahara rápido (4 cuadrantes de 2x2 = 16 muestras): borra moteado sucio conservando bordes nítidos
+      vec3 kuwaharaSample(sampler2D tex, vec2 uv, vec2 r) {
+        vec3 m0 = vec3(0.0), s0 = vec3(0.0);
+        vec3 m1 = vec3(0.0), s1 = vec3(0.0);
+        vec3 m2 = vec3(0.0), s2 = vec3(0.0);
+        vec3 m3 = vec3(0.0), s3 = vec3(0.0);
+
+        for (int j = 0; j < 2; j++) {
+          for (int i = 0; i < 2; i++) {
+            vec2 off = vec2(float(i), float(j)) * r;
+            vec3 c0 = texture2D(tex, uv + vec2(-off.x, -off.y)).rgb;
+            vec3 c1 = texture2D(tex, uv + vec2( off.x, -off.y)).rgb;
+            vec3 c2 = texture2D(tex, uv + vec2(-off.x,  off.y)).rgb;
+            vec3 c3 = texture2D(tex, uv + vec2( off.x,  off.y)).rgb;
+            m0 += c0; s0 += c0 * c0;
+            m1 += c1; s1 += c1 * c1;
+            m2 += c2; s2 += c2 * c2;
+            m3 += c3; s3 += c3 * c3;
+          }
+        }
+
+        m0 *= 0.25; s0 = abs(s0 * 0.25 - m0 * m0);
+        m1 *= 0.25; s1 = abs(s1 * 0.25 - m1 * m1);
+        m2 *= 0.25; s2 = abs(s2 * 0.25 - m2 * m2);
+        m3 *= 0.25; s3 = abs(s3 * 0.25 - m3 * m3);
+
+        float v0 = s0.r + s0.g + s0.b;
+        float v1 = s1.r + s1.g + s1.b;
+        float v2 = s2.r + s2.g + s2.b;
+        float v3 = s3.r + s3.g + s3.b;
+
+        vec3 best = m0;
+        float minV = v0;
+        if (v1 < minV) { minV = v1; best = m1; }
+        if (v2 < minV) { minV = v2; best = m2; }
+        if (v3 < minV) { best = m3; }
+        return best;
+      }
+
       void main() {
         // uBaseColor llega como THREE.Color (lineal); convertir a sRGB para igualar celPropMaterial.js
         vec3 baseSrgb = pow(max(uBaseColor, vec3(0.0)), vec3(1.0 / 2.2));
         vec3 albedo = baseSrgb;
 
         if (uHasMap > 0.5) {
-          // Suavizado ligero (5 muestras) para limpiar puntitos/ruido de Hunyuan3D-Paint hacia planos gouache
-          vec2 duv = max(fwidth(vUv) * 0.85, vec2(0.0006));
-          vec3 c0 = texture2D(uMap, vUv).rgb;
-          vec3 c1 = texture2D(uMap, vUv + vec2( duv.x, 0.0)).rgb;
-          vec3 c2 = texture2D(uMap, vUv + vec2(-duv.x, 0.0)).rgb;
-          vec3 c3 = texture2D(uMap, vUv + vec2(0.0,  duv.y)).rgb;
-          vec3 c4 = texture2D(uMap, vUv + vec2(0.0, -duv.y)).rgb;
-          vec3 texCol = (c0 * 2.0 + c1 + c2 + c3 + c4) / 6.0;
+          // Aplanado pictórico Kuwahara: convierte ruido/óxido de Hunyuan3D-Paint en manchas planas limpias
+          vec2 rad = clamp(fwidth(vUv) * 2.4, vec2(0.0016), vec2(0.0065));
+          vec3 texCol = kuwaharaSample(uMap, vUv, rad);
 
-          // Levantar sombras oscuras (nunca negro sucio) y aclarar suavemente al brillo pastel de Summer World
-          texCol = pow(max(texCol, vec3(0.001)), vec3(0.90));
-          texCol = mix(texCol, max(texCol, vec3(0.24)), 0.82);
+          // Simplificación suave de luminancia hacia planos gouache (sin banding brusco)
+          texCol = pow(max(texCol, vec3(0.001)), vec3(0.88));
+          texCol = mix(texCol, max(texCol, vec3(0.25)), 0.85);
           float luma = dot(texCol, vec3(0.299, 0.587, 0.114));
-          texCol = mix(vec3(luma), texCol, 1.12);
-          albedo = texCol * baseSrgb;
+          float qLuma = floor(luma * 7.0 + 0.5) / 7.0;
+          texCol *= mix(1.0, (qLuma + 0.001) / (luma + 0.001), 0.38);
+          texCol = mix(vec3(luma), texCol, 1.15);
+          albedo = clamp(texCol * baseSrgb, 0.0, 1.0);
         }
 
         vec3 N = normalize(vWorldNormal);

@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231e2430'/%3E%3Cpath d='M7 22l9-13 9 13H7z' fill='%23f27d26'/%3E%3C/svg%3E" />
+  <title>Fábrica 3D (Imágenes → Colab) — Summer World</title>
+</head>
+<body>
+  <header class="cf-topbar">
+    <div class="cf-brand">
+      <a href="./studio.html" class="cf-btn">← Volver a Studio</a>
+      <a href="./sketch3d.html" class="cf-btn">✒ Sketch3D</a>
+      <div class="cf-title-wrap">
+        <h1>🏭 Fábrica 3D — Cola para Colab</h1>
+        <p>Prepara imágenes limpias estilo Ghibli con Colab cerrado · luego procesa todo en 1 clic</p>
+      </div>
+    </div>
+
+    <div class="cf-top-actions">
+      <button id="btn-cf-drive" class="cf-btn" type="button">☁ Conectar Google Drive</button>
+      <span id="cf-queue-pill" class="cf-pill">0 en cola Colab</span>
+      <a
+        id="btn-cf-open-colab"
+        class="cf-btn accent"
+        href="https://colab.research.google.com/github/sony0908/summer-world/blob/main/colab/ghibli_3d_generator.ipynb"
+        target="_blank"
+        rel="noopener noreferrer"
+        title="Abre el notebook en Colab: solo pulsa Ejecutar todo y la GPU se apaga sola al terminar."
+      >⚡ Abrir Notebook Colab (1 clic)</a>
+    </div>
+  </header>
+
+  <main class="cf-layout">
+    <!-- Columna izquierda: Registro de activos complejos (desde Studio IA + Drive) -->
+    <aside class="cf-sidebar">
+      <div class="cf-card-head">
+        <h2>Registro de activos complejos (<span id="cf-wishlist-count">0</span>)</h2>
+        <button id="btn-cf-sync" class="cf-mini-btn" type="button" title="Sincronizar lista y colas con Google Drive">↻</button>
+      </div>
+
+      <form id="cf-add-form" class="cf-add-row">
+        <input id="inp-cf-new" type="text" placeholder="Agregar activo (ej: tren antiguo, gato...)" />
+        <button type="submit" class="cf-mini-btn accent">+ Agregar</button>
+      </form>
+
+      <div id="cf-wishlist" class="cf-list">
+        <div class="cf-empty">Sin activos pendientes. Genera un guion en Studio o agrega uno aquí arriba.</div>
+      </div>
+
+      <div class="cf-queue-section">
+        <div class="cf-card-head">
+          <h3>En Drive · colab-queue (<span id="cf-drive-queue-count">0</span>)</h3>
+        </div>
+        <div id="cf-drive-queue-list" class="cf-list compact">
+          <div class="cf-empty">Conecta Google Drive para ver las imágenes listas para Colab.</div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Columna derecha: Generador de imagen ideal para 3D + Envío directo a Drive -->
+    <section class="cf-workspace">
+      <div class="cf-panel">
+        <div class="cf-panel-head">
+          <div>
+            <h2 id="cf-active-title">Selecciona o escribe un activo complejo</h2>
+            <span id="cf-active-slug" class="cf-slug">Archivo destino: GhibliStudio/colab-queue/activo.png</span>
+          </div>
+          <span id="cf-active-badge" class="cf-badge pending">Pendiente</span>
+        </div>
+
+        <div class="cf-form-grid">
+          <label class="cf-field">
+            <span>Nombre del objeto</span>
+            <input id="inp-cf-name" type="text" placeholder="Ej: Farol japonés de madera" />
+          </label>
+
+          <label class="cf-field">
+            <span>Encuadre ideal para 3D</span>
+            <select id="sel-cf-view">
+              <option value="three_quarter" selected>Vista 3/4 (recomendada para 3D)</option>
+              <option value="front">Vista frontal limpia</option>
+              <option value="side">Vista lateral limpia</option>
+            </select>
+          </label>
+
+          <label class="cf-field">
+            <span>Estética base</span>
+            <select id="sel-cf-style">
+              <option value="ghibli_gouache" selected>Ghibli Gouache limpio (Summer World)</option>
+              <option value="stylized_clean">Estilizado mate limpio</option>
+            </select>
+          </label>
+        </div>
+
+        <label class="cf-field">
+          <span>Detalles visuales (opcional — colores, materiales, forma)</span>
+          <textarea id="inp-cf-desc" rows="2" placeholder="Ej: madera cálida desgastada, techo azul celeste, pantalla de papel crema, sin base ni suelo"></textarea>
+        </label>
+
+        <div class="cf-action-bar">
+          <button id="btn-cf-generate" class="cf-btn accent" type="button">🎨 Generar imagen lista para 3D</button>
+          <label class="cf-btn cf-file-label">
+            📂 Subir imagen propia
+            <input id="inp-cf-upload" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+          </label>
+          <button id="btn-cf-copy-prompt" class="cf-btn" type="button" title="Copiar el prompt optimizado para usarlo en otra IA si prefieres">📋 Copiar prompt optimizado</button>
+        </div>
+
+        <div id="cf-status" class="cf-status hidden"></div>
+
+        <!-- Vista previa de imagen generada / subida sobre fondo blanco -->
+        <div class="cf-preview-wrap">
+          <div id="cf-preview-empty" class="cf-preview-empty">
+            <div>🖼 Aquí aparecerá tu imagen 2D limpia (fondo blanco, vista 3/4, estilo gouache sin sombras duras) lista para convertir a 3D en Colab.</div>
+          </div>
+          <img id="cf-preview-img" class="cf-preview-img hidden" alt="Vista previa para 3D" />
+        </div>
+
+        <div class="cf-send-bar">
+          <button id="btn-cf-send-drive" class="cf-btn success" type="button" disabled>☁ Enviar a Drive (GhibliStudio/colab-queue/)</button>
+          <button id="btn-cf-download" class="cf-btn" type="button" disabled>⬇ Descargar PNG</button>
+        </div>
+
+        <details class="cf-prompt-details">
+          <summary>Ver prompt optimizado para reconstrucción 3D (Hunyuan3D-2 + Ghibli)</summary>
+          <pre id="cf-prompt-preview" class="cf-prompt-box"></pre>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <div id="cf-toast" class="cf-toast" role="status" aria-live="polite"></div>
+  <div id="cf-version" class="cf-version"></div>
+
+  <script type="module" src="/src/colab-factory/ColabFactoryApp.js"></script>
+</body>
+</html>

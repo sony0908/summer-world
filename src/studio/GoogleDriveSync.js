@@ -166,18 +166,20 @@ export class GoogleDriveSync {
       this.folders.audio &&
       this.folders.scripts &&
       this.folders.videos &&
-      this.folders.scenes
+      this.folders.scenes &&
+      this.folders.colabQueue
     ) {
       return this.folders;
     }
     const rootId = await this._findOrCreateFolder('GhibliStudio');
-    const [assetsId, scenariosId, audioId, scriptsId, videosId, scenesId] = await Promise.all([
+    const [assetsId, scenariosId, audioId, scriptsId, videosId, scenesId, colabQueueId] = await Promise.all([
       this._findOrCreateFolder('assets-3d', rootId),
       this._findOrCreateFolder('scenarios', rootId),
       this._findOrCreateFolder('audio', rootId),
       this._findOrCreateFolder('scripts', rootId),
       this._findOrCreateFolder('videos', rootId),
       this._findOrCreateFolder('scenes', rootId),
+      this._findOrCreateFolder('colab-queue', rootId),
     ]);
     this.folders = {
       root: rootId,
@@ -187,6 +189,7 @@ export class GoogleDriveSync {
       scripts: scriptsId,
       videos: videosId,
       scenes: scenesId,
+      colabQueue: colabQueueId,
     };
     return this.folders;
   }

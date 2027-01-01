@@ -1,0 +1,440 @@
+/**
+ * Fábrica 3D (Imágenes -> Cola Colab en Google Drive) para Summer World.
+ * - Lee y sincroniza el Registro de activos complejos (wishlist-assets.json) desde Studio.
+ * - Genera imágenes 2D optimizadas para Hunyuan3D-2 + estética Ghibli Gouache vía /api/generate-concept-image.
+ * - Sube las imágenes aprobadas directo a Google Drive -> GhibliStudio/colab-queue/<slug>.png
+ *   para procesarlas todas juntas en 1 clic en Colab (mínimo consumo de créditos GPU).
+ */
+import './colab-factory.css';
+import { GoogleDriveSync } from '../studio/GoogleDriveSync.js';
+import {
+  loadAssetWishlist as loadWishlistAssets,
+  saveAssetWishlist as saveWishlistAssets,
+  addWishlistAssets,
+} from '../studio/SceneSerializer.js';
+
+const driveSync = new GoogleDriveSync();
+
+// Referencias DOM
+const btnDrive = document.getElementById('btn-cf-drive');
+const btnSync = document.getElementById('btn-cf-sync');
+const queuePillEl = document.getElementById('cf-queue-pill');
+const wishlistCountEl = document.getElementById('cf-wishlist-count');
+const wishlistEl = document.getElementById('cf-wishlist');
+const driveQueueCountEl = document.getElementById('cf-drive-queue-count');
+const driveQueueListEl = document.getElementById('cf-drive-queue-list');
+
+const addForm = document.getElementById('cf-add-form');
+const inpNew = document.getElementById('inp-cf-new');
+
+const activeTitleEl = document.getElementById('cf-active-title');
+const activeSlugEl = document.getElementById('cf-active-slug');
+const activeBadgeEl = document.getElementById('cf-active-badge');
+const inpName = document.getElementById('inp-cf-name');
+const selView = document.getElementById('sel-cf-view');
+const selStyle = document.getElementById('sel-cf-style');
+const inpDesc = document.getElementById('inp-cf-desc');
+
+const btnGenerate = document.getElementById('btn-cf-generate');
+const inpUpload = document.getElementById('inp-cf-upload');
+const btnCopyPrompt = document.getElementById('btn-cf-copy-prompt');
+const statusEl = document.getElementById('cf-status');
+const previewEmptyEl = document.getElementById('cf-preview-empty');
+const previewImgEl = document.getElementById('cf-preview-img');
+const btnSendDrive = document.getElementById('btn-cf-send-drive');
+const btnDownload = document.getElementById('btn-cf-download');
+const promptPreviewEl = document.getElementById('cf-prompt-preview');
+const toastEl = document.getElementById('cf-toast');
+const versionEl = document.getElementById('cf-version');
+
+if (versionEl && typeof __STUDIO_BUILD__ !== 'undefined') {
+  versionEl.textContent = `Fábrica 3D · ${__STUDIO_BUILD__} · Ctrl+Shift+R`;
+}
+
+let wishlist = loadWishlistAssets();
+let selectedIndex = wishlist.length > 0 ? 0 : -1;
+let currentImageBlob = null;
+let currentImageUrl = null;
+let driveQueueFiles = [];
+let driveAssetGlbs = new Set();
+let toastTimer = null;
+
+function showToast(msg) {
+  if (!toastEl) return;
+  toastEl.textContent = msg;
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2800);
+}
+
+function setStatus(msg) {
+  if (!statusEl) return;
+  statusEl.textContent = msg;
+  statusEl.classList.toggle('hidden', !msg);
+}
+
+function slugifyName(raw) {
+  const clean = String(raw || 'activo')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 48);
+  return clean || 'activo_3d';
+}
+
+function buildLocalPromptPreview() {
+  const name = (inpName?.value || '').trim() || 'objeto 3D';
+  const desc = (inpDesc?.value || '').trim();
+  const subject = desc ? `${name} — ${desc}` : name;
+  const view = selView?.value === 'front'
+    ? 'straight front orthographic-like view'
+    : selView?.value === 'side'
+      ? 'clean side profile view'
+      : 'clean 3/4 isometric-like view showing front, side and top clearly';
+  const style = selStyle?.value === 'ghibli_gouache'
+    ? 'Studio Ghibli hand-painted matte gouache illustration style, clean smooth color planes, warm pastel palette, soft cel-shaded look, no photorealistic metallic reflections'
+    : 'clean stylized 3D game asset concept art, smooth matte painted surfaces, clear silhouette';
+
+  return `Single isolated 3D-ready concept object: ${subject}. Camera: ${view}, full object completely visible inside frame with generous margin around all sides, nothing cropped. Style: ${style}. Lighting: even neutral studio lighting, NO harsh black shadows, NO cast floor shadow, NO ground plane, NO scenery. Background: solid pure white (#FFFFFF) seamless background. No text, no watermark.`;
+}
+
+function getItemStatus(item) {
+  const slug = slugifyName(item?.name || '');
+  if (driveAssetGlbs.has(slug) || item?.status === 'done') return 'done';
+  if (driveQueueFiles.some((f) => slugifyName(f.name.replace(/\.[^.]+$/, '')) === slug) || item?.status === 'queued') {
+    return 'queued';
+  }
+  return 'pending';
+}
+
+function statusLabel(st) {
+  if (st === 'done') return 'Listo en 3D (.glb)';
+  if (st === 'queued') return 'En cola Colab';
+  return 'Pendiente';
+}
+
+function updateActiveHeader() {
+  const name = (inpName?.value || '').trim() || 'Nuevo activo 3D';
+  const slug = slugifyName(name);
+  if (activeTitleEl) activeTitleEl.textContent = name;
+  if (activeSlugEl) activeSlugEl.textContent = `Archivo destino: GhibliStudio/colab-queue/${slug}.png`;
+  if (promptPreviewEl) promptPreviewEl.textContent = buildLocalPromptPreview();
+
+  const item = selectedIndex >= 0 ? wishlist[selectedIndex] : { name };
+  const st = getItemStatus(item);
+  if (activeBadgeEl) {
+    activeBadgeEl.className = `cf-badge ${st}`;
+    activeBadgeEl.textContent = statusLabel(st);
+  }
+}
+
+function setPreviewFromBlob(blob) {
+  if (currentImageUrl) URL.revokeObjectURL(currentImageUrl);
+  currentImageBlob = blob;
+  currentImageUrl = blob ? URL.createObjectURL(blob) : null;
+
+  if (currentImageUrl && previewImgEl && previewEmptyEl) {
+    previewImgEl.src = currentImageUrl;
+    previewImgEl.classList.remove('hidden');
+    previewEmptyEl.classList.add('hidden');
+  } else if (previewImgEl && previewEmptyEl) {
+    previewImgEl.src = '';
+    previewImgEl.classList.add('hidden');
+    previewEmptyEl.classList.remove('hidden');
+  }
+
+  if (btnSendDrive) btnSendDrive.disabled = !blob;
+  if (btnDownload) btnDownload.disabled = !blob;
+}
+
+function renderWishlist() {
+  if (wishlistCountEl) wishlistCountEl.textContent = String(wishlist.length);
+  if (!wishlistEl) return;
+  wishlistEl.innerHTML = '';
+
+  if (wishlist.length === 0) {
+    wishlistEl.innerHTML = '<div class="cf-empty">Sin activos pendientes. Genera un guion en Studio o agrega uno aquí arriba.</div>';
+    updateActiveHeader();
+    return;
+  }
+
+  wishlist.forEach((item, idx) => {
+    const st = getItemStatus(item);
+    const row = document.createElement('div');
+    row.className = 'cf-item' + (idx === selectedIndex ? ' active' : '');
+    row.innerHTML = `
+      <div class="cf-item-info">
+        <div class="cf-item-name">${item.name || 'Activo'}</div>
+        <div class="cf-item-meta">${item.genre || 'general'}${item.reason ? ` · ${item.reason}` : ''}</div>
+      </div>
+      <span class="cf-badge ${st}">${statusLabel(st)}</span>
+    `;
+    row.addEventListener('click', () => selectItem(idx));
+    wishlistEl.appendChild(row);
+  });
+
+  updateActiveHeader();
+}
+
+function selectItem(idx) {
+  selectedIndex = idx;
+  const item = wishlist[idx];
+  if (item) {
+    if (inpName) inpName.value = item.name || '';
+    if (inpDesc) inpDesc.value = item.reason || '';
+  }
+  setStatus('');
+  renderWishlist();
+}
+
+function renderDriveQueue() {
+  if (driveQueueCountEl) driveQueueCountEl.textContent = String(driveQueueFiles.length);
+  if (queuePillEl) queuePillEl.textContent = `${driveQueueFiles.length} en cola Colab`;
+  if (!driveQueueListEl) return;
+  driveQueueListEl.innerHTML = '';
+
+  if (!driveSync.isConnected()) {
+    driveQueueListEl.innerHTML = '<div class="cf-empty">Conecta Google Drive para ver las imágenes listas para Colab.</div>';
+    return;
+  }
+
+  if (driveQueueFiles.length === 0) {
+    driveQueueListEl.innerHTML = '<div class="cf-empty">Cola vacía. Genera o sube imágenes y pulsa "Enviar a Drive".</div>';
+    return;
+  }
+
+  for (const f of driveQueueFiles) {
+    const row = document.createElement('div');
+    row.className = 'cf-item';
+    row.innerHTML = `
+      <div class="cf-item-info">
+        <div class="cf-item-name">🖼 ${f.name}</div>
+      </div>
+      <span class="cf-badge queued">Listo</span>
+    `;
+    driveQueueListEl.appendChild(row);
+  }
+}
+
+async function syncWithDrive() {
+  if (!driveSync.isConnected()) return;
+  try {
+    const [remoteWish, qFiles, aFiles] = await Promise.all([
+      driveSync.loadJsonFileByName('scenes', 'wishlist-assets.json').catch(() => null),
+      driveSync.listFiles('colabQueue').catch(() => []),
+      driveSync.listFiles('assets').catch(() => []),
+    ]);
+
+    if (Array.isArray(remoteWish) && remoteWish.length > 0) {
+      wishlist = addWishlistAssets(wishlist, remoteWish);
+      saveWishlistAssets(wishlist);
+    }
+
+    driveQueueFiles = qFiles.filter((f) => /\.(png|jpe?g|webp)$/i.test(f.name));
+    driveAssetGlbs = new Set(
+      aFiles
+        .filter((f) => /\.(glb|gltf)$/i.test(f.name))
+        .map((f) => slugifyName(f.name.replace(/\.(glb|gltf)$/i, '')))
+    );
+
+    if (selectedIndex < 0 && wishlist.length > 0) selectItem(0);
+    renderWishlist();
+    renderDriveQueue();
+  } catch (err) {
+    showToast(`No se pudo sincronizar Drive: ${err?.message || err}`);
+  }
+}
+
+// ==================== EVENTOS ====================
+
+btnDrive?.addEventListener('click', async () => {
+  try {
+    if (driveSync.isConnected()) {
+      await syncWithDrive();
+      showToast('Google Drive sincronizado ✓');
+      return;
+    }
+    let clientId = driveSync.getStoredClientId();
+    if (!clientId) {
+      clientId = window.prompt('Pega tu Google OAuth Client ID (se guarda solo en este navegador):', '') || '';
+      if (!clientId.trim()) return;
+    }
+    btnDrive.textContent = 'Conectando Drive...';
+    await driveSync.connect(clientId);
+    btnDrive.textContent = '☁ Drive conectado ✓';
+    btnDrive.classList.add('success');
+    await syncWithDrive();
+    showToast('Conectado a GhibliStudio/colab-queue ✓');
+  } catch (err) {
+    btnDrive.textContent = '☁ Conectar Google Drive';
+    showToast(String(err?.message || 'No se pudo conectar Drive'));
+  }
+});
+
+btnSync?.addEventListener('click', async () => {
+  if (!driveSync.isConnected()) {
+    showToast('Conecta Google Drive primero');
+    return;
+  }
+  await syncWithDrive();
+  showToast('Lista y cola actualizadas ✓');
+});
+
+addForm?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const name = (inpNew?.value || '').trim();
+  if (!name) return;
+  wishlist = addWishlistAssets(wishlist, [{ name, reason: '' }], { genre: 'manual' });
+  saveWishlistAssets(wishlist);
+  if (inpNew) inpNew.value = '';
+  selectItem(0);
+  if (driveSync.isConnected()) {
+    try { await driveSync.saveJsonFile('scenes', 'wishlist-assets.json', wishlist, { overwrite: true }); } catch { /* ignorar */ }
+  }
+  showToast(`"${name}" agregado al registro`);
+});
+
+[inpName, inpDesc, selView, selStyle].forEach((el) => {
+  el?.addEventListener('input', updateActiveHeader);
+  el?.addEventListener('change', updateActiveHeader);
+});
+
+btnGenerate?.addEventListener('click', async () => {
+  const name = (inpName?.value || '').trim();
+  if (!name) {
+    showToast('Escribe primero el nombre del objeto');
+    inpName?.focus();
+    return;
+  }
+
+  btnGenerate.disabled = true;
+  setStatus('🎨 Generando imagen 2D limpia estilo Ghibli (vista 3/4, fondo blanco)...');
+
+  try {
+    const res = await fetch('/api/generate-concept-image', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name,
+        description: inpDesc?.value || '',
+        viewAngle: selView?.value || 'three_quarter',
+        stylePreset: selStyle?.value || 'ghibli_gouache',
+      }),
+    });
+    const data = await res.json();
+    if (data.promptUsed && promptPreviewEl) {
+      promptPreviewEl.textContent = data.promptUsed;
+    }
+
+    if (!res.ok || data.fallback || !data.base64) {
+      throw new Error(data.error || 'No se pudo generar la imagen automáticamente.');
+    }
+
+    const bin = atob(data.base64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const blob = new Blob([bytes], { type: data.mimeType || 'image/png' });
+
+    setPreviewFromBlob(blob);
+    setStatus(`✓ Imagen generada con ${data.model}. Si te gusta, pulsa "Enviar a Drive (colab-queue)".`);
+    showToast('Imagen lista para 3D ✓');
+  } catch (err) {
+    setStatus(`⚠ ${String(err?.message || err)} Puedes subir una imagen propia o copiar el prompt optimizado abajo.`);
+  } finally {
+    btnGenerate.disabled = false;
+  }
+});
+
+inpUpload?.addEventListener('change', (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  if (inpName && !inpName.value.trim()) {
+    inpName.value = file.name.replace(/\.[^.]+$/, '');
+    updateActiveHeader();
+  }
+  setPreviewFromBlob(file);
+  setStatus(`✓ Imagen "${file.name}" cargada. Pulsa "Enviar a Drive (colab-queue)" para agregarla a tu tanda de Colab.`);
+});
+
+btnCopyPrompt?.addEventListener('click', async () => {
+  const txt = promptPreviewEl?.textContent || buildLocalPromptPreview();
+  try {
+    await navigator.clipboard.writeText(txt);
+    showToast('Prompt optimizado copiado al portapapeles 📋');
+  } catch {
+    showToast('Abre "Ver prompt optimizado" abajo para copiarlo');
+  }
+});
+
+btnSendDrive?.addEventListener('click', async () => {
+  if (!currentImageBlob) return;
+  const name = (inpName?.value || '').trim() || 'activo_3d';
+  const slug = slugifyName(name);
+  const filename = `${slug}.png`;
+
+  if (!driveSync.isConnected()) {
+    showToast('Primero pulsa "☁ Conectar Google Drive" arriba a la derecha');
+    return;
+  }
+
+  btnSendDrive.disabled = true;
+  setStatus(`☁ Subiendo ${filename} a GhibliStudio/colab-queue/...`);
+
+  try {
+    await driveSync.uploadBlob('colabQueue', filename, currentImageBlob, 'image/png', { overwrite: true });
+
+    // Marcar estado en wishlist
+    if (selectedIndex >= 0 && wishlist[selectedIndex]) {
+      wishlist[selectedIndex].status = 'queued';
+      saveWishlistAssets(wishlist);
+      try { await driveSync.saveJsonFile('scenes', 'wishlist-assets.json', wishlist, { overwrite: true }); } catch { /* ignorar */ }
+    }
+
+    await syncWithDrive();
+    setStatus(`✓ "${filename}" ya está en GhibliStudio/colab-queue/. Junta los que quieras y abre Colab con 1 clic.`);
+    showToast(`Enviado a colab-queue (${filename}) ✓`);
+  } catch (err) {
+    setStatus(`⚠ Error al subir a Drive: ${String(err?.message || err)}`);
+  } finally {
+    btnSendDrive.disabled = false;
+  }
+});
+
+btnDownload?.addEventListener('click', () => {
+  if (!currentImageBlob) return;
+  const slug = slugifyName(inpName?.value || 'activo_3d');
+  const url = URL.createObjectURL(currentImageBlob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${slug}.png`;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    a.remove();
+    URL.revokeObjectURL(url);
+  }, 400);
+});
+
+// Inicialización: leer parámetro ?asset=... si viene desde studio.html
+(() => {
+  const params = new URLSearchParams(window.location.search);
+  const presetAsset = params.get('asset');
+  if (presetAsset) {
+    const idx = wishlist.findIndex((w) => String(w.name || '').toLowerCase() === presetAsset.toLowerCase());
+    if (idx >= 0) {
+      selectItem(idx);
+    } else {
+      if (inpName) inpName.value = presetAsset;
+      updateActiveHeader();
+    }
+  } else if (wishlist.length > 0) {
+    selectItem(0);
+  } else {
+    updateActiveHeader();
+  }
+  renderWishlist();
+  renderDriveQueue();
+})();

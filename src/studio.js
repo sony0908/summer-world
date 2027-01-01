@@ -1363,6 +1363,14 @@ function renderWishlistUI() {
     const row = document.createElement('div');
     row.className = 'kf-item';
     row.innerHTML = `<span title="${w.suggestion || ''}">📦 ${w.name} <em style="opacity:.65;font-size:10px;">(${w.genre || 'general'})</em></span>`;
+    const actions = document.createElement('span');
+    actions.style.cssText = 'display:inline-flex;gap:4px;align-items:center;';
+    const fab = document.createElement('a');
+    fab.className = 'kf-del';
+    fab.href = `./colab-factory.html?asset=${encodeURIComponent(w.name || '')}`;
+    fab.textContent = '🏭';
+    fab.title = 'Generar imagen 2D para Colab en Fábrica 3D';
+    fab.style.textDecoration = 'none';
     const del = document.createElement('button');
     del.className = 'kf-del';
     del.textContent = '×';
@@ -1375,7 +1383,9 @@ function renderWishlistUI() {
         try { await driveSync.saveJsonFile('scenes', 'wishlist-assets.json', assetWishlist, { overwrite: true }); } catch { /* ignore */ }
       }
     });
-    row.appendChild(del);
+    actions.appendChild(fab);
+    actions.appendChild(del);
+    row.appendChild(actions);
     wishlistListEl.appendChild(row);
   }
 }

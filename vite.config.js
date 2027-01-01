@@ -32,6 +32,7 @@ export default defineConfig({
         catalog: resolve(import.meta.dirname, 'catalog.html'),
         studio: resolve(import.meta.dirname, 'studio.html'),
         sketch3d: resolve(import.meta.dirname, 'sketch3d.html'),
+        colabFactory: resolve(import.meta.dirname, 'colab-factory.html'),
         acuarela3d: resolve(import.meta.dirname, 'acuarela3d.html'),
         trazo3d: resolve(import.meta.dirname, 'trazo3d.html'),
       },

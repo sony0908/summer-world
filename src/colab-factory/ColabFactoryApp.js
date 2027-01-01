@@ -262,6 +262,10 @@ btnDrive?.addEventListener('click', async () => {
     if (!clientId) {
       clientId = window.prompt('Pega tu Google OAuth Client ID (se guarda solo en este navegador):', '') || '';
       if (!clientId.trim()) return;
+      // Guardar primero y pedir un nuevo clic limpio para que el navegador no bloquee el popup tras window.prompt()
+      driveSync.setClientId(clientId);
+      showToast('Client ID guardado ✓ Toca de nuevo "☁ Conectar Google Drive" para iniciar sesión.');
+      return;
     }
     btnDrive.textContent = 'Conectando Drive...';
     await driveSync.connect(clientId);
@@ -272,6 +276,20 @@ btnDrive?.addEventListener('click', async () => {
   } catch (err) {
     btnDrive.textContent = '☁ Conectar Google Drive';
     showToast(String(err?.message || 'No se pudo conectar Drive'));
+  }
+});
+
+// Si el usuario conecta Google Drive en otra pestaña (ej. studio.html), reflejarlo aquí al instante
+window.addEventListener('storage', (e) => {
+  if (e.key !== 'ghibli_studio_google_token_v1') return;
+  driveSync._restoreSessionToken();
+  if (driveSync.isConnected()) {
+    if (btnDrive) {
+      btnDrive.textContent = '☁ Drive conectado ✓';
+      btnDrive.classList.add('success');
+    }
+    driveSync.ensureStudioFolders().then(() => syncWithDrive()).catch(() => {});
+    showToast('Google Drive conectado desde Studio ✓');
   }
 });
 

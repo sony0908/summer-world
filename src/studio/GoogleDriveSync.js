@@ -61,13 +61,14 @@ export class GoogleDriveSync {
 
   _restoreSessionToken() {
     try {
-      const raw = sessionStorage.getItem(TOKEN_SESSION_KEY);
+      const raw = localStorage.getItem(TOKEN_SESSION_KEY) || sessionStorage.getItem(TOKEN_SESSION_KEY);
       if (!raw) return;
       const parsed = JSON.parse(raw);
       if (parsed?.accessToken && Number(parsed.tokenExpiresAt) > Date.now() + 30_000) {
         this.accessToken = parsed.accessToken;
         this.tokenExpiresAt = Number(parsed.tokenExpiresAt);
       } else {
+        localStorage.removeItem(TOKEN_SESSION_KEY);
         sessionStorage.removeItem(TOKEN_SESSION_KEY);
       }
     } catch { /* ignorar */ }
@@ -76,11 +77,14 @@ export class GoogleDriveSync {
   _saveSessionToken() {
     try {
       if (this.accessToken && this.tokenExpiresAt > Date.now()) {
-        sessionStorage.setItem(
-          TOKEN_SESSION_KEY,
-          JSON.stringify({ accessToken: this.accessToken, tokenExpiresAt: this.tokenExpiresAt })
-        );
+        const payload = JSON.stringify({
+          accessToken: this.accessToken,
+          tokenExpiresAt: this.tokenExpiresAt,
+        });
+        localStorage.setItem(TOKEN_SESSION_KEY, payload);
+        sessionStorage.setItem(TOKEN_SESSION_KEY, payload);
       } else {
+        localStorage.removeItem(TOKEN_SESSION_KEY);
         sessionStorage.removeItem(TOKEN_SESSION_KEY);
       }
     } catch { /* ignorar */ }

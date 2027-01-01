@@ -3,6 +3,8 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { OBJExporter } from 'three/examples/jsm/exporters/OBJExporter.js';
+import { stylizeGlbToGhibli } from '../shaders/ghibliGlbStylizer.js';
+import { LIGHTING_PRESETS } from '../core/palette.js';
 
 /**
  * Gestor de Recursos y Exportación fiel a Feather 3D (Bloque 4):
@@ -106,46 +108,31 @@ export class StageResourcesManager {
 
       const finish = (objRoot) => {
         URL.revokeObjectURL(url);
-        const box = new THREE.Box3().setFromObject(objRoot);
-        const size = new THREE.Vector3();
-        const c = new THREE.Vector3();
-        box.getSize(size);
-        box.getCenter(c);
-        const maxDim = Math.max(size.x, size.y, size.z, 0.001);
-        const scale = 3.2 / maxDim;
 
-        objRoot.scale.multiplyScalar(scale);
-        objRoot.position.sub(c.multiplyScalar(scale));
-
-        const root = new THREE.Group();
-        root.position.copy(center3D);
-        root.add(objRoot);
-
-        const meshes = [];
-        root.traverse((o) => {
-          if (o.isMesh) {
-            meshes.push(o);
-            if (o.material) {
-              const mats = Array.isArray(o.material) ? o.material : [o.material];
-              for (const m of mats) {
-                m.transparent = true;
-                m.opacity = 0.55;
-                m.side = THREE.DoubleSide;
-              }
-            }
-          }
+        // Aplicar exactamente el mismo shader cel-shaded gouache + líneas a mano de summer-world
+        const styled = stylizeGlbToGhibli(objRoot, {
+          preset: LIGHTING_PRESETS[0],
+          targetSize: 3.2,
+          sketchLines: true,
+          seed: 101 + this._nextId * 17,
+          opacity: 1.0,
+          useFog: false,
         });
 
+        const root = styled.root;
+        root.position.set(center3D.x, 0, center3D.z);
         this.group.add(root);
+
         const item = {
           id: this._nextId++,
           name,
           kind: 'model',
           root,
-          meshes,
+          meshes: styled.meshes,
+          materials: styled.materials,
           visible: true,
           drawOn: false,
-          opacity: 0.55,
+          opacity: 1.0,
         };
         this.resources.push(item);
         resolve(item);

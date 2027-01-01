@@ -2153,29 +2153,40 @@ async function refreshDriveDrawings() {
   driveDrawingsListEl.innerHTML = '<div style="font-size:11px;color:#9ea2ad;padding:3px 2px;">Cargando Drive...</div>';
   try {
     const files = await driveSync.listFiles('assets');
-    const projects = files.filter((f) => /\.feather\.json$/i.test(f.name));
+    const items = files.filter((f) => /\.(feather\.json|glb|gltf)$/i.test(f.name));
     driveDrawingsListEl.innerHTML = '';
-    if (projects.length === 0) {
-      driveDrawingsListEl.innerHTML = '<div style="font-size:11px;color:#9ea2ad;padding:3px 2px;">Sin dibujos guardados aún en Drive</div>';
+    if (items.length === 0) {
+      driveDrawingsListEl.innerHTML = '<div style="font-size:11px;color:#9ea2ad;padding:3px 2px;">Sin dibujos ni modelos .glb aún en Drive</div>';
       return;
     }
-    for (const f of projects) {
+    for (const f of items) {
+      const isGlb = /\.(glb|gltf)$/i.test(f.name);
       const row = document.createElement('div');
       row.className = 'rj-group-item';
-      const cleanName = f.name.replace(/\.feather\.json$/i, '');
-      row.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">☁ ${cleanName}</span><span style="opacity:0.75;">Abrir</span>`;
+      const cleanName = f.name.replace(/\.(feather\.json|glb|gltf)$/i, '');
+      row.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${isGlb ? '🧊' : '☁'} ${cleanName}</span><span style="opacity:0.75;">${isGlb ? 'Ghibli 3D' : 'Abrir'}</span>`;
       row.addEventListener('click', async () => {
-        showToast(`Abriendo ${cleanName} desde Drive...`);
+        showToast(`Cargando ${cleanName} desde Drive...`);
         try {
           const blob = await driveSync.downloadBlob(f.id);
-          const data = JSON.parse(await blob.text());
-          if (strokeManager.loadProject(data)) {
-            if (inpDriveName) inpDriveName.value = cleanName;
-            renderGroupsList();
-            showToast(`${cleanName} cargado desde Drive ✓`);
+          if (isGlb) {
+            const file = new File([blob], f.name, { type: 'model/gltf-binary' });
+            const center = strokeManager.getDrawingCenter(pivot);
+            const item = await resourcesManager.loadReferenceModel(file, center);
+            guideManager.activateResourceAsGuide(item);
+            syncGuideUI();
+            renderStageResources();
+            showToast(`${cleanName} cargado con estética Ghibli ✓ (puedes dibujar encima)`);
+          } else {
+            const data = JSON.parse(await blob.text());
+            if (strokeManager.loadProject(data)) {
+              if (inpDriveName) inpDriveName.value = cleanName;
+              renderGroupsList();
+              showToast(`${cleanName} cargado desde Drive ✓`);
+            }
           }
         } catch {
-          showToast('Error al descargar proyecto desde Drive');
+          showToast('Error al descargar archivo desde Drive');
         }
       });
       driveDrawingsListEl.appendChild(row);

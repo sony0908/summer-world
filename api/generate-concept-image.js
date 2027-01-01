@@ -10,11 +10,13 @@ function buildOptimized3DConceptPrompt({ name, description, viewAngle = 'three_q
     : (name || 'wooden Japanese lantern');
 
   const viewText =
-    viewAngle === 'front'
-      ? 'straight front orthographic-like view'
-      : viewAngle === 'side'
-        ? 'clean side profile view'
-        : 'clean 3/4 isometric-like view showing front, side and top clearly';
+    viewAngle === 'a_pose_character'
+      ? 'straight front full-body orthographic-like view in a clean symmetrical A-pose (arms slightly angled away from torso, relaxed hands, legs slightly apart, feet flat, no cape fused to arms, ready for 3D auto-rigging in Mixamo)'
+      : viewAngle === 'front'
+        ? 'straight front orthographic-like view'
+        : viewAngle === 'side'
+          ? 'clean side profile view'
+          : 'clean 3/4 isometric-like view showing front, side and top clearly';
 
   const styleText =
     stylePreset === 'ghibli_gouache'

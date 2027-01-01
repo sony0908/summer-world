@@ -39,6 +39,7 @@ const btnGenerate = document.getElementById('btn-cf-generate');
 const btnPasteImg = document.getElementById('btn-cf-paste-img');
 const inpUpload = document.getElementById('inp-cf-upload');
 const btnCopyPrompt = document.getElementById('btn-cf-copy-prompt');
+const btnCopyPhotoPrompt = document.getElementById('btn-cf-copy-photo-prompt');
 const statusEl = document.getElementById('cf-status');
 const previewWrapEl = document.getElementById('cf-preview-wrap');
 const previewEmptyEl = document.getElementById('cf-preview-empty');
@@ -98,16 +99,35 @@ function buildLocalPromptPreview() {
   const name = (inpName?.value || '').trim() || 'objeto 3D';
   const desc = (inpDesc?.value || '').trim();
   const subject = desc ? `${name} — ${desc}` : name;
-  const view = selView?.value === 'front'
-    ? 'straight front orthographic-like view'
-    : selView?.value === 'side'
-      ? 'clean side profile view'
-      : 'clean 3/4 isometric-like view showing front, side and top clearly';
+  const view = selView?.value === 'a_pose_character'
+    ? 'straight front full-body orthographic-like view in a clean symmetrical A-pose (arms slightly angled away from torso, relaxed hands, legs slightly apart, feet flat, no cape fused to arms, ready for 3D auto-rigging in Mixamo)'
+    : selView?.value === 'front'
+      ? 'straight front orthographic-like view'
+      : selView?.value === 'side'
+        ? 'clean side profile view'
+        : 'clean 3/4 isometric-like view showing front, side and top clearly';
   const style = selStyle?.value === 'ghibli_gouache'
     ? 'Studio Ghibli hand-painted matte gouache illustration style, clean smooth color planes, warm pastel palette, soft cel-shaded look, no photorealistic metallic reflections'
     : 'clean stylized 3D game asset concept art, smooth matte painted surfaces, clear silhouette';
 
   return `Single isolated 3D-ready concept object: ${subject}. Camera: ${view}, full object completely visible inside frame with generous margin around all sides, nothing cropped. Style: ${style}. Lighting: even neutral studio lighting, NO harsh black shadows, NO cast floor shadow, NO ground plane, NO scenery. Background: solid pure white (#FFFFFF) seamless background. No text, no watermark.`;
+}
+
+function buildPhotoConversionPrompt() {
+  const desc = (inpDesc?.value || '').trim();
+  const extra = desc ? ` Detalles adicionales a respetar: ${desc}.` : '';
+  const viewEs = selView?.value === 'a_pose_character'
+    ? 'de cuerpo completo mirando de frente en Pose A simétrica (brazos ligeramente separados del cuerpo, manos relajadas, piernas un poco abiertas, pies firmes, sin capa pegada a los brazos, listo para auto-rigging 3D en Mixamo)'
+    : selView?.value === 'front'
+      ? 'en vista frontal recta limpia'
+      : selView?.value === 'side'
+        ? 'en vista lateral limpia de perfil'
+        : 'en vista 3/4 limpia mostrando frente, costado y parte superior';
+  const styleEs = selStyle?.value === 'ghibli_gouache'
+    ? 'estilo ilustración gouache mate pintada a mano tipo Studio Ghibli (planos de color limpios, paleta cálida pastel, sombreado cel-shaded suave, sin reflejos metálicos fotorealistas ni textura sucia)'
+    : 'estilo arte conceptual 3D estilizado mate y limpio, superficies lisas y silueta muy clara';
+
+  return `Recrea exactamente el sujeto u objeto principal de esta foto de referencia, manteniendo su forma y proporciones, pero traducido a ${styleEs}.${extra} Muéstralo aislado ${viewEs}, completamente visible con margen generoso alrededor, sin recortar nada. Iluminación de estudio pareja y neutra, SIN sombras negras duras, SIN sombra proyectada en el suelo, SIN piso, SIN paisaje ni elementos de fondo. Fondo blanco puro sólido (#FFFFFF). Sin texto ni marcas de agua.`;
 }
 
 function getItemStatus(item) {
@@ -630,10 +650,22 @@ if (previewWrapEl) {
 }
 
 btnCopyPrompt?.addEventListener('click', async () => {
-  const txt = promptPreviewEl?.textContent || buildLocalPromptPreview();
+  const txt = buildLocalPromptPreview();
+  if (promptPreviewEl) promptPreviewEl.textContent = txt;
   try {
     await navigator.clipboard.writeText(txt);
-    showToast('Prompt copiado 📋 Pégalo en Gemini o Meta IA y luego vuelve con Ctrl + V');
+    showToast('Prompt (desde cero) copiado 📋 Pégalo en Gemini o Meta IA y vuelve con Ctrl + V');
+  } catch {
+    showToast('Abre "Ver prompt optimizado" abajo para copiarlo');
+  }
+});
+
+btnCopyPhotoPrompt?.addEventListener('click', async () => {
+  const txt = buildPhotoConversionPrompt();
+  if (promptPreviewEl) promptPreviewEl.textContent = txt;
+  try {
+    await navigator.clipboard.writeText(txt);
+    showToast('Prompt para convertir foto copiado 🖼 Adjunta tu foto en Gemini/Meta IA, pégalo y vuelve con Ctrl + V');
   } catch {
     showToast('Abre "Ver prompt optimizado" abajo para copiarlo');
   }

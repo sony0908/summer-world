@@ -360,7 +360,8 @@ export class ScenePropManager {
         const srcMat = Array.isArray(child.material) ? child.material[0] : child.material;
         const mapTex = srcMat?.map || null;
         if (mapTex) {
-          mapTex.colorSpace = THREE.SRGBColorSpace;
+          // NoColorSpace para leer sRGB directo igual que celPropMaterial.js y paperPost
+          mapTex.colorSpace = THREE.NoColorSpace;
           mapTex.needsUpdate = true;
         }
         const baseCol = srcMat?.color ? srcMat.color.clone() : new THREE.Color(1, 1, 1);

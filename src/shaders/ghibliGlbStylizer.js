@@ -113,16 +113,26 @@ export function createGhibliTexturedCelMaterial(
       }
 
       void main() {
-        vec3 albedo = uBaseColor;
+        // uBaseColor llega como THREE.Color (lineal); convertir a sRGB para igualar celPropMaterial.js
+        vec3 baseSrgb = pow(max(uBaseColor, vec3(0.0)), vec3(1.0 / 2.2));
+        vec3 albedo = baseSrgb;
+
         if (uHasMap > 0.5) {
-          // texture2D sobre una textura SRGBColorSpace (GLTFLoader) ya entrega color en espacio lineal
-          vec3 texCol = texture2D(uMap, vUv).rgb;
-          // Levantar solo sombras muy oscuras en espacio lineal (0.035 lineal ≈ 0.21 sRGB, sin lavar tonos medios)
-          texCol = max(texCol, vec3(0.035));
-          // Mantener fidelidad cromática gouache con un toque muy sutil de viveza
-          float luma = dot(texCol, vec3(0.2126, 0.7152, 0.0722));
-          texCol = mix(vec3(luma), texCol, 1.06);
-          albedo = texCol * uBaseColor;
+          // Suavizado ligero (5 muestras) para limpiar puntitos/ruido de Hunyuan3D-Paint hacia planos gouache
+          vec2 duv = max(fwidth(vUv) * 0.85, vec2(0.0006));
+          vec3 c0 = texture2D(uMap, vUv).rgb;
+          vec3 c1 = texture2D(uMap, vUv + vec2( duv.x, 0.0)).rgb;
+          vec3 c2 = texture2D(uMap, vUv + vec2(-duv.x, 0.0)).rgb;
+          vec3 c3 = texture2D(uMap, vUv + vec2(0.0,  duv.y)).rgb;
+          vec3 c4 = texture2D(uMap, vUv + vec2(0.0, -duv.y)).rgb;
+          vec3 texCol = (c0 * 2.0 + c1 + c2 + c3 + c4) / 6.0;
+
+          // Levantar sombras oscuras (nunca negro sucio) y aclarar suavemente al brillo pastel de Summer World
+          texCol = pow(max(texCol, vec3(0.001)), vec3(0.90));
+          texCol = mix(texCol, max(texCol, vec3(0.24)), 0.82);
+          float luma = dot(texCol, vec3(0.299, 0.587, 0.114));
+          texCol = mix(vec3(luma), texCol, 1.12);
+          albedo = texCol * baseSrgb;
         }
 
         vec3 N = normalize(vWorldNormal);
@@ -130,17 +140,13 @@ export function createGhibliTexturedCelMaterial(
         float ndotl = dot(N, L);
         float shadow = calcRoundedDirectionalShadow();
 
-        // 3 bandas suaves tipo gouache Studio Ghibli (respetando los colores originales de la textura)
-        float w = max(fwidth(ndotl), 0.025);
-        float midBand = smoothstep(-0.12 - w, -0.12 + w, ndotl);
-        float litBand = min(smoothstep(0.18 - w, 0.18 + w, ndotl), shadow);
+        // Mismas 2 bandas limpias que celPropMaterial.js (calza exacto con rocas, casas y árboles)
+        float w = max(fwidth(ndotl), 0.015);
+        float litBand = min(smoothstep(0.10 - w, 0.10 + w, ndotl), shadow);
 
-        vec3 darkCol = albedo * mix(uShadowTint, vec3(0.56, 0.62, 0.72), 0.50);
-        vec3 midCol  = albedo * mix(vec3(0.88, 0.87, 0.86), uSunColor, 0.25);
-        vec3 litCol  = albedo * mix(vec3(1.0), uSunColor, 0.35) * 1.04;
-
-        vec3 color = mix(darkCol, midCol, midBand);
-        color = mix(color, litCol, litBand);
+        vec3 shadowCol = albedo * mix(uShadowTint, vec3(0.66, 0.68, 0.74), 0.45);
+        vec3 litCol    = albedo * mix(vec3(1.0), uSunColor, 0.55) * 1.04;
+        vec3 color     = mix(shadowCol, litCol, litBand);
         color += albedo * vec3(0.22, 0.28, 0.38) * uLightning;
 
         if (uUseFog > 0.5) {
@@ -152,9 +158,6 @@ export function createGhibliTexturedCelMaterial(
         }
 
         gl_FragColor = vec4(color, uOpacity);
-        // Convertir correctamente de espacio lineal a sRGB de salida (evita colores oscuros/quemados en .glb)
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
       }
     `,
   });
@@ -201,7 +204,8 @@ export function stylizeGlbToGhibli(
     const srcMat = Array.isArray(child.material) ? child.material[0] : child.material;
     const mapTex = srcMat?.map || null;
     if (mapTex) {
-      mapTex.colorSpace = THREE.SRGBColorSpace;
+      // NoColorSpace para leer sRGB directo, igual que celPropMaterial.js y paperPost RenderTarget
+      mapTex.colorSpace = THREE.NoColorSpace;
       mapTex.needsUpdate = true;
     }
     const baseCol = srcMat?.color ? srcMat.color.clone() : new THREE.Color(1, 1, 1);

@@ -99,20 +99,22 @@
         </label>
 
         <div class="cf-action-bar">
-          <button id="btn-cf-generate" class="cf-btn accent" type="button">🎨 Generar imagen lista para 3D</button>
+          <button id="btn-cf-copy-prompt" class="cf-btn accent" type="button" title="Copia el prompt optimizado para pegarlo en Gemini Pro o Meta IA">📋 1. Copiar prompt optimizado</button>
+          <button id="btn-cf-paste-img" class="cf-btn" type="button" title="Pega una imagen copiada desde Gemini, Meta IA o cualquier sitio (también funciona con Ctrl+V)">📌 2. Pegar imagen (Ctrl+V)</button>
           <label class="cf-btn cf-file-label">
-            📂 Subir imagen propia
+            📂 Subir archivo
             <input id="inp-cf-upload" type="file" accept="image/png,image/jpeg,image/webp" hidden />
           </label>
-          <button id="btn-cf-copy-prompt" class="cf-btn" type="button" title="Copiar el prompt optimizado para usarlo en otra IA si prefieres">📋 Copiar prompt optimizado</button>
+          <button id="btn-cf-generate" class="cf-btn" type="button" title="Generar directo vía Gemini API (requiere facturación activa en Google AI Studio)">✨ Generar con API</button>
         </div>
 
         <div id="cf-status" class="cf-status hidden"></div>
 
-        <!-- Vista previa de imagen generada / subida sobre fondo blanco -->
-        <div class="cf-preview-wrap">
+        <!-- Vista previa de imagen generada / pegada / subida sobre fondo blanco -->
+        <div id="cf-preview-wrap" class="cf-preview-wrap">
           <div id="cf-preview-empty" class="cf-preview-empty">
-            <div>🖼 Aquí aparecerá tu imagen 2D limpia (fondo blanco, vista 3/4, estilo gouache sin sombras duras) lista para convertir a 3D en Colab.</div>
+            <div>🖼 <strong>Pega tu imagen aquí con Ctrl + V</strong> (o arrástrala aquí).</div>
+            <div style="margin-top:6px;font-size:12px;opacity:.85;">Flujo rápido $0: 1) Copia el prompt → 2) Pégalo en Gemini o Meta IA → 3) Clic derecho "Copiar imagen" → 4) Vuelve aquí y presiona <strong>Ctrl + V</strong>.</div>
           </div>
           <img id="cf-preview-img" class="cf-preview-img hidden" alt="Vista previa para 3D" />
         </div>

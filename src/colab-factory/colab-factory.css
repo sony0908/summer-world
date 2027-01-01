@@ -343,12 +343,18 @@ html, body {
   min-height: 310px;
   border-radius: 14px;
   background: #ffffff;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 2px dashed rgba(255, 255, 255, 0.22);
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
   padding: 16px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.cf-preview-wrap.drag-over {
+  border-color: #f27d26;
+  box-shadow: 0 0 0 4px rgba(242, 125, 38, 0.25);
 }
 
 .cf-preview-empty {

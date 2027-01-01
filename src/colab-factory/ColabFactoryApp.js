@@ -36,9 +36,11 @@ const selStyle = document.getElementById('sel-cf-style');
 const inpDesc = document.getElementById('inp-cf-desc');
 
 const btnGenerate = document.getElementById('btn-cf-generate');
+const btnPasteImg = document.getElementById('btn-cf-paste-img');
 const inpUpload = document.getElementById('inp-cf-upload');
 const btnCopyPrompt = document.getElementById('btn-cf-copy-prompt');
 const statusEl = document.getElementById('cf-status');
+const previewWrapEl = document.getElementById('cf-preview-wrap');
 const previewEmptyEl = document.getElementById('cf-preview-empty');
 const previewImgEl = document.getElementById('cf-preview-img');
 const btnSendDrive = document.getElementById('btn-cf-send-drive');
@@ -347,7 +349,39 @@ btnGenerate?.addEventListener('click', async () => {
   }
 });
 
-inpUpload?.addEventListener('change', (e) => {
+// Convierte cualquier imagen (WebP/JPEG/PNG) a un PNG real limpio para Drive y Colab
+async function normalizeBlobToPng(blob) {
+  if (!blob) return null;
+  if (blob.type === 'image/png') return blob;
+  try {
+    const bitmap = await createImageBitmap(blob);
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, 0, 0);
+    bitmap.close?.();
+    const pngBlob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    return pngBlob || blob;
+  } catch {
+    return blob;
+  }
+}
+
+async function loadImageFromSource(rawBlob, sourceLabel) {
+  if (!rawBlob || !String(rawBlob.type || '').startsWith('image/')) {
+    showToast('El archivo o portapapeles no contiene una imagen válida');
+    return;
+  }
+  const pngBlob = await normalizeBlobToPng(rawBlob);
+  setPreviewFromBlob(pngBlob);
+  setStatus(`✓ ${sourceLabel}. Revisa que tenga fondo limpio y pulsa "☁ Enviar a Drive (colab-queue)".`);
+  showToast('Imagen lista para enviar a Colab ✓');
+}
+
+inpUpload?.addEventListener('change', async (e) => {
   const file = e.target.files?.[0];
   e.target.value = '';
   if (!file) return;
@@ -355,15 +389,70 @@ inpUpload?.addEventListener('change', (e) => {
     inpName.value = file.name.replace(/\.[^.]+$/, '');
     updateActiveHeader();
   }
-  setPreviewFromBlob(file);
-  setStatus(`✓ Imagen "${file.name}" cargada. Pulsa "Enviar a Drive (colab-queue)" para agregarla a tu tanda de Colab.`);
+  await loadImageFromSource(file, `Imagen "${file.name}" cargada`);
 });
+
+// Pegar imagen con botón dedicado (ideal para Surface / tablet o ratón)
+btnPasteImg?.addEventListener('click', async () => {
+  if (!navigator.clipboard?.read) {
+    showToast('Usa Ctrl + V directamente en esta página para pegar la imagen');
+    return;
+  }
+  try {
+    const items = await navigator.clipboard.read();
+    for (const item of items) {
+      const imgType = item.types.find((t) => t.startsWith('image/'));
+      if (imgType) {
+        const blob = await item.getType(imgType);
+        await loadImageFromSource(blob, 'Imagen pegada desde el portapapeles');
+        return;
+      }
+    }
+    showToast('No hay ninguna imagen copiada en el portapapeles (haz clic derecho → Copiar imagen)');
+  } catch {
+    showToast('Presiona Ctrl + V en la página para pegar la imagen copiada');
+  }
+});
+
+// Pegar imagen global con Ctrl + V desde cualquier parte de la página
+window.addEventListener('paste', async (e) => {
+  const items = Array.from(e.clipboardData?.items || []);
+  const imgItem = items.find((it) => it.type && it.type.startsWith('image/'));
+  if (!imgItem) return; // Si pega texto en un input, no interferir
+  e.preventDefault();
+  const file = imgItem.getAsFile();
+  if (file) {
+    await loadImageFromSource(file, 'Imagen pegada con Ctrl + V');
+  }
+});
+
+// Arrastrar y soltar imagen sobre el recuadro de vista previa
+if (previewWrapEl) {
+  previewWrapEl.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    previewWrapEl.classList.add('drag-over');
+  });
+  previewWrapEl.addEventListener('dragleave', () => {
+    previewWrapEl.classList.remove('drag-over');
+  });
+  previewWrapEl.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    previewWrapEl.classList.remove('drag-over');
+    const file = e.dataTransfer?.files?.[0];
+    if (!file) return;
+    if (inpName && !inpName.value.trim()) {
+      inpName.value = file.name.replace(/\.[^.]+$/, '');
+      updateActiveHeader();
+    }
+    await loadImageFromSource(file, `Imagen "${file.name}" soltada`);
+  });
+}
 
 btnCopyPrompt?.addEventListener('click', async () => {
   const txt = promptPreviewEl?.textContent || buildLocalPromptPreview();
   try {
     await navigator.clipboard.writeText(txt);
-    showToast('Prompt optimizado copiado al portapapeles 📋');
+    showToast('Prompt copiado 📋 Pégalo en Gemini o Meta IA y luego vuelve con Ctrl + V');
   } catch {
     showToast('Abre "Ver prompt optimizado" abajo para copiarlo');
   }

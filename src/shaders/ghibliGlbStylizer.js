@@ -115,29 +115,33 @@ export function createGhibliTexturedCelMaterial(
       void main() {
         vec3 albedo = uBaseColor;
         if (uHasMap > 0.5) {
+          // texture2D sobre una textura SRGBColorSpace (GLTFLoader) ya entrega color en espacio lineal
           vec3 texCol = texture2D(uMap, vUv).rgb;
-          // Levantar zonas demasiado oscuras y suavizar hacia paleta gouache limpia
-          texCol = max(texCol, vec3(0.22));
-          float luma = dot(texCol, vec3(0.299, 0.587, 0.114));
-          texCol = mix(vec3(luma), texCol, 1.12);
+          // Levantar solo sombras muy oscuras en espacio lineal (0.035 lineal ≈ 0.21 sRGB, sin lavar tonos medios)
+          texCol = max(texCol, vec3(0.035));
+          // Mantener fidelidad cromática gouache con un toque muy sutil de viveza
+          float luma = dot(texCol, vec3(0.2126, 0.7152, 0.0722));
+          texCol = mix(vec3(luma), texCol, 1.06);
           albedo = texCol * uBaseColor;
         }
 
         vec3 N = normalize(vWorldNormal);
-        float ndotl = dot(N, uSunDir);
+        vec3 L = normalize(uSunDir);
+        float ndotl = dot(N, L);
         float shadow = calcRoundedDirectionalShadow();
 
-        float w = max(fwidth(ndotl), 0.014);
-        float midBand = smoothstep(-0.08 - w, -0.08 + w, ndotl);
-        float litBand = min(smoothstep(0.22 - w, 0.22 + w, ndotl), shadow);
+        // 3 bandas suaves tipo gouache Studio Ghibli (respetando los colores originales de la textura)
+        float w = max(fwidth(ndotl), 0.025);
+        float midBand = smoothstep(-0.12 - w, -0.12 + w, ndotl);
+        float litBand = min(smoothstep(0.18 - w, 0.18 + w, ndotl), shadow);
 
-        vec3 darkCol = albedo * mix(uShadowTint, vec3(0.54, 0.60, 0.68), 0.45);
-        vec3 midCol  = albedo * mix(vec3(0.86, 0.85, 0.84), uSunColor, 0.35);
-        vec3 litCol  = albedo * uSunColor * 1.05;
+        vec3 darkCol = albedo * mix(uShadowTint, vec3(0.56, 0.62, 0.72), 0.50);
+        vec3 midCol  = albedo * mix(vec3(0.88, 0.87, 0.86), uSunColor, 0.25);
+        vec3 litCol  = albedo * mix(vec3(1.0), uSunColor, 0.35) * 1.04;
 
         vec3 color = mix(darkCol, midCol, midBand);
         color = mix(color, litCol, litBand);
-        color += albedo * vec3(0.26, 0.32, 0.42) * uLightning;
+        color += albedo * vec3(0.22, 0.28, 0.38) * uLightning;
 
         if (uUseFog > 0.5) {
           float dist = length(vWorldPos - cameraPosition);
@@ -148,6 +152,9 @@ export function createGhibliTexturedCelMaterial(
         }
 
         gl_FragColor = vec4(color, uOpacity);
+        // Convertir correctamente de espacio lineal a sRGB de salida (evita colores oscuros/quemados en .glb)
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
   });
@@ -193,7 +200,11 @@ export function stylizeGlbToGhibli(
     if (!child.isMesh || !child.geometry) return;
     const srcMat = Array.isArray(child.material) ? child.material[0] : child.material;
     const mapTex = srcMat?.map || null;
-    const baseCol = srcMat?.color ? srcMat.color.clone() : new THREE.Color(0.88, 0.85, 0.80);
+    if (mapTex) {
+      mapTex.colorSpace = THREE.SRGBColorSpace;
+      mapTex.needsUpdate = true;
+    }
+    const baseCol = srcMat?.color ? srcMat.color.clone() : new THREE.Color(1, 1, 1);
 
     const celMat = createGhibliTexturedCelMaterial(preset, mapTex, baseCol, { opacity, useFog });
     child.material = celMat;
@@ -202,11 +213,13 @@ export function stylizeGlbToGhibli(
     meshes.push(child);
     materials.push(celMat);
 
+    // En mallas orgánicas/decimadas (>3000 triángulos, como Hunyuan3D-2), usar umbral alto (58°)
+    // para no ensuciar la textura pintada con rayas de triángulos
     if (sketchLines && !child.isSkinnedMesh) {
       const triCount = child.geometry.index
         ? child.geometry.index.count / 3
         : child.geometry.attributes.position.count / 3;
-      const angle = triCount > 12000 ? 42 : 30;
+      const angle = triCount > 3000 ? 58 : 32;
       child.add(createSketchLines(child.geometry, { seed, thresholdAngle: angle }));
     }
   });

@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { SeededNoise } from '../core/noise.js';
 import { createCelPropMaterial, applyCelPropPreset } from '../shaders/celPropMaterial.js';
 import { createSketchLines } from '../shaders/sketchEdges.js';
+import { createGhibliTexturedCelMaterial } from '../shaders/ghibliGlbStylizer.js';
 import {
   createTreeCanopyMaterial,
   createPineCanopyMaterial,
@@ -60,137 +61,7 @@ export const STUDIO_ASSET_CATALOG = [
   { id: 'birds', label: 'Pájaros volando', group: 'Fauna' },
 ];
 
-/**
- * Crea un ShaderMaterial cel-shaded gouache de 3 bandas para modelos .glb importados
- * (soporta textura difusa, SkinnedMesh de Mixamo/VRoid y MorphTargets), siguiendo la skill juegos-ghibli.
- */
-function createGhibliTexturedCelMaterial(preset, mapTexture, baseColor = new THREE.Color(0.88, 0.85, 0.80)) {
-  return new THREE.ShaderMaterial({
-    lights: true,
-    side: THREE.DoubleSide,
-    uniforms: THREE.UniformsUtils.merge([
-      THREE.UniformsLib.lights,
-      {
-        uMap: { value: mapTexture || null },
-        uHasMap: { value: mapTexture ? 1.0 : 0.0 },
-        uBaseColor: { value: baseColor.clone() },
-        uSunDir: { value: preset.sunDir.clone() },
-        uSunColor: { value: preset.sunColor.clone() },
-        uShadowTint: { value: preset.shadowTint.clone() },
-        uFogColor: { value: preset.fogColor.clone() },
-        uFogDensity: { value: 0.0 },
-        uLightning: { value: 0.0 },
-      },
-    ]),
-    vertexShader: /* glsl */ `
-      #define HAS_NORMAL
-      #include <common>
-      #include <morphtarget_pars_vertex>
-      #include <skinning_pars_vertex>
-      #include <shadowmap_pars_vertex>
-
-      varying vec3 vWorldPos;
-      varying vec3 vWorldNormal;
-      varying vec2 vUv;
-
-      void main() {
-        vUv = uv;
-        #include <beginnormal_vertex>
-        #include <morphnormal_vertex>
-        #include <skinbase_vertex>
-        #include <skinnormal_vertex>
-        #include <defaultnormal_vertex>
-
-        #include <begin_vertex>
-        #include <morphtarget_vertex>
-        #include <skinning_vertex>
-
-        vec4 worldPosition = modelMatrix * vec4(transformed, 1.0);
-        vec4 mvPosition = viewMatrix * worldPosition;
-        vWorldPos = worldPosition.xyz;
-        vWorldNormal = normalize(mat3(modelMatrix) * objectNormal);
-        gl_Position = projectionMatrix * mvPosition;
-        #include <shadowmap_vertex>
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      #include <common>
-      #include <packing>
-      #include <shadowmap_pars_fragment>
-
-      varying vec3 vWorldPos;
-      varying vec3 vWorldNormal;
-      varying vec2 vUv;
-
-      uniform sampler2D uMap;
-      uniform float uHasMap;
-      uniform vec3 uBaseColor;
-      uniform vec3 uSunDir;
-      uniform vec3 uSunColor;
-      uniform vec3 uShadowTint;
-      uniform vec3 uFogColor;
-      uniform float uFogDensity;
-      uniform float uLightning;
-
-      float calcRoundedDirectionalShadow() {
-        float shadow = 1.0;
-        #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
-          DirectionalLightShadow dirShadow = directionalLightShadows[0];
-          vec4 coord = vDirectionalShadowCoord[0];
-          vec3 proj = coord.xyz / coord.w;
-          float raw = getShadow(
-            directionalShadowMap[0],
-            dirShadow.shadowMapSize,
-            dirShadow.shadowIntensity,
-            dirShadow.shadowBias,
-            dirShadow.shadowRadius,
-            coord
-          );
-          float rounded = smoothstep(0.45, 0.55, raw);
-          vec2 edge = smoothstep(0.02, 0.12, proj.xy) * smoothstep(0.02, 0.12, 1.0 - proj.xy);
-          shadow = mix(1.0, rounded, edge.x * edge.y);
-        #endif
-        return shadow;
-      }
-
-      void main() {
-        vec3 albedo = uBaseColor;
-        if (uHasMap > 0.5) {
-          vec3 texCol = texture2D(uMap, vUv).rgb;
-          // Levantar sombras oscuras capturadas en foto y suavizar hacia paleta gouache limpia
-          texCol = max(texCol, vec3(0.20));
-          float luma = dot(texCol, vec3(0.299, 0.587, 0.114));
-          texCol = mix(vec3(luma), texCol, 1.12);
-          albedo = texCol * uBaseColor;
-        }
-
-        vec3 N = normalize(vWorldNormal);
-        float ndotl = dot(N, uSunDir);
-        float shadow = calcRoundedDirectionalShadow();
-
-        float w = max(fwidth(ndotl), 0.014);
-        float midBand = smoothstep(-0.08 - w, -0.08 + w, ndotl);
-        float litBand = min(smoothstep(0.22 - w, 0.22 + w, ndotl), shadow);
-
-        vec3 darkCol = albedo * mix(uShadowTint, vec3(0.54, 0.60, 0.68), 0.45);
-        vec3 midCol  = albedo * mix(vec3(0.86, 0.85, 0.84), uSunColor, 0.35);
-        vec3 litCol  = albedo * uSunColor * 1.05;
-
-        vec3 color = mix(darkCol, midCol, midBand);
-        color = mix(color, litCol, litBand);
-        color += albedo * vec3(0.26, 0.32, 0.42) * uLightning;
-
-        float dist = length(vWorldPos - cameraPosition);
-        float fogNear = mix(54.0, 6.0, uFogDensity);
-        float fogFar = mix(165.0, 34.0, uFogDensity);
-        float fog = smoothstep(fogNear, fogFar, dist);
-        color = mix(color, uFogColor, fog * mix(0.85, 0.96, uFogDensity));
-
-        gl_FragColor = vec4(color, 1.0);
-      }
-    `,
-  });
-}
+// createGhibliTexturedCelMaterial se importa desde ../shaders/ghibliGlbStylizer.js (con sRGB y sombras lineales corregidas)
 
 /**
  * Administra los objetos 3D colocados en el Estudio de Grabación:
@@ -483,14 +354,18 @@ export class ScenePropManager {
       root.scale.setScalar(normScale);
       wrapper.add(root);
 
-      // Aplicar Protocolo A de juegos-ghibli: shader cel-shaded gouache (+ líneas en mallas estáticas)
+      // Aplicar Protocolo A de juegos-ghibli: shader cel-shaded gouache (+ líneas limpias en mallas estáticas)
       root.traverse((child) => {
         if (!child.isMesh || !child.geometry) return;
         const srcMat = Array.isArray(child.material) ? child.material[0] : child.material;
         const mapTex = srcMat?.map || null;
-        const baseCol = srcMat?.color ? srcMat.color.clone() : new THREE.Color(0.88, 0.85, 0.80);
+        if (mapTex) {
+          mapTex.colorSpace = THREE.SRGBColorSpace;
+          mapTex.needsUpdate = true;
+        }
+        const baseCol = srcMat?.color ? srcMat.color.clone() : new THREE.Color(1, 1, 1);
 
-        const celMat = createGhibliTexturedCelMaterial(this.preset, mapTex, baseCol);
+        const celMat = createGhibliTexturedCelMaterial(this.preset, mapTex, baseCol, { useFog: true });
         child.material = celMat;
         child.castShadow = true;
         child.receiveShadow = true;
@@ -500,7 +375,7 @@ export class ScenePropManager {
           const triCount = child.geometry.index
             ? child.geometry.index.count / 3
             : child.geometry.attributes.position.count / 3;
-          const angle = triCount > 12000 ? 42 : 30;
+          const angle = triCount > 3000 ? 58 : 32;
           child.add(createSketchLines(child.geometry, { seed, thresholdAngle: angle }));
         }
       });

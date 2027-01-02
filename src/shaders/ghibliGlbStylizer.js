@@ -171,7 +171,7 @@ export function createGhibliTexturedCelMaterial(
           albedo = clamp(texCol * baseSrgb, 0.0, 1.0);
         }
 
-        vec3 N = normalize(vWorldNormal);
+        vec3 N = normalize(vWorldNormal) * (gl_FrontFacing ? 1.0 : -1.0);
         vec3 L = normalize(uSunDir);
         float ndotl = dot(N, L);
         float shadow = calcRoundedDirectionalShadow();
